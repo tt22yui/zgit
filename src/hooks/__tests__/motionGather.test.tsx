@@ -372,7 +372,9 @@ describe('获取更新 · 多枚胶囊的聚集段', () => {
 /* ------------------------------------------------------------------ */
 
 describe('推送 · 源行降一档、收拢到聚集点', () => {
-  function harness(): { play: (session: (s: { settle: (o: 'ok') => Promise<void> }) => void) => void } {
+  function harness(count = 3): {
+    play: (session: (s: { settle: (o: 'ok') => Promise<void> }) => void) => void;
+  } {
     let playRef: ((input: {
       cards: Array<{ hash: string; msg: string; row: HTMLElement }>;
       total: number;
@@ -404,7 +406,7 @@ describe('推送 · 源行降一档、收拢到聚集点', () => {
       play: (session) => {
         const split = document.querySelector<HTMLElement>('.tool-split');
         const button = document.querySelector<HTMLElement>('.tool-split button');
-        const rows = ['p1', 'p2', 'p3'].map((_hash, index) => {
+        const rows = ['p1', 'p2', 'p3'].slice(0, count).map((_hash, index) => {
           const row = document.createElement('div');
           row.className = 'hist-row';
           row.textContent = `提交 ${index + 1}`;
@@ -449,6 +451,16 @@ describe('推送 · 源行降一档、收拢到聚集点', () => {
     const bundle = document.querySelector('.ps-bundle');
     expect(bundle, '多条必须建捆').not.toBeNull();
     expect((bundle as HTMLElement).style.left, '捆压在视口正中（聚集点）').toBe(DOCK_LEFT);
+    /*
+     * 段② 结束时源行必须已经回到满浓度（v1.1.6）。
+     *
+     * 之前压暗一直挂到 `cleanup()`：卡片压在行上时看不出，段③ 往按钮里压的时候
+     * 列表整个露出来 —— 一片 55% 的暗行在深色主题上就是「提交黑了一下」。
+     * 这条断言把「暗档只活在卡片离开行之前」钉死。
+     */
+    for (const row of rows) {
+      expect(row.className, '段③ 之前必须恢复，否则就是那一下黑').not.toContain('is-src-out');
+    }
 
     await act(async () => {
       void session?.settle('ok');
@@ -457,6 +469,28 @@ describe('推送 · 源行降一档、收拢到聚集点', () => {
     for (const row of rows) {
       expect(row.className, '演完必须恢复').not.toContain('is-src-out');
     }
+    expect(document.querySelector('.push-stuff'), '浮层要收干净').toBeNull();
+  });
+
+  it('只有一条提交：源行不挂暗档（暗 340ms 再亮回来就是纯闪一下）', async () => {
+    useAppStore.setState({ prefs: cloneDefaults(), toasts: [] });
+    let session: { settle: (o: 'ok') => Promise<void> } | null = null;
+    const { play } = harness(1);
+
+    await act(async () => {
+      play((s) => (session = s));
+      await vi.advanceTimersByTimeAsync(40);
+    });
+    const rows = [...document.querySelectorAll<HTMLElement>('.hist-row')];
+    expect(rows, '一行源行').toHaveLength(1);
+    for (const row of rows) {
+      expect(row.className, '单条：没有「一堆副本」要区分，不该压暗').not.toContain('is-src-out');
+    }
+
+    await act(async () => {
+      void session?.settle('ok');
+      await vi.advanceTimersByTimeAsync(2000);
+    });
     expect(document.querySelector('.push-stuff'), '浮层要收干净').toBeNull();
   });
 });

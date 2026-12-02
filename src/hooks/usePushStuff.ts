@@ -472,8 +472,26 @@ export function usePushStuff(): {
        * 提交那边源行会缩到 0 —— 那些文件真的离开了暂存区；推送不一样：这些提交
        * 推送成功后**仍然在历史列表里**（只是不再标「未推送」），把行缩没等于谎报
        * 一次「数据少了」。所以这里只降不透明度，让「飞出去的是副本」看得出来。
+       *
+       * **降档只活到卡片离开行**（v1.1.6 修「段③ 整片列表黑一下」）。
+       *
+       * 原来一直挂到 `cleanup()`：卡片正好压在行上，段①/② 里看不出；等卡片聚成一束、
+       * 段③ 往按钮里压的时候列表整个露出来 —— 一片 55% 的暗行（深色主题上就是「提交
+       * 黑了一下」），收尾再淡回 100%，读起来像这些提交被删了一半又长回来。
+       * 可它们推完仍然在列表里，没有任何理由陪着动效暗 0.7 秒。
+       *
+       * 现在只留「卡片起飞」那一眼：`CONVERGE_MS * 0.55`（≈140ms，卡片早已离开行）
+       * 之后逐行恢复，错峰 10ms —— 段② 结束时（≈420ms）已是满浓度，段③ 干净。
+       * **单条不挂**：只有一行时没有「一堆副本」要区分，暗 340ms 再亮回来就是纯闪一下
+       * （与 `useAllStuff` 推送所有的单条分支同一口径）。
        */
-      input.cards.forEach(({ row }) => row.classList.add('is-src-out'));
+      const single = !needsBundle(input.total);
+      if (!single) {
+        input.cards.forEach(({ row }, index) => {
+          row.classList.add('is-src-out');
+          after(CONVERGE_MS * 0.55 + index * 10, () => row.classList.remove('is-src-out'));
+        });
+      }
 
       const nodes = input.cards.map((card) => ({ card, el: cardNode(overlay, card) }));
 
@@ -544,7 +562,7 @@ export function usePushStuff(): {
        * is-rejected，数字由 `cleanup()` 交还 store。单条时「推送先回来」（`doneEarly`）
        * 更常见，但快路径只影响「要不要一张张飞」，不影响收尾。
        */
-      if (!needsBundle(input.total)) {
+      if (single) {
         const node = nodes[0];
         if (node === undefined) {
           cleanup();
