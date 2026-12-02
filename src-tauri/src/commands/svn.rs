@@ -1,4 +1,4 @@
-//! SVN 命令（9 条：探测 2 · 打开 1 · 读 4 · 写 2）。
+//! SVN 命令（10 条：探测 2 · 打开 1 · 读 4 · 写 3）。
 //!
 //! 命令层**不做业务**（`init/mod.rs` 设计约定第一条）：只做
 //! 「参数搬移 + `off_thread`」。解析、判定、降级全在 `crate::svn::*`。
@@ -16,7 +16,7 @@ use crate::model::models::{
     DiffWindowRequest, DiffWindowResult, RepoSnapshot, SvnCommitResult, SvnLogPage, SvnProbe,
     SvnRevisionDetail, SvnStatusSnapshot, SvnUpdateReport, VcsProbe,
 };
-use crate::state::AppState;
+use crate::state::{AppState, BusyKind};
 
 use super::{off_thread, require_dir};
 
@@ -51,6 +51,26 @@ pub async fn open_svn_wc(path: String, state: State<'_, AppState>) -> Result<Rep
     require_dir(&path)?;
     let target = path.clone();
     let snapshot = off_thread(move || crate::svn::info::open_snapshot(&target)).await?;
+    state.remember(&snapshot);
+    Ok(snapshot)
+}
+
+/// #113 `clone_svn` —— 检出工作副本（`svn checkout`），成功后进「最近仓库」。
+///
+/// 与 `clone_repo` 同形（同一张克隆弹窗，只是类型选了 SVN）：拿写锁 → `off_thread`
+/// → `remember`。**不 `ensure_git`** —— 只装 svn 的机器也要能检出。
+/// 目标目录非空时同样先回 `TARGET_NOT_EMPTY`，用户确认后带 `mergeNonEmpty=true` 再来。
+#[tauri::command]
+pub async fn clone_svn(
+    url: String,
+    parent_dir: String,
+    merge_non_empty: Option<bool>,
+    state: State<'_, AppState>,
+) -> Result<RepoSnapshot, AppError> {
+    let _token = state.try_begin_write(BusyKind::Clone)?;
+    let (u, d) = (url.clone(), parent_dir.clone());
+    let merge = merge_non_empty.unwrap_or(false);
+    let snapshot = off_thread(move || crate::svn::checkout::checkout(&u, &d, merge)).await?;
     state.remember(&snapshot);
     Ok(snapshot)
 }

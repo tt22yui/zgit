@@ -10,6 +10,7 @@
 //! 配 `runner` / `xml` / `errors` 三块地基。**没有 `refs`** —— 侧栏分支 / 标签区在 svn 下
 //! 只显示工作副本当前挂的那个目录，不再去 `svn list` 拉分支与标签。
 
+pub mod checkout;
 pub mod commit;
 pub mod diff;
 pub mod errors;

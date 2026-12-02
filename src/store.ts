@@ -20,6 +20,7 @@ import { CHG_ROOT_PATH } from './lib/chgTree';
 import { logger } from './lib/logger';
 import { opVerb } from './lib/opKind';
 import { baseName, dirName, sameRepo } from './lib/paths';
+import { resolveCloneVcs, type CloneVcs } from './lib/cloneUrl';
 import * as ipc from './lib/ipc';
 /* docs/14 §3.3 白名单 1~6：SVN 读入口只做「探测分派 + 形状转换」，
    形状转换全在 lib/svnMap.ts（纯函数，带单测）。 */
@@ -525,6 +526,11 @@ export interface OnboardTask {
   kind: 'open' | 'clone' | 'init';
   /** 等待层里显示的名字：仓库名 / 文件夹名 / 克隆地址 */
   label: string;
+  /**
+   * 只有 `kind === 'clone'` 有意义（v0.4.13）：SVN 走的是 `svn checkout`，
+   * 等待层要说「正在检出工作副本…」而不是「正在克隆仓库…」。
+   */
+  vcs?: 'git' | 'svn';
   /**
    * 开始这次操作时 `repo` 还是 null —— 等待由**冷启动那层**（`booting`）负责，
    * `App` 不再另开一层。
@@ -1489,11 +1495,14 @@ export interface AppStore {
   /**
    * `mergeNonEmpty = true` 时允许克隆进非空目录（合并式，同名保留本地）。
    * 默认 `false`：目标非空会返回 `TARGET_NOT_EMPTY`，由调用方决定要不要问用户。
+   *
+   * `vcs`（v0.4.13）：`auto` 按地址 scheme 判（`svn://` / `svn+ssh://` → SVN，其余 Git）；
+   * 用户显式选了 Git / SVN 就照办 —— **http(s) 地址两边都长得一样**，只能让用户选。
    */
   cloneRepo: (
     url: string,
     parentDir: string,
-    options?: { mergeNonEmpty?: boolean },
+    options?: { mergeNonEmpty?: boolean; vcs?: CloneVcs },
   ) => Promise<AppError | null>;
   /**
    * 用外部程序打开。
@@ -7845,9 +7854,17 @@ export const useAppStore = create<AppStore>()((set, get) => {
        * （全屏等待层）。等待层会盖住克隆弹窗，但**弹窗保持挂载** —— 失败时那条红字
        * 与「仍然克隆」按钮还得落在原处（`TARGET_NOT_EMPTY` / 认证失败 / 其它错误）。
        */
-      set({ busy: { kind: 'clone', label: '克隆中…', path: '' }, onboard: { kind: 'clone', label: url } });
+      const vcs = resolveCloneVcs(url, options?.vcs ?? 'auto');
+      const verb = vcs === 'svn' ? '检出' : '克隆';
+      set({
+        busy: { kind: 'clone', label: `${verb}中…`, path: '' },
+        onboard: { kind: 'clone', label: url, vcs },
+      });
       try {
-        const snapshot = await ipc.cloneRepo(url, parentDir, options?.mergeNonEmpty ?? false);
+        const snapshot =
+          vcs === 'svn'
+            ? await ipc.cloneSvn(url, parentDir, options?.mergeNonEmpty ?? false)
+            : await ipc.cloneRepo(url, parentDir, options?.mergeNonEmpty ?? false);
         // 先释放写锁：`activate` 里的 `refreshActiveTab` 在 `busy !== null` 时会直接返回，
         // 否则新标签建出来是空的（列表要等下一次手动刷新才有数据）。
         set({ busy: null });
@@ -7858,7 +7875,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
         } catch {
           /* 最近列表失败不影响主流程 */
         }
-        get().pushToast('ok', `已克隆 ${snapshot.name}`, snapshot.path);
+        get().pushToast('ok', `已${verb} ${snapshot.name}`, snapshot.path);
         return null;
       } catch (e) {
         const error = asAppError(e);

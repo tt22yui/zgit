@@ -20,7 +20,7 @@ import { useEffect, useRef, useState, type ReactElement, type ReactNode } from '
  * 后两种不是新动画：`App` 只在 `onboard` 上换阶段，字形、品牌、走带全复用 ——
  * 三个入口看到的是同一个仪式，只换说法。
  */
-export type SplashStage = 'probing' | 'loading' | 'cloning' | 'initializing';
+export type SplashStage = 'probing' | 'loading' | 'cloning' | 'checkingOut' | 'initializing';
 
 /** `in` = 盖着；`out` = 界面已就绪、正在淡出（这一帧 UI 已经在下面画好了）。 */
 export type SplashPhase = 'hidden' | 'in' | 'out';
@@ -144,9 +144,11 @@ export function SplashScreen({
       ? '正在检测 Git…'
       : stage === 'cloning'
         ? '正在克隆仓库…'
-        : stage === 'initializing'
-          ? '正在初始化仓库…'
-          : '正在打开仓库…';
+        : stage === 'checkingOut'
+          ? '正在检出工作副本…'
+          : stage === 'initializing'
+            ? '正在初始化仓库…'
+            : '正在打开仓库…';
 
   /*
    * 说明行。克隆 / 初始化把「叫什么」放在前半句：它们的信息量主要在对象上，
@@ -156,13 +158,13 @@ export function SplashScreen({
   let detail: ReactNode;
   if (stage === 'probing') {
     detail = '检查本机 git.exe 是否可用';
-  } else if (stage === 'cloning') {
+  } else if (stage === 'cloning' || stage === 'checkingOut') {
     detail =
       repoName === null || repoName === '' ? (
-        '从远端取回对象与文件'
+        stage === 'cloning' ? '从远端取回对象与文件' : '从远端检出文件'
       ) : (
         <>
-          从 <b>{repoName}</b> 取回对象与文件
+          从 <b>{repoName}</b> {stage === 'cloning' ? '取回对象与文件' : '检出文件'}
         </>
       );
   } else if (stage === 'initializing') {

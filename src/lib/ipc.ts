@@ -880,6 +880,20 @@ export function cloneRepo(
   return call<RepoSnapshot>('clone_repo', { url, parentDir, mergeNonEmpty });
 }
 
+/**
+ * `clone_svn` —— 检出工作副本（`svn checkout`）。
+ *
+ * 与 `clone_repo` 同一套参数与错误契约（`TARGET_NOT_EMPTY` / `ALREADY_REPO`），
+ * 只是不走 git、也不需要本机装 git。
+ */
+export function cloneSvn(
+  url: string,
+  parentDir: string,
+  mergeNonEmpty = false,
+): Promise<RepoSnapshot> {
+  return call<RepoSnapshot>('clone_svn', { url, parentDir, mergeNonEmpty });
+}
+
 /* ==================== 38~41：自动更新 ==================== */
 // 清单与载荷放在 GitHub Releases 上，Rust 侧直接发 HTTP；
 // 前端只负责触发和展示。**绝不在后台自动下载安装** —— 用户点了才动。

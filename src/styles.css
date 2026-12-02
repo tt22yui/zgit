@@ -7282,6 +7282,31 @@ body.is-col-resizing { cursor: col-resize; user-select: none; }
    现在：输入框与按钮同行、回显独占一行、分隔符由 JS 按平台算好（见 CloneModal）。
    宽度单开 480：地址与路径都是长等宽串，420 下必然只看得见一截。 */
 .modal-clone { width: 480px; }
+/* 仓库类型（自动 / Git / SVN）：三段小按钮。选中态与输入框聚焦同一套信号
+   （accent 边框 + 弱底），不然三个灰按钮看不出当前走哪条命令。 */
+.clone-kind { display: flex; gap: 6px; }
+.clone-kind button {
+  height: 28px;
+  padding: 0 14px;
+  border-radius: var(--r);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-input);
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+.clone-kind button:hover { color: var(--text); }
+.clone-kind button.is-on {
+  border-color: var(--accent);
+  background: var(--accent-weak);
+  color: var(--text);
+}
+.clone-kind-hint {
+  margin-top: 6px;
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  color: var(--text-3);
+}
 .modal-b .field { display: block; margin-bottom: 10px; }
 .modal-b .field:last-of-type { margin-bottom: 2px; }
 .field-k {

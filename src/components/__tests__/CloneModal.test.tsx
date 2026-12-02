@@ -97,11 +97,20 @@ describe('CloneModal · 三条校验文案（逐字）', () => {
     expect(screen.getByText('请填写仓库地址')).toBeInTheDocument();
   });
 
-  it('前缀非法 → 「地址要以 https:// 、ssh:// 或 git@ 开头」', async () => {
+  it('前缀非法 → 「地址要以 http:// 、https:// 、ssh:// 或 git@ 开头」', async () => {
     render(<CloneModal />);
     await userEvent.type(document.getElementById('cloneUrl') as HTMLElement, 'ftp://x/y.git');
     await userEvent.click(screen.getByRole('button', { name: '开始克隆' }));
-    expect(screen.getByText('地址要以 https:// 、ssh:// 或 git@ 开头')).toBeInTheDocument();
+    expect(
+      screen.getByText('地址要以 http:// 、https:// 、ssh:// 或 git@ 开头'),
+    ).toBeInTheDocument();
+  });
+
+  it('http:// （明文）也算合法前缀：不再报前缀错误，而是继续检查目录', async () => {
+    render(<CloneModal />);
+    await userEvent.type(document.getElementById('cloneUrl') as HTMLElement, 'http://h/a/b.git');
+    await userEvent.click(screen.getByRole('button', { name: '开始克隆' }));
+    expect(screen.getByText('请填写克隆到的目录')).toBeInTheDocument();
   });
 
   it('目录为空 → 「请填写克隆到的目录」', async () => {

@@ -257,12 +257,16 @@ pub fn clone_repo(
     if remote.is_empty() {
         return Err(AppError::new(ErrCode::GitFailed, "请填写仓库地址"));
     }
-    // 2) 前缀合法
+    // 2) 前缀合法（http:// 也收：内网 git 服务 / Gitea 走明文 HTTP 的不少）
     let lower = remote.to_lowercase();
-    if !(lower.starts_with("https://") || lower.starts_with("ssh://") || lower.starts_with("git@")) {
+    if !(lower.starts_with("http://")
+        || lower.starts_with("https://")
+        || lower.starts_with("ssh://")
+        || lower.starts_with("git@"))
+    {
         return Err(AppError::new(
             ErrCode::GitFailed,
-            "地址要以 https:// 、ssh:// 或 git@ 开头",
+            "地址要以 http:// 、https:// 、ssh:// 或 git@ 开头",
         ));
     }
     // 3) 父目录非空

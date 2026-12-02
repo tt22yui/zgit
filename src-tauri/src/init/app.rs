@@ -265,7 +265,7 @@ pub fn run() {
             //
             // 只追加在注册表**末尾**：既有 105 条的相对顺序一个字节不动
             // （docs/14 §2 的隔离判据是「`git diff` 只有 `+` 行」）。
-            // 共 9 条，只覆盖「打开 / 刷新 / 更新 / 提交 / 看历史」。
+            // 共 10 条：打开 / 刷新 / 更新 / 提交 / 看历史 / 检出。
             // **没有**分支、标签、revert、resolve、cleanup、upgrade、add：
             // svn 的分支就是目录，做成 git 同名按钮只会让两边语义互相污染。
             commands::svn::probe_svn,
@@ -275,9 +275,10 @@ pub fn run() {
             commands::svn::get_svn_log,
             commands::svn::get_svn_revision,
             commands::svn::svn_diff,
-            // 写操作（只这两条：更新 / 提交）
+            // 写操作（更新 / 提交 / 检出）
             commands::svn::svn_update,
             commands::svn::svn_commit,
+            commands::svn::clone_svn,
         ])
         .setup(|app| {
             // 启动的第一件事：把「这次跑在哪个数据目录、为什么」写进日志。
