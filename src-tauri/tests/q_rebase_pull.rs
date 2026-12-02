@@ -501,7 +501,7 @@ fn rebase_pull_allows_untracked_only_worktree_as_git_itself_does() {
 /// 而不是手搓 `FileChange`。原因：前端拿到的 `status`/`staged` 两个字段**完全**由这条
 /// 流水线决定，手搓一个「我以为长这样」的结构体，验的就只是我的想象。
 fn frontend_tracked_changes(repo: &Repo) -> Vec<String> {
-    let snapshot = zgit_lib::status::snapshot(&repo.root, false).expect("status 应能跑");
+    let snapshot = zgit_lib::status::snapshot(&repo.root).expect("status 应能跑");
     snapshot
         .changes
         .into_iter()

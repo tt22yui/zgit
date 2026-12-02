@@ -306,7 +306,7 @@ fn commit_only_staged_files_and_keeps_message_verbatim() {
     assert!(!result.hash.is_empty());
 
     // 未暂存的 a.txt 仍然留在工作区且仍未暂存
-    let snapshot = status::snapshot(repo.root(), false).expect("status");
+    let snapshot = status::snapshot(repo.root()).expect("status");
     let a = snapshot.changes.iter().find(|c| c.path == "a.txt").expect("a.txt 应仍在变更列表");
     println!("[commit] a.txt staged={} status={} add={:?}", a.staged, a.status, a.add);
     assert!(!a.staged, "a.txt 没有被暂存，提交后仍是未暂存改动");
@@ -432,7 +432,7 @@ fn stash_push_then_pop_round_trip() {
     assert_eq!(popped.remaining, 0);
     assert_eq!(repo.stash_count(), 0, "`git stash list` 应少一条（变 0）");
 
-    let snapshot = status::snapshot(repo.root(), false).expect("status");
+    let snapshot = status::snapshot(repo.root()).expect("status");
     let modified = snapshot.changes.iter().find(|c| c.path == "a.txt").expect("a.txt 应回来");
     let untracked = snapshot.changes.iter().find(|c| c.path == "新文件.txt").expect("未跟踪文件应回来");
     println!(
@@ -478,7 +478,7 @@ fn stash_pop_conflict_returns_stash_conflict_and_keeps_stash() {
     assert_eq!(repo.unmerged_count(), 1, "冲突文件应处于未合并状态（U）");
 
     // 冲突文件在未暂存框里以 U 出现（前端据此置顶展示）
-    let snapshot = status::snapshot(repo.root(), false).expect("status");
+    let snapshot = status::snapshot(repo.root()).expect("status");
     let conflicted = snapshot.changes.iter().find(|c| c.path == "a.txt").expect("a.txt");
     println!("[stash-conflict] status={} staged={}", conflicted.status, conflicted.staged);
     assert_eq!(conflicted.status, "U");
@@ -784,7 +784,7 @@ fn status_reports_line_counts_and_none_for_binary() {
     repo.write("未跟踪.txt", "u1\nu2\nu3\n");
     repo.write_bytes("logo.bin", &[0x89, 0x00, 0x01, 0x02, 0x00]);
 
-    let snapshot = status::snapshot(repo.root(), false).expect("status 应成功");
+    let snapshot = status::snapshot(repo.root()).expect("status 应成功");
     for change in &snapshot.changes {
         println!(
             "[status] {} status={} staged={} add={:?} del={:?} binary={}",
@@ -839,7 +839,7 @@ fn status_deletion_reports_del_lines() {
     // 删掉一行 → numstat 应为 +0 -1
     repo.write("two.txt", "keep\n");
 
-    let snapshot = status::snapshot(repo.root(), false).expect("status");
+    let snapshot = status::snapshot(repo.root()).expect("status");
     let entry = snapshot.changes.iter().find(|c| c.path == "two.txt").expect("two.txt");
     println!(
         "[status-del] {} status={} add={:?} del={:?}",
@@ -876,10 +876,10 @@ fn write_lock_second_call_is_busy_and_does_not_queue() {
     drop(third);
 }
 
-/* ============ 20. force_full：未跟踪文件过多时降级，强制完整后恢复（R-10） ============ */
+/* ============ 20. 未跟踪文件再多也逐条列出（v0.4.11 取消降级，R-10 已废止） ============ */
 
 #[test]
-fn force_full_bypasses_untracked_downgrade() {
+fn many_untracked_files_are_listed_one_by_one() {
     common::setup_data_dir();
     let repo = Repo::with_initial_commit();
     // 200 个未跟踪文件，**放在仓库根**：`git status -u normal` 会把未跟踪目录折叠成一条
@@ -888,45 +888,16 @@ fn force_full_bypasses_untracked_downgrade() {
         repo.write(&format!("bulk{index:03}.txt"), "a\nb\n");
     }
 
-    // 正常一次 status：应当完整（200 条），untracked_hidden=false
-    let full = status::snapshot(repo.root(), false).expect("完整 status");
-    println!(
-        "[force_full] full.changes={} untrackedHidden={}",
-        full.changes.len(),
-        full.untracked_hidden
-    );
-    assert!(!full.untracked_hidden);
+    // 一条都不能少：v0.4.11 之后没有「未跟踪文件太多就 `--untracked-files=no`」的降级，
+    // 把新文件藏起来等于客户端里看不见它们（用户只能回命令行 `git add`）。
+    // 慢由显示层兜（变更列表切树视图并全部收起），不靠藏文件。
+    let full = status::snapshot(repo.root()).expect("status 应成功");
+    println!("[untracked] changes={}", full.changes.len());
     assert_eq!(full.changes.len(), 200, "200 个未跟踪文件应逐条出现在 changes 里");
     assert!(
         full.changes.iter().all(|c| c.add.is_none()),
         "未跟踪文件不再逐个算行数（v0.41：200 个文件就是 200 次读盘，换来的只是一个 +N）"
     );
-
-    // 降级态（huge_worktree 标记生效后）：未跟踪文件被隐藏
-    let downgraded = status::snapshot(repo.root(), true).expect("降级 status");
-    println!(
-        "[force_full] downgraded.changes={} untrackedHidden={}",
-        downgraded.changes.len(),
-        downgraded.untracked_hidden
-    );
-    assert!(downgraded.untracked_hidden);
-    assert!(downgraded.changes.is_empty(), "`--untracked-files=no` 下应看不到未跟踪文件");
-
-    // 标记 API：mark → true，clear（force_full 成功后调用）→ false
-    let state = AppState::new();
-    let path = repo.path();
-    assert!(!state.is_huge(&path));
-    state.mark_huge(&path);
-    assert!(state.is_huge(&path), "mark_huge 后应置位");
-    state.clear_huge(&path);
-    assert!(!state.is_huge(&path), "force_full 成功后应清除标记");
-
-    // 阈值可被环境变量覆盖（QA 用）：置 1ms 后任何一次 status 都算「慢」
-    std::env::set_var("ZGIT_HUGE_STATUS_MS", "1");
-    let slow = status::run(repo.root(), false).expect("status::run");
-    std::env::remove_var("ZGIT_HUGE_STATUS_MS");
-    println!("[force_full] slow flag with 1ms threshold = {}", slow.slow);
-    assert!(slow.slow, "阈值调成 1ms 后应判定为慢，用于走降级路径");
 }
 
 /* ============ 21. 历史列表的「未推送」标记（Commit.unpushed） ============ */

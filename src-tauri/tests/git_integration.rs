@@ -257,7 +257,7 @@ fn get_status_matches_git_porcelain_v2_line_count() {
         return;
     }
     let path = repo_path_string();
-    let snapshot = status::snapshot(Path::new(&path), false).expect("status 应成功");
+    let snapshot = status::snapshot(Path::new(&path)).expect("status 应成功");
 
     /*
      * 外部参照必须与实现**同口径**：`status::snapshot` 传的是
@@ -291,7 +291,9 @@ fn get_status_matches_git_porcelain_v2_line_count() {
         snapshot.changes.len() as u32,
         "两个计数之和应等于改动总数"
     );
-    assert!(!snapshot.untracked_hidden);
+    // 未跟踪文件必须逐条出现在 changes 里（v0.4.11 起没有「藏起来」的降级分支，
+    // 原来的 `untracked_hidden` 字段已随该机制一起删除）。上面那条
+    // 「changes 条数与 git status 一致」的断言已经覆盖了这一点。
 
     eprintln!(
         "[get_status] changes={} staged={} unstaged={}",

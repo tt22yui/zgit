@@ -281,7 +281,6 @@ pub struct StatusSnapshot {
     pub changes: Vec<FileChange>,
     pub staged_count: u32,
     pub unstaged_count: u32,
-    /// 是否因未跟踪文件过多而启用 `--untracked-files=no`（R-10）
     /// `branch.*` 头（v0.9）。`None` = status 输出里没有任何头信息（极老 git / 解析失败），
     /// 此时 `repo::snapshot` 回落到旧的三条探测命令。
     ///

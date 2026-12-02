@@ -178,7 +178,7 @@ fn restore_files_splits_tracked_and_untracked() {
     // untracked：全新文件
     std::fs::write(dir.path().join("new.ts"), "临时文件\n").expect("write new.ts");
 
-    let before = zgit_lib::status::snapshot(dir.path(), false).expect("status");
+    let before = zgit_lib::status::snapshot(dir.path()).expect("status");
     assert_eq!(before.changes.len(), 2, "应有两处改动：{:?}", before.changes);
 
     let after = ops::restore_files(&repo, &["b.ts".to_string(), "new.ts".to_string()])

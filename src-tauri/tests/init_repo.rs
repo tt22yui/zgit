@@ -225,7 +225,7 @@ fn opened_empty_repo_after_init_has_empty_log() {
     assert!(set.tags.is_empty());
 
     // 空仓库 status：0 个改动
-    let st = status::snapshot(Path::new(&path), false).expect("空仓库 status 不应报错");
+    let st = status::snapshot(Path::new(&path)).expect("空仓库 status 不应报错");
     assert!(st.changes.is_empty(), "空目录 init 后不该有改动");
 
     eprintln!(
