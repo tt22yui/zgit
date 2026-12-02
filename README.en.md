@@ -142,8 +142,8 @@ npm run tauri dev      # dev: frontend HMR, Rust changes trigger a rebuild
 | `npm run tauri build` / `npm run pack` | compile + package (Windows: `win64.zip` + bare exe + `latest.json`; macOS: dmg) |
 | `cd src-tauri && cargo test` | Rust unit tests (backend parsing and platform decisions) |
 
-Minimum bar before committing: `npx tsc --noEmit` clean + `npx vitest run` all green. CI runs the same
-two, plus `cargo test` on both platforms.
+Minimum bar before committing: `npx tsc --noEmit` clean + `npx vitest run` all green (plus
+`cd src-tauri && cargo test` before tagging). CI only packages and publishes, it does not run tests.
 
 Contributions: see [`CONTRIBUTING.md`](CONTRIBUTING.md) (requirements, commands, commit conventions,
 PR bar; Chinese). Security issues: use the private channel described in [`SECURITY.md`](SECURITY.md) —
@@ -157,7 +157,7 @@ src-tauri/               Rust side: git subprocess, porcelain parsing, preferenc
 scripts/                 build / release scripts (pack.mjs, tauri.mjs, bump_version.py, capture_window.py)
 assets/                  diagrams used by the README (ui-map-changes.svg, ui-map-history.svg)
 ai/                      AI collaboration knowledge base: conventions / lessons / decisions / skills
-.github/workflows/       ci.yml (push/PR checks), release.yml (tag → build → attach to Release)
+.github/workflows/       release.yml (the only CI: v* tag → build → attach to Release, no tests)
 package.json / vite.config.ts / index.html / tsconfig*.json   frontend project (at the root)
 AGENTS.md                minimal entry point for AI coding assistants and humans (content in ai/)
 ```

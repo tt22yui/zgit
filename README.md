@@ -127,7 +127,8 @@ npm run tauri dev      # 开发：前端 HMR，改 Rust 会重编
 | `npm run tauri build` / `npm run pack` | 编译 + 出包（Win: `win64.zip` + 裸 exe + `latest.json`；macOS: dmg） |
 | `cd src-tauri && cargo test` | Rust 单测（后端解析与平台决策逻辑） |
 
-提交前的最低门槛：`npx tsc --noEmit` 干净 + `npx vitest run` 全绿。CI 同样跑这两条，外加两平台 `cargo test`。
+提交前的最低门槛：`npx tsc --noEmit` 干净 + `npx vitest run` 全绿（打 tag 前另建议 `cd src-tauri && cargo test`）。
+CI 只负责发包，不跑测试。
 
 想参与贡献请看 [`CONTRIBUTING.md`](CONTRIBUTING.md)（环境、常用命令、提交约定、PR 门槛）；
 发现安全问题请走 [`SECURITY.md`](SECURITY.md) 的私下渠道，**不要开公开 issue**。
@@ -140,7 +141,7 @@ src-tauri/               Rust 侧：git 子进程、porcelain 解析、偏好、
 scripts/                 打包 / 发版脚本（pack.mjs、tauri.mjs、bump_version.py、capture_window.py）
 assets/                  README 用的示意图（ui-map-changes.svg、ui-map-history.svg）
 ai/                      AI 协作经验库：约定 / 教训 / 决策 / skills / 历史日志归档
-.github/workflows/       ci.yml（push/PR 体检）、release.yml（推 tag 出包并挂 Release）
+.github/workflows/       release.yml（唯一 CI：推 v* tag 出包并挂 Release，不跑测试）
 package.json / vite.config.ts / index.html / tsconfig*.json   前端工程（在仓库根）
 AGENTS.md                所有 AI 编码助手与人的极简入口（正文在 ai/）
 ```

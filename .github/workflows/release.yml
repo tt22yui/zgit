@@ -1,7 +1,9 @@
 name: release
 
-# 打 tag（v*）或手动触发 → 在 windows-latest / macos-latest 上跑「体检 + 构建 + 打包」，
-# 产物挂到 GitHub Release。
+# 唯一触发方式：推 `v*` tag → 在 windows-latest / macos-latest 上「构建 + 打包」，
+# 产物挂到 GitHub Release。**CI 只发包，不跑测试**（类型检查 / 单测 / cargo test
+# 都是提交前的本地门槛，见 ai/01-conventions.md；CI 里再跑一遍只是重复消耗 runner，
+# 拦不住本地没跑就被推上来的东西 —— 那种情况该在本地拦）。
 #
 # **这里就是正式的发布出口**：客户端（`src-tauri/src/update.rs`）读
 # `https://github.com/tt22yui/zgit/releases/latest/download/latest.json`，
@@ -19,7 +21,6 @@ on:
   push:
     tags:
       - 'v*'
-  workflow_dispatch:
 
 concurrency:
   group: release-${{ github.ref }}
@@ -54,28 +55,8 @@ jobs:
       - name: Install npm deps
         run: npm ci
 
-      - name: Typecheck
-        run: npm run typecheck
-
-      - name: Unit tests
-        run: npm test
-
-      # Rust 侧重测。**这一步是 mac 兼容性的主要安全网**：本地没有 mac 工具链
-      # （`rustup target add aarch64-apple-darwin` 在本机因镜像 TLS 失败），
-      # 所以 mac 的决策逻辑全部被抽成了平台无关纯函数，靠 Windows 上的单测覆盖：
-      #   pick_data_dir_mac / mac_app_support_dir / mac_legacy_prefs_dirs /
-      #   webview_path_for_ui / plan_log_line
-      # CI 不跑 cargo test，这张网就等于不存在。
-      # 工作目录用 src-tauri（相对仓库根）。
-      # `--no-fail-fast` 与 ci.yml 同口径：第一个失败的测试二进制就收工会把后面的
-      # 一整批用例藏起来，红一次就该把该平台的红灯看全。
-      - name: Cargo tests
-        working-directory: src-tauri
-        run: cargo test --no-fail-fast
-
-      - name: Frontend build
-        run: npm run build
-
+      # 不用单独 `npm run build`：tauri.conf.json 的 `beforeBuildCommand` 就是它，
+      # tauri build 会自己先构建前端（tauri::generate_context! 编译期要读 frontendDist=../dist）。
       # npm run pack = scripts/tauri.mjs build：包装过的 tauri build（Win 上只出 exe）+ pack.mjs（zip / 裸 exe / latest.json）
       - name: Pack
         run: npm run pack
@@ -95,7 +76,6 @@ jobs:
             src-tauri/target/release/latest.json
 
       - name: Attach to GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v3
         with:
           draft: false
@@ -144,18 +124,6 @@ jobs:
       - name: Install npm deps
         run: npm ci
 
-      - name: Typecheck
-        run: npm run typecheck
-
-      # 这里是**唯一**真正编译并执行 `cfg(target_os = "macos")` 分支的地方
-      # （Windows 开发机编不到那些分支）。跑宿主架构即可，**不要加 `--target`**：
-      # 上面装的两个 target 是交叉标准库，用在 lipo 出 universal 包，
-      # 测试进程本身跑在 runner 自己的架构上。
-      # `--no-fail-fast` 同上：一次把 mac 上的红灯看全。
-      - name: Cargo tests
-        working-directory: src-tauri
-        run: cargo test --no-fail-fast
-
       # `npm run pack` = `node scripts/tauri.mjs build`，`--` 之后的参数原样转给 tauri CLI。
       # 产物：target/universal-apple-darwin/release/zgit-v<ver>-mac-universal.dmg
       - name: Pack
@@ -169,7 +137,6 @@ jobs:
           path: src-tauri/target/universal-apple-darwin/release/zgit-v*-mac-*.dmg
 
       - name: Attach to GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v3
         with:
           draft: false

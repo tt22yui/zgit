@@ -233,8 +233,11 @@
   复制进 `target/debug/deps/data` → `tests/common/mod.rs` 统一设数据目录隔离，所有集成二进制接入。
 - **Windows `symlink_file` 要特权 → 测试静默跳过还报 ok（假绿）** → 用 `mklink /J` 的 junction（免权限，Rust 里同样 `is_symlink()==true`）。
 - **共享 fixture 跨平台大小写差异** → Windows 不区分大小写、mac/Linux 区分 → 差异部分改 `cfg(windows)` 单测 + TS 独立用例。
-- **CI 不跑 `cargo test` 时 mac 兼容性零安全网** → mac 分支本地编不到 → CI 必须跑 win + mac 两平台 `cargo test`，
-  且 mac 任务 cargo test 用宿主架构、**别加 `--target`**（`--target` 只用于 lipo 出 universal 包）。
+- **CI 只发包、不跑测试（2026-12-02 起）→ mac 兼容性再没有远端安全网** → `cfg(target_os = "macos")`
+  分支本地编不到，以前靠 release.yml 的 mac 任务兜；现在只能靠「打 tag 前本地 `cargo test --no-run`」
+  + 把 mac 决策逻辑抽成平台无关纯函数（`pick_data_dir_mac` / `mac_app_support_dir` / `mac_legacy_prefs_dirs` /
+  `webview_path_for_ui` / `plan_log_line`）用 Windows 单测覆盖。要恢复兜底就往 mac 任务加回 `cargo test`
+  （宿主架构，**别加 `--target`**，`--target` 只用于 lipo 出 universal 包）。
 - **CI 加 eslint / cargo fmt 前先补配置** → 仓库没有 eslint 配置、rustfmt 未全装，硬加会让本地与 CI 判据不一致
   → 要么先补齐配置单独提，要么不加。
 - **外部参照与实现不同口径 → 必然假红** → `get_status_matches_...` 的参照命令传了 `--no-renames`，

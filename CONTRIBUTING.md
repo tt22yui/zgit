@@ -41,7 +41,7 @@ npm install
 
 ## PR 前的门槛
 
-提 PR 前请确保下面几条都在本地过了（CI 也跑同样这几条，只是多两个平台的 `cargo test`）：
+提 PR 前请确保下面几条都在本地过了（CI 只发包、不跑测试，这几条全靠自觉）：
 
 1. `npx tsc --noEmit` 干净，零错误；
 2. `npx vitest run` 全绿；

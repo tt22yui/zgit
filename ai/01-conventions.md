@@ -137,6 +137,8 @@ tag：v0.2.3（annotated，指向 b92f123）
 ### 发布不做什么
 
 - **不构建、不打包、不上传**：`npm run pack` 与「推 tag → CI 挂 Release」是流水线下一段，与定版分开。
+  CI（`release.yml`）只在推 `v*` tag 时构建 + 打包 + 挂 Release，**不跑任何测试** —— tsc / vitest / `cargo test`
+  都是打 tag 前的本地门槛，自己过。
 - **不推送**（见硬规则 3）。
 - **不批量 add**。
 - **不重写已推送的 tag**。
