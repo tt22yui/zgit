@@ -1,0 +1,178 @@
+name: release
+
+# 打 tag（v*）或手动触发 → 在 windows-latest / macos-latest 上跑「体检 + 构建 + 打包」，
+# 产物挂到 GitHub Release。
+#
+# **这里就是正式的发布出口**：客户端（`src-tauri/src/update.rs`）读
+# `https://github.com/tt22yui/zgit_gh/releases/latest/download/latest.json`，
+# 按清单里的 `url` 下裸 exe 并原地替换。所以 Windows 任务的 Release 附件必须包含
+# `latest.json` + `zgit-v*-win64.exe`，缺一个自动更新就断了。
+#
+# 不做签名 —— 更新的可信边界是「这个仓库的写权限」（清单和载荷在同一个 Release 里，
+# sha256 只防「传了一半」；理由写在 update.rs 顶部，那里也解释了为什么不用
+# tauri-plugin-updater）。macOS 的签名 / 公证需要 Apple 开发者证书，目前没有，
+# 所以 mac 产物是**未签名**的，分发方式（含 Gatekeeper 处理）见 README 的「macOS 未签名怎么办」。
+#
+# 仓库是标准 Tauri 结构：前端在仓库根，Rust 在 src-tauri/。所有命令默认在根目录跑。
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install npm deps
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Unit tests
+        run: npm test
+
+      # Rust 侧重测。**这一步是 mac 兼容性的主要安全网**：本地没有 mac 工具链
+      # （`rustup target add aarch64-apple-darwin` 在本机因镜像 TLS 失败），
+      # 所以 mac 的决策逻辑全部被抽成了平台无关纯函数，靠 Windows 上的单测覆盖：
+      #   pick_data_dir_mac / mac_app_support_dir / mac_legacy_prefs_dirs /
+      #   webview_path_for_ui / plan_log_line
+      # CI 不跑 cargo test，这张网就等于不存在。
+      # 工作目录用 src-tauri（相对仓库根）。
+      # `--no-fail-fast` 与 ci.yml 同口径：第一个失败的测试二进制就收工会把后面的
+      # 一整批用例藏起来，红一次就该把该平台的红灯看全。
+      - name: Cargo tests
+        working-directory: src-tauri
+        run: cargo test --no-fail-fast
+
+      - name: Frontend build
+        run: npm run build
+
+      # npm run pack = scripts/tauri.mjs build：包装过的 tauri build（Win 上只出 exe）+ pack.mjs（zip / 裸 exe / latest.json）
+      - name: Pack
+        run: npm run pack
+
+      # latest.json 是**自动更新的清单**（客户端读 `releases/latest/download/latest.json`），
+      # 裸 exe 是清单指向的载荷 —— 两者必须和 zip 一起挂到 Release，缺一个更新链就断。
+      # 上传顺序无所谓：`releases/latest` 只在 Release 非 draft 时生效，客户端不会在
+      # 「清单到了、exe 还没到」的中间态下拿到一份指向空处的清单。
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: zgit-windows-${{ github.ref_name }}
+          if-no-files-found: error
+          path: |
+            src-tauri/target/release/zgit-v*-win64.zip
+            src-tauri/target/release/zgit-v*-win64.exe
+            src-tauri/target/release/latest.json
+
+      - name: Attach to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: false
+          generate_release_notes: true
+          files: |
+            src-tauri/target/release/zgit-v*-win64.zip
+            src-tauri/target/release/zgit-v*-win64.exe
+            src-tauri/target/release/latest.json
+
+  # macOS：出**universal** dmg（Intel + Apple Silicon 一份包，两个架构都能装）。
+  #
+  # 为什么要 `--target universal-apple-darwin`：runner 是 Apple Silicon，
+  # 不带 target 时 `process.arch` 是 arm64，产物就只会是 `-mac-arm64`，Intel Mac 装不上。
+  # universal 构建需要两个 Rust target 都装上（macos-latest 自带 aarch64，补 x86_64）。
+  # 另外这条 `--target` 会被 `scripts/tauri.mjs` 解析后传给 `pack.mjs`，
+  # 后者据此去 `target/universal-apple-darwin/release` 找产物 —— 所以产物路径下面也带 triple。
+  #
+  # 签名 / 公证仍未接入（没有证书），分发方式见 README 的「macOS 未签名怎么办」。
+  macos:
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      # universal 包 = 两个架构 lipo 成一份，两个 target 都必须先装好。
+      # macos-latest 是 Apple Silicon（aarch64 是宿主默认 target），漏了 x86_64 会直接编译失败。
+      - name: Add Rust targets (universal)
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+
+      - name: Cache cargo
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install npm deps
+        run: npm ci
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      # 这里是**唯一**真正编译并执行 `cfg(target_os = "macos")` 分支的地方
+      # （Windows 开发机编不到那些分支）。跑宿主架构即可，**不要加 `--target`**：
+      # 上面装的两个 target 是交叉标准库，用在 lipo 出 universal 包，
+      # 测试进程本身跑在 runner 自己的架构上。
+      # `--no-fail-fast` 同上：一次把 mac 上的红灯看全。
+      - name: Cargo tests
+        working-directory: src-tauri
+        run: cargo test --no-fail-fast
+
+      # `npm run pack` = `node scripts/tauri.mjs build`，`--` 之后的参数原样转给 tauri CLI。
+      # 产物：target/universal-apple-darwin/release/zgit-v<ver>-mac-universal.dmg
+      - name: Pack
+        run: npm run pack -- --target universal-apple-darwin
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: zgit-macos-${{ github.ref_name }}
+          if-no-files-found: error
+          path: src-tauri/target/universal-apple-darwin/release/zgit-v*-mac-*.dmg
+
+      - name: Attach to GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: false
+          generate_release_notes: true
+          files: |
+            src-tauri/target/universal-apple-darwin/release/zgit-v*-mac-*.dmg

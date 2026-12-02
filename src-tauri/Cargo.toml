@@ -1,0 +1,79 @@
+[package]
+name = "zgit"
+version = "1.1.1"
+description = "ZGit · 轻量 Git 桌面客户端"
+authors = ["ZGit Team"]
+license = "AGPL-3.0-only"
+edition = "2021"
+rust-version = "1.77"
+
+[lib]
+name = "zgit_lib"
+# crate 根不再放在 `src/lib.rs`：`src/` 根下只允许 `main.rs`，
+# 因此根文件收进 `src/init/mod.rs`（`init/` 是装配套：crate 根 + app.rs）。
+# `name` 保持 `zgit_lib` —— `main.rs` 的 `zgit_lib::run()` 与
+# `tests/` 里 42 处 `zgit_lib::…` 都靠它，不要改。
+path = "src/init/mod.rs"
+# 只要 rlib。`staticlib` / `cdylib` 是给 iOS / Android 链接用的，桌面端的
+# `main.rs` 走 `zgit_lib::run()` 只需要 rlib。
+#
+# 留着它们的代价实测过：每次 Rust 改动都要额外产出一个 **777 MB** 的
+# `zgit_lib.lib`（staticlib 把全部依赖打平成静态库）+ 一个 .dll + 一份 PDB，
+# `target/debug` 因此涨到 24 GB，增量构建从几秒变成 18~27 秒。
+crate-type = ["rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+# 打开外部链接（Git 下载页等）。`window.open` 在 Tauri 里要么被拦、要么开出一个
+# 没有地址栏/关闭按钮的裸 webview，交给系统默认浏览器才是对的做法。
+tauri-plugin-opener = "2"
+# 日志：Rust 与前端共用一套 `log` facade，落到 `<数据目录>/logs/zgit.log`。
+# 便携模式下必须跟着 data/ 走（不能默认落 %LOCALAPPDATA%），否则换个机器找不到日志。
+tauri-plugin-log = "2"
+log = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+wait-timeout = "0.2"
+chrono = { version = "0.4", features = ["serde"] }
+# 仅用于 §A6 的 write_lock（tokio::sync::Mutex）与把阻塞的 git 调用挪出异步线程池
+tokio = { version = "1", features = ["sync", "rt"] }
+# 自动更新包校验（update.rs）。纯 Rust，不拉 OpenSSL 一类的本机库；只用来算 sha256。
+sha2 = "0.10"
+# 自动更新取清单与载荷（GitHub Releases）。用 ureq 而不是 reqwest：这里就是
+# 「阻塞地 GET 一个文件」，同步语义直白、依赖比 async 那套小一截；TLS 走 rustls
+# （纯 Rust，不依赖系统 schannel/OpenSSL，行为在各机器上一致）。
+ureq = "3"
+
+# 自动更新的替换器进程要有三件事：等旧进程退出（Threading）、
+# 失败时弹系统消息框（WindowsAndMessaging）。本来就在 tauri 的依赖树里，
+# 这里只是显式提上来并打开需要的 feature，不增加下载量。
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_System_Threading",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[dev-dependencies]
+tempfile = "3"
+
+# 开发构建：只保留行号级调试信息。
+#
+# 默认 `debug = 2`（full）会让每次链接重写一份 127 MB 的 `zgit.pdb`，
+# 而开发时真正用到的是 panic backtrace 的行号，不是变量级调试。
+# `1` = line-tables-only，PDB 小一个量级，链接明显快。
+# 真要单步调试变量时，临时改回 2 即可。
+[profile.dev]
+debug = 1
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true

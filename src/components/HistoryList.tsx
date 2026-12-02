@@ -1,0 +1,1168 @@
+/**
+ * D 区：历史列表（v0.3 D-03~D-07 + R-4 修正）。
+ *
+ * 五列栅格：泳道 / 提交信息 / 时间 / 作者 / 哈希，全部走 CSS 变量。
+ * 关键点：
+ * - **表头移进滚动容器**（`sticky` 吸顶）；表头与行体的宽度**只认 `--list-w`**
+ *   这一个读数（由 `useListWidth` 量 `.hist-scroll` 得到），不各自求解 —— 见该文件
+ *   里「为什么列会错位」的说明。列被拖宽、轨道总和超出容器时 grid 自身溢出，
+ *   横向滚动 + 表头跟随仍然成立（风险 2）；
+ * - 哈希列显示 **7 位短 sha**（`hash.slice(0, 7)`），`title` 是全 sha；
+ * - ref chip 固定最多 3 个（`REF_CHIP_LIMIT`），剩余收成 `+N`（`title` 给全量名单）；
+ * - 列宽拖动 / 双击复位见 `useColResize`；≤1280px 隐藏作者列且**保持 4 列**（R-4）。
+ * - > 500 行才启用虚拟滚动（R-10）；虚拟层的绝对定位容器同样带 `max-content`。
+ */
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactElement,
+} from 'react';
+
+import {
+  computeGraph,
+  graphGeometry,
+  laneLineVar,
+  laneTintVar,
+  type GraphRow,
+} from '../lib/graph';
+import { buildRefChips, capChips, splitPrimaryBranch, type RefChip } from '../lib/refs';
+import { baseName, dirName } from '../lib/paths';
+import { rememberScroll, takeScroll } from '../lib/scrollMemory';
+import { fmtListTime } from '../lib/time';
+import { useColResize } from '../hooks/useColResize';
+import { useListWidth } from '../hooks/useListWidth';
+import { useVirtualRows } from '../hooks/useVirtualRows';
+import { VIRTUAL_THRESHOLD, isBusyFor, isHeadCommit, useAppStore } from '../store';
+import { logger } from '../lib/logger';
+import { CommitContextMenu } from './CommitContextMenu';
+import { IconClose, IconCommit, IconEmpty, IconFileDoc, IconSearch } from './Icons';
+import { tip } from './Tooltip';
+
+/** 行高基准（与 `styles.css` 的 `--row-h-hist: 34px`、`useShortcuts` 的估算口径一致）。 */
+const ROW_HEIGHT = 34;
+/**
+ * 没有 ref chips 的行的空数组。
+ *
+ * 必须是常量：`chipsByHash.get(hash) ?? []` 每次渲染都会造一个新数组，
+ * `memo` 的浅比较当场失效（等于没 memo）。
+ */
+const EMPTY_CHIPS: RefChip[] = [];
+
+/** 切换超过这个时长才升级成「进度条 + 已用时长」（本地正常切换 100~200ms 就结束了）。 */
+const SLOW_SWITCH_MS = 500;
+/** 超过这个时长再补一句解释，免得用户以为卡死。 */
+const VERY_SLOW_SWITCH_MS = 6000;
+/**
+ * 「落点脉冲」的窗口（v0.3.17）。
+ *
+ * CSS 里是 `landRing 430ms × 2`（两下呼吸）→ 900ms 兜住两下；到点就把 `is-landing`
+ * 摘掉，行不会一直挂着动画类（虚拟滚动复用行时容易把动画播到别的行上）。
+ */
+const LAND_MS = 900;
+/**
+ * 名条 `title` 里的「这是什么 ref」（v0.3.17）。
+ *
+ * 名条只显示名字本身（泳道色已经把「它属于哪条线」说了），title 补一句来源，
+ * 否则远程分支 `origin/main` 与本地 `main` 在名条上只能靠名字自己区分。
+ */
+const NAMETAG_KIND: Record<RefChip['kind'], string> = {
+  head: '当前分支',
+  local: '分支',
+  remote: '远程分支',
+  tag: '标签',
+};
+
+/** 「上方提交退后」的错开：第一行 90ms 起，每往上一行 +26ms（与原型一致）。 */
+const OFF_DELAY_START_MS = 90;
+const OFF_DELAY_STEP_MS = 26;
+
+interface HistoryRowProps {
+  row: GraphRow;
+  index: number;
+  selected: boolean;
+  chips: RefChip[];
+  timeMode: 'relative' | 'absolute';
+  /** 行高（与虚拟化 estimateSize 必须同一个值，泳道几何按它推导） */
+  rowHeight: number;
+  /**
+   * 未推送提交的 hash 集合。
+   *
+   * 必须是**稳定引用**（上层 `useMemo` 一次建好）：`memo(HistoryRow)` 是浅比较，
+   * 每次渲染现造一个 Set 等于把它废掉。
+   */
+  pushSet: ReadonlySet<string>;
+  /**
+   * 「已经不在任何 ref 上」（被 reset 丢弃）的提交集合（后端 `Commit.orphaned`）。
+   *
+   * 与 `pushSet` 同样要求**稳定引用**（`useMemo` 一次建好）：`memo(HistoryRow)` 是浅比较。
+   * 这一档的优先级**高于**「未推送」—— 这些提交已经不在任何会前进的历史里，
+   * 画成空心圆（= 等着推上去）同样是错的。
+   */
+  orphanedSet: ReadonlySet<string>;
+  /**
+   * 上一行的提交 hash，用来判上半段那端的「子」还在不在本地。
+   *
+   * 单独判上半段是因为它的两端分属两行：上端是上一行那条泳道在等的提交，
+   * 下端是本行在等的 hash。只拿得到本行时，跨界的那条边会被误判成「已推送」。
+   */
+  prevHash: string | null;
+  /**
+   * 「不在 HEAD 祖先链上」的提交集合（后端 `Commit.offChain`，v0.3.17）。
+   *
+   * 与 `pushSet` / `orphanedSet` 同形：同样要求**稳定引用**（`useMemo`），
+   * 否则 `memo(HistoryRow)` 的浅比较每帧都失效。
+   */
+  offChainSet: ReadonlySet<string>;
+  /** 这一行是不是 HEAD（当前位置）—— 左缘竖条与「当前」徽标都只看它 */
+  isHead: boolean;
+  /**
+   * 这一行「退后」的时间（ms）：落点后上方各行由近及远逐个开始变淡。
+   *
+   * 由上层按「到 HEAD 行的距离」算好传进来（26ms 一行、90ms 起），这里只交给 CSS 变量
+   * `--off-delay`。不在这里用 setTimeout 逐行改类名：列表是虚拟滚动的，行元素会被复用，
+   * 定时器一旦赶上卸载 / 复用就会把延迟打到别的行上。
+   */
+  offDelay: number;
+  /** 这一行是不是「刚落到这儿」的 HEAD（900ms 瞬态）：播两下内描边脉冲 */
+  landing: boolean;
+  /**
+   * 是否画泳道 SVG（v0.4.11）。
+   *
+   * svn 不带分支线（提交没有 parents，全挤在 lane 0），画出来就是一条竖线 —— 没有信息量，
+   * 只是白占 66px。关掉后**格子还在**（`--graph-w: 0px`），栅格列数不变：
+   * 少一个格子会让后面的列整体左移，表头与行体就错位了。
+   */
+  lanes: boolean;
+  onPick: (hash: string) => void;
+  /** 右键：把这一行设为选中并弹出提交菜单（位置用视口坐标） */
+  onContext: (hash: string, x: number, y: number) => void;
+}
+
+/**
+ * 单行：泳道 SVG + 描述（ref chips + 提交信息）+ 时间 + 作者 + 哈希。
+ *
+ * **导出只为用例**（`memo` 的浅比较是这一块的核心风险，必须能直接渲染一行来钉住）。
+ * 应用代码只经 `HistoryList` 使用它，别在别处直接渲染 —— 行依赖虚拟滚动的
+ * `index` / `rowHeight` / 稳定引用集合，外部没法正确供给。
+ */
+export const HistoryRow = memo(function HistoryRow({
+  row,
+  index,
+  selected,
+  chips,
+  timeMode,
+  rowHeight,
+  pushSet,
+  orphanedSet,
+  prevHash,
+  offChainSet,
+  isHead,
+  offDelay,
+  landing,
+  lanes,
+  onPick,
+  onContext,
+}: HistoryRowProps): ReactElement {
+  const geometry = graphGeometry(
+    row,
+    selected,
+    /* 空心节点的填充必须跟行背景同源（hover / 选中各一档），
+       写死 `--bg` 会让每个空心圆中心留一块更深的「芯」 */
+    'var(--row-bg)',
+    rowHeight,
+    pushSet,
+    prevHash,
+    orphanedSet,
+    offChainSet,
+  );
+  const commit = row.commit;
+  const short = commit.hash.slice(0, 7);
+  /*
+   * 泳道名条（v0.3.17，计划第 21 条）：分支头那一行在提交信息**最前面**放一枚名条，
+   * 被它占用的那个分支因此不再出 chip（一行只说一次）。
+   *
+   * 顺序很重要：**先剔 primary 再 `capChips`** —— 否则名条会白占一个 chip 额度，
+   * 一行挂 5 个 ref 时用户看到的 chip 数会比以前少一个，而 `+N` 会少算一个。
+   * 名条自己不受 3 个额度约束（它是「这条线是谁」，不是众多 ref 里的一个）。
+   */
+  const { primary, rest } = splitPrimaryBranch(chips);
+  const { shown, hidden, hiddenNames } = capChips(rest);
+  /*
+   * 三档状态的**优先级**：已不在任何 ref 上（orphaned）> 未推送 > 普通。
+   *
+   * 这些提交（被 reset 丢弃的那一截）`unpushed` 由后端按
+   * `rev-list <分支> --not <上游>` 算，而它们已经不在分支上 → 一律 `false`。
+   * 照 `unpushed` 画就是实心圆点 = 「已推送、还在分支上」，正好是最错的一句话；
+   * 按「未推送」画（空心）也不对 —— 它们已经推不上去了，只剩 reflog。
+   * 所以这一档两样都不是，单独画（见 `lib/graph.ts::graphGeometry` 的第三档说明）。
+   */
+  const orphaned = commit.orphaned === true;
+  const unpushed = !orphaned && commit.unpushed;
+  /*
+   * 「不在当前链上」（v0.3.17）：reset / checkout 之后被留在上面的那几行。
+   *
+   * 它**不是**第四种节点形态 —— 节点照旧按上面三档画（这一档落在「实心」里），
+   * 只有消息与泳道线跟着「未推送」一起收淡。所以它只加一个类、不参与几何判断。
+   */
+  const offChain = commit.offChain === true;
+
+  return (
+    <div
+      className={`hist-row ${selected ? 'is-sel' : ''} ${isHead ? 'is-head' : ''} ${
+        unpushed ? 'is-unpushed' : ''
+      } ${orphaned ? 'is-orphaned' : ''} ${offChain ? 'is-off' : ''} ${
+        landing ? 'is-landing' : ''
+      }`}
+      data-hist-index={index}
+      data-hash={commit.hash}
+      /* 逐行错开的「退后」起播时间：只有 `is-off` 的色/线过渡会读它（见 styles.css） */
+      style={{ ['--off-delay' as string]: `${offDelay}ms` }}
+      role="button"
+      tabIndex={0}
+      /*
+       * v0.5：**在行组件自己的 render 里**给 DOM spread `{...tip()}` 是安全的 ——
+       * `memo` 只浅比较**父传进来的 props**，这些 handler 不出现在 props 里、不参与比较。
+       * 不安全的是反过来的写法：把 `tip()` 的结果当 props 传给 memo 组件（见
+       * `FileRow` / `ChangeList` 那几处「只能传字符串 `title`」的注释）。
+       */
+      {...tip(
+        orphaned
+          ? {
+              title: '已不在任何分支上',
+              desc: '重置把它从分支上摘了下来：本地只剩 reflog（默认 30 天后会被 git 清理）· 右键「重置…到此版本」可以把它放回分支',
+              cmd: 'git reflog',
+            }
+          : offChain
+            ? {
+                title: '不在当前分支的链上',
+                desc: '它仍被别的分支 / 标签指着，只是这条路上到不了它',
+              }
+            : unpushed
+              ? '已提交，还没推送到上游'
+              : `${short} · ${commit.msg}`,
+      )}
+      onClick={() => {
+        onPick(commit.hash);
+      }}
+      onContextMenu={(event) => {
+        // 右键先要阻止浏览器默认菜单，再把这一行设为选中（菜单头部的「提交 …」才对得上）
+        event.preventDefault();
+        /*
+         * 右键也要把**焦点**挪到这一行（计划第 19 条）：浏览器的右键不会移动焦点，
+         * 于是选中换了、焦点还停在上一次点过的那一行上。之后按 Esc 或方向键时，
+         * 键盘操作落在旧行 —— 与视觉上的选中行不一致。主流列表都这么做。
+         */
+        event.currentTarget.focus();
+        onContext(commit.hash, event.clientX, event.clientY);
+      }}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          onPick(commit.hash);
+        }
+      }}
+    >
+      <div className="g">
+        {/* 泳道只是视觉编码，信息由行内文字承载 → 对读屏隐藏。
+            svn 不画（`lanes=false`）：格子留着，宽度由 `--graph-w: 0px` 收到 0。
+            ⚠️ 不能省掉这个 `div`：栅格是五列模板，少一个格子后面的列会整体左移。 */}
+        {lanes ? (
+          <svg
+          width={geometry.width}
+          height={geometry.height}
+          viewBox={`0 0 ${geometry.width} ${geometry.height}`}
+          fill="none"
+          aria-hidden="true"
+        >
+          {geometry.upper.map((line, lineIndex) => (
+            <line
+              key={`u${lineIndex}`}
+              /* 三档线：已不在任何 ref 上（`.orphaned`，最淡）> 还没推送（`.un`）> 已推送（实线）。
+                 分界靠不透明度的跳变自己表达，不额外画线 */
+              className={line.orphaned ? 'orphaned' : line.dim ? 'un' : undefined}
+              x1={line.x}
+              y1={line.y1}
+              x2={line.x}
+              y2={line.y2}
+              stroke={line.color}
+              strokeWidth={1.5}
+            />
+          ))}
+          {geometry.lower.map((line, lineIndex) => (
+            <line
+              key={`l${lineIndex}`}
+              className={line.orphaned ? 'orphaned' : line.dim ? 'un' : undefined}
+              x1={line.x}
+              y1={line.y1}
+              x2={line.x}
+              y2={line.y2}
+              stroke={line.color}
+              strokeWidth={1.5}
+            />
+          ))}
+          {geometry.curves.map((curve, curveIndex) => (
+            <path
+              key={`c${curveIndex}`}
+              className={curve.orphaned ? 'orphaned' : curve.dim ? 'un' : undefined}
+              d={curve.d}
+              fill="none"
+              stroke={curve.color}
+              strokeWidth={1.5}
+            />
+          ))}
+          <circle
+            cx={geometry.node.cx}
+            cy={geometry.node.cy}
+            r={geometry.node.r}
+            fill={geometry.node.fill}
+            stroke={geometry.node.stroke}
+            strokeWidth={geometry.node.strokeWidth}
+            /* 「已不在任何 ref 上」的节点用虚线：这一圈表示的历史已经不成立了 */
+            strokeDasharray={geometry.node.dash ?? undefined}
+            /* 选中节点保持实心满色（焦点优先）；只有未选中的未推送节点才跟着淡 */
+            className={geometry.node.dim && !selected ? 'un' : undefined}
+          />
+          {geometry.mergeDot === null ? null : (
+            <circle
+              cx={geometry.mergeDot.cx}
+              cy={geometry.mergeDot.cy}
+              r={geometry.mergeDot.r}
+              fill={geometry.mergeDot.fill}
+              className={geometry.mergeDot.dim ? 'un-dot' : undefined}
+            />
+          )}
+        </svg>
+        ) : null}
+      </div>
+      <div className="m">
+        {/*
+          名条是 `.m` 的**第一个 flex 子元素**（行内占位，不做绝对定位 —— 绝对定位一旦
+          算错就会压住提交信息）。位置紧贴泳道列（`margin-left: 2px` 在 CSS 里），
+          认亲靠「行首位置 + 同色淡底 + 同色描边」，不画引线：引线要从节点横穿到列边界，
+          节点在 lane0 时会跨过其它泳道的竖线，跟真正的父子边抢读法。
+        */}
+        {primary === null ? null : (
+          <span
+            className="nametag"
+            /* 只读令牌：淡底 / 描边与这一行的泳道同色（`--lane-N-tint` / `--lane-N-line`） */
+            style={{
+              ['--name-bg' as string]: laneTintVar(row.lane),
+              ['--name-line' as string]: laneLineVar(row.lane),
+            }}
+            {...tip({ title: primary.name, desc: NAMETAG_KIND[primary.kind] })}
+          >
+            {primary.label}
+          </span>
+        )}
+        {isHead ? (
+          <span className="ref cur" {...tip('当前所在提交')}>
+            当前
+          </span>
+        ) : null}
+        {/*
+          「已不在任何 ref 上」的显式标记：只靠泳道节点变淡太容易被当成「未推送」，
+          而这两件事的后果完全不同（一个能推、一个只剩 reflog），所以给一个词。
+          放在「当前」之后、ref chip 之前：它描述的是这一行的状态，不是某个 ref。
+        */}
+        {orphaned ? (
+          <span
+            className="ref orphaned"
+            {...tip({
+              title: '已丢弃',
+              desc: '已不在任何分支上：重置把它从分支上摘了下来，本地只剩 reflog（默认 30 天后会被 git 清理）· 右键「重置…到此版本」可以把它放回分支',
+            })}
+          >
+            已丢弃
+          </span>
+        ) : null}
+        {shown.map((chip) => (
+          <span key={`${chip.kind}-${chip.name}`} className={`ref ${chip.kind}`} {...tip(chip.name)}>
+            {chip.label}
+          </span>
+        ))}
+        {hidden > 0 ? (
+          <span className="ref more" {...tip(hiddenNames.join(', '))}>
+            +{hidden}
+          </span>
+        ) : null}
+        <span className="msg">{commit.msg}</span>
+      </div>
+      <div className="time">{fmtListTime(commit.ts, timeMode)}</div>
+      <div className="author">{commit.author}</div>
+      <div className="hash" {...tip(commit.hash)}>
+        {short}
+      </div>
+    </div>
+  );
+});
+
+export function HistoryList(): ReactElement {
+  const log = useAppStore((state) => state.log);
+  const branches = useAppStore((state) => state.branches);
+  const commit = useAppStore((state) => state.commit);
+  const q = useAppStore((state) => state.q);
+  const hasMore = useAppStore((state) => state.hasMore);
+  const logLoading = useAppStore((state) => state.logLoading);
+  const moreLoading = useAppStore((state) => state.moreLoading);
+  const prefs = useAppStore((state) => state.prefs);
+  const cols = useAppStore((state) => state.cols);
+  const selectCommit = useAppStore((state) => state.selectCommit);
+  const loadMore = useAppStore((state) => state.loadMore);
+  const setQuery = useAppStore((state) => state.setQuery);
+  const menu = useAppStore((state) => state.menu);
+  const setMenu = useAppStore((state) => state.setMenu);
+  const switching = useAppStore(
+    // 带一层 `isBusyFor`：切到一半用户换标签时，别把**另一个仓库**的历史也压暗
+    (state) => state.switching && isBusyFor(state.busy, state.repo?.path ?? null),
+  );
+  const switchEpoch = useAppStore((state) => state.switchEpoch);
+  const markSwitchSeen = useAppStore((state) => state.markSwitchSeen);
+
+  /**
+   * 「已经播到哪个 epoch」放在 store 里而不是本地 `useState`。
+   *
+   * 本地 state 有两个致命场景：① 用户停在「变更」视图切分支时本组件是卸载状态，
+   * 重新挂载时初值就等于新 epoch，入场动画一次都不播；② 组件被卸载再挂回来，
+   * 标记跟着丢。`switchSeen` 跨挂载存活，`playEnter` 才靠得住。
+   *
+   * 两个信号各管一件事：
+   * - `key={switchEpoch}` 负责「每次都从头播」——元素重建，CSS 动画必然重新开始，
+   *   哪怕上一次动画还剩 200ms 没走完（快切）也不会被复用；
+   * - `playEnter` 负责「别的时候不播」——只有这一轮没播过才挂类名。
+   */
+  const switchSeen = useAppStore((state) => state.switchSeen);
+  const playEnter = switchEpoch > switchSeen;
+  /**
+   * 当前激活标签（v0.9 C-6）：滚动位置的「桶」。
+   *
+   * 只订阅这一个字段，不订阅 `tabMeta` / `log` 之类 —— 还原只在**切标签那一次**做，
+   * 依赖越少越不会被无关刷新打断（后台合并行数、脏点更新都会改别的字段）。
+   */
+  const activeTab = useAppStore((state) => state.activeTab);
+  const switchTarget = useAppStore((state) => state.switchTarget);
+
+  /**
+   * 慢切换的升级点。
+   *
+   * 500ms 之前什么都不显示 —— 本地切换 100~200ms 就完事，提前上进度条等于闪一下。
+   * 一旦超过 500ms，原来那套「整块列表压到 0.55 然后一动不动」就开始像卡死：
+   * 大仓库上 `git switch` 要改写整个工作区，几秒钟里没有任何动的东西，
+   * 用户只能猜是不是挂了。所以从这一刻起换成「顶部进度条 + 目标分支 + 已用时长」。
+   *
+   * 这里只回答「什么时候升级 UI」，不参与任何数据等待 —— 计时器不会拖慢切换本身。
+   */
+  const [slowMs, setSlowMs] = useState<number | null>(null);
+  useEffect(() => {
+    if (!switching) {
+      setSlowMs(null);
+      return;
+    }
+    const startedAt = performance.now();
+    let tick: number | undefined;
+    const kick = window.setTimeout(() => {
+      setSlowMs(performance.now() - startedAt);
+      tick = window.setInterval(() => {
+        setSlowMs(performance.now() - startedAt);
+      }, 250);
+    }, SLOW_SWITCH_MS);
+    return () => {
+      window.clearTimeout(kick);
+      if (tick !== undefined) {
+        window.clearInterval(tick);
+      }
+    };
+  }, [switching]);
+  const slow = slowMs !== null;
+
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const headRef = useRef<HTMLDivElement | null>(null);
+  const resize = useColResize(headRef);
+
+  /**
+   * `.hist-scroll` 的节点镜像，宽度单一来源就挂在它身上（见 `useListWidth`）。
+   *
+   * 为什么用「回调 ref + state」而不是 `useEffect` 里读 `scrollRef.current`：
+   * 本组件有三个 return 分支（加载中 / 空态 / 列表），`.hist-scroll` 只在列表分支
+   * 存在；effect 依赖表很难表达「节点刚出现」这个时机，而回调 ref 拿到的正是
+   * React 保证的「挂上 / 摘下」时刻。代价是列表首次挂载多一次 re-render，
+   * 行都是 `memo(HistoryRow)`、props 全稳定，这一次不会重渲任何一行。
+   *
+   * `null` 也照写：state 与 DOM 是**一一对应**的，节点摘下的那一刻观察器就该摘掉
+   * （`useListWidth` 见到 `null` 立即早退）。曾经为了省一次 re-render 而不写 `null`，
+   * 结果是切到空态后 state 还指着一个已脱离文档的节点、观察器继续挂在它身上 ——
+   * 功能上无害，但「state 说还有节点、实际没有」这种含糊迟早害到下一个人。
+   */
+  const [scrollEl, setScrollEl] = useState<HTMLDivElement | null>(null);
+  const bindScroll = useCallback((node: HTMLDivElement | null): void => {
+    // `useVirtualRows` 的 `parentRef` 仍然要这个可变引用（它读 `.current`）
+    scrollRef.current = node;
+    setScrollEl(node);
+  }, []);
+  // 把宽度写进 `--list-w`：表头与行体随后都按同一个数字排版，列不可能再错位
+  useListWidth(scrollEl);
+
+  /*
+   * 当前位置：HEAD 行的左缘竖条与「当前」徽标都靠它判定（选中是临时的，位置是长期的）。
+   *
+   * 判定必须走 `isHeadCommit`：`repo.headHash` 来自 `git rev-parse --short HEAD`，是 7 位**短** hash，
+   * 而 `log[].hash` 是完整 hash —— 直接 `===` 永远为假（v0.3.12 上线后竖条和徽标一次都没亮过；
+   * 单测没抓到，是因为 mock 的 `headHash` 抄了完整 hash，与后端形状不一致）。
+   */
+  const repo = useAppStore((state) => state.repo);
+
+  /**
+   * SVN 模式：**不画泳道**（v0.4.11）。
+   *
+   * svn 的提交没有 parents（`svnRevisionToCommit` 一律给空数组），`computeGraph` 算出来
+   * 永远是「一条 lane 0 竖线」—— 没有分叉可读，只是白占 66px 宽和每行一个 SVG。
+   * 列宽靠 `--graph-w: 0px` 收到 0、SVG 不渲染；**格子本身留着**，五列栅格不动。
+   */
+  const isSvn = repo?.vcs === 'svn';
+
+  const chipsByHash = useMemo(() => buildRefChips(branches), [branches]);
+  const rows = useMemo(() => computeGraph(log), [log]);
+
+  /**
+   * 未推送提交的 hash 集合（`commit.unpushed` 由后端按 `rev-list <ref> --not <upstream>` 算）。
+   *
+   * 用 Set 而不是让每行自己查 `log`：泳道线是按**边的两端**判定的，每个 row 的每条线都要查两次，
+   * 数组查找会把一次渲染拖成 O(n²)（500 行的仓库正好卡在虚拟滚动的门槛上）。
+   * 引用必须稳定 —— 它是 `memo(HistoryRow)` 的 prop。
+   */
+  const pushSet = useMemo(() => {
+    const set = new Set<string>();
+    for (const item of log) {
+      if (item.unpushed) {
+        set.add(item.hash);
+      }
+    }
+    return set;
+  }, [log]);
+
+  /**
+   * 「已经不在任何 ref 上」（被 reset 丢弃的那一截）的提交集合。
+   *
+   * 判据在**后端**（`log.rs::mark_orphaned` 用一次 `rev-list <rev> --not --all` 算好、
+   * 随 `get_log` 一起回来），前端只做聚合：泳道线要按**边的两端**判，每个 row 的每条线
+   * 都查两次，数组查找会把一次渲染拖成 O(n²)（与 `pushSet` 同一套理由），所以先摊成 Set。
+   * 引用必须稳定 —— 它是 `memo(HistoryRow)` 的 prop。
+   */
+  const orphanedSet = useMemo(() => {
+    const set = new Set<string>();
+    for (const item of log) {
+      if (item.orphaned === true) {
+        set.add(item.hash);
+      }
+    }
+    return set;
+  }, [log]);
+
+  /**
+   * 「不在 HEAD 祖先链上」的提交集合（v0.3.17，计划第 20 条）。
+   *
+   * 事实同样来自后端（`log.rs::mark_off_chain`：一次 `rev-list --not HEAD --stdin`），
+   * 前端只聚合 —— 理由与 `orphanedSet` 逐字相同：泳道线按边的两端判，摊成 Set 才不是 O(n²)，
+   * 而且引用必须稳定（它是 `memo(HistoryRow)` 的 prop）。
+   */
+  const offChainSet = useMemo(() => {
+    const set = new Set<string>();
+    for (const item of log) {
+      if (item.offChain === true) {
+        set.add(item.hash);
+      }
+    }
+    return set;
+  }, [log]);
+
+  /**
+   * HEAD 行在列表里的下标（-1 = 当前列表里没有 HEAD，例如正在看别的分支）。
+   *
+   * 「上方」是按**位置**算的：错开的先后、以及哪些行算「在 HEAD 上面」都要这个下标。
+   * 至于「哪几行该退后」，判据仍是后端的祖先链事实（`offChainSet`），不是行序 ——
+   * 行序只用来决定**动画先后**，这一段错了顶多涟漪方向不对，不会把状态标错。
+   */
+  const headIndex = useMemo(
+    () => rows.findIndex((row) => isHeadCommit(repo, branches, row.commit.hash)),
+    [rows, repo, branches],
+  );
+
+  /**
+   * 列对齐自检：表头与首行同一列的 x 必须相等。
+   *
+   * 为什么留在代码里（而不是排查完删掉）：这类错位的现场只在**用户那台机器、那个窗口
+   * 宽度**下出现，我们复现不出来。把判据写进日志，下次它再犯，日志里就带着
+   * 哪一列、差多少、两边模板、两边宽度 —— 不必再加临时浮层或让用户开 DevTools。
+   * 只在「不一致且不一致的形态变了」时写一条 WARN，不做任何自动修复。
+   */
+  const alignSigRef = useRef('');
+  useEffect(() => {
+    const check = (): void => {
+      const head = document.querySelector<HTMLElement>('.hist-head');
+      const row = document.querySelector<HTMLElement>('.hist-row');
+      if (head === null || row === null) {
+        return;
+      }
+      const specs: [string, string, string][] = [
+        ['泳道', '.h-graph', '.g'],
+        ['提交信息', '.h-desc', '.m'],
+        ['哈希', '.h-hash', '.hash'],
+        ['作者', '.h-author', '.author'],
+        ['时间', '.h-time', '.time'],
+      ];
+      const bad: string[] = [];
+      for (const [name, headSel, rowSel] of specs) {
+        const hx = head.querySelector(headSel)?.getBoundingClientRect().x;
+        const rx = row.querySelector(rowSel)?.getBoundingClientRect().x;
+        if (hx === undefined || rx === undefined) {
+          continue;
+        }
+        const delta = Math.round(hx - rx);
+        if (delta !== 0) {
+          bad.push(`${name} 差 ${delta}px`);
+        }
+      }
+      const sig = bad.join('｜');
+      if (sig === '' || sig === alignSigRef.current) {
+        return;
+      }
+      alignSigRef.current = sig;
+      const panel = head.closest<HTMLElement>('.panel-body');
+      logger.warn(
+        `历史列表列错位：${bad.join('，')}｜desc=${panel?.dataset.desc ?? '?'}｜` +
+          `宽 ${Math.round(head.getBoundingClientRect().width)}/${Math.round(row.getBoundingClientRect().width)}｜` +
+          `表头 ${getComputedStyle(head).gridTemplateColumns}｜行 ${getComputedStyle(row).gridTemplateColumns}`,
+      );
+    };
+    // 800ms 等布局稳定（首帧时字体/滚动条可能还没定），窗口缩放时再测一次
+    const timer = window.setTimeout(check, 800);
+    window.addEventListener('resize', check);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('resize', check);
+    };
+  }, [rows, cols]);
+
+  const wantVirtual = rows.length > VIRTUAL_THRESHOLD;
+
+  const virtualizer = useVirtualRows({
+    count: rows.length,
+    estimateSize: ROW_HEIGHT,
+    parentRef: scrollRef,
+    enabled: wantVirtual,
+  });
+
+  /*
+   * 兜底：虚拟器在首帧还没量到滚动容器时 `getVirtualItems()` 是空的
+   * （jsdom 里没有任何尺寸度量，永远是空；面板处于隐藏态时同理）。
+   * 这时必须退回全量渲染 —— 宁可多挂一帧 DOM，也不能让用户看到一张空白列表。
+   * 与 `ChangeList` 的 `virtual = wantVirtual && virtualItems.length > 0` 同一口径。
+   */
+  const virtualItems = virtualizer.getVirtualItems();
+  const virtual = wantVirtual && virtualItems.length > 0;
+
+  /**
+   * 「跳转到该标签」的落地：把目标行滚到眼前。
+   *
+   * 走一次性信号 `revealHash` 而不是直接操作 DOM —— 超过 500 行时列表是虚拟滚动的，
+   * 只有虚拟器知道那一行的偏移；非虚拟模式退回 `scrollIntoView`。
+   * 行还没出现（更老的标签要先重拉）就保留信号，等 `rows` 变了再试；滚到了才清。
+   */
+  const revealHash = useAppStore((state) => state.revealHash);
+  /* 单文件历史（v0.3.17，计划第 5 条）：范围条的状态与「清除」入口 */
+  const fileScope = useAppStore((state) => state.fileScope);
+  const clearFileScope = useAppStore((state) => state.clearFileScope);
+  /**
+   * `revealHash` 的对齐方式（v0.3.17）：
+   * - `center`（默认，标签跳转）：滚到正中，用户点的是「去那儿」；
+   * - `auto`（重置 / 检出）：**只在目标行不在视口里时**才滚，居中会把用户正在读的
+   *   上下文弹走 —— 刚做完操作，列表跳一下比「没滚到正中」更打断人。
+   */
+  const revealAlign = useAppStore((state) => state.revealAlign);
+  /** 刚落点的 HEAD 行（900ms 瞬态）：播两下内描边脉冲，过后自己收掉 */
+  const [landHash, setLandHash] = useState<string | null>(null);
+  const landTimer = useRef<number | null>(null);
+  useEffect(
+    () => () => {
+      if (landTimer.current !== null) {
+        window.clearTimeout(landTimer.current);
+      }
+    },
+    [],
+  );
+
+  useEffect(() => {
+    if (revealHash === null) {
+      return;
+    }
+    const index = rows.findIndex((row) => row.commit.hash === revealHash);
+    if (index < 0) {
+      return;
+    }
+    if (virtual) {
+      virtualizer.scrollToIndex(index, { align: revealAlign === 'auto' ? 'auto' : 'center' });
+    } else {
+      scrollRef.current
+        ?.querySelector(`[data-hash="${revealHash}"]`)
+        ?.scrollIntoView({ block: revealAlign === 'auto' ? 'nearest' : 'center' });
+    }
+    /*
+     * 只有「刚落到这儿」（`auto` = 重置 / 检出）才播落点脉冲；标签跳转不播 ——
+     * 那是「去读某一段历史」，不是「当前位置变了」。
+     */
+    if (revealAlign === 'auto') {
+      setLandHash(revealHash);
+      if (landTimer.current !== null) {
+        window.clearTimeout(landTimer.current);
+      }
+      landTimer.current = window.setTimeout(() => {
+        landTimer.current = null;
+        setLandHash(null);
+      }, LAND_MS);
+    }
+    useAppStore.setState({ revealHash: null });
+  }, [revealHash, revealAlign, rows, virtual, virtualizer]);
+
+  // 稳定引用：`memo(HistoryRow)` 才能让"选中某一行"不牵动其它行
+  const onPick = useCallback(
+    (hash: string): void => {
+      void selectCommit(hash);
+    },
+    [selectCommit],
+  );
+
+  // 右键：先选中该行（详情面板跟着换），再开菜单。两条渲染路径共用同一个回调。
+  const onContext = useCallback(
+    (hash: string, x: number, y: number): void => {
+      void selectCommit(hash);
+      setMenu({ kind: 'commitCtx', x, y, hash });
+    },
+    [selectCommit, setMenu],
+  );
+
+  /** 滚动位置的 rAF 句柄（同帧内多次 scroll 只写一次）。 */
+  const scrollWriteRef = useRef<number | null>(null);
+
+  const onScroll = (): void => {
+    const element = scrollRef.current;
+    if (element === null) {
+      return;
+    }
+    // 位置记忆走 rAF 节流：`onScroll` 每帧都可能触发，直接写会白白占主线程
+    // （而且这个 Map 写的是「当前标签」，不需要每一帧都精确 —— 下一帧覆盖即可）
+    const path = useAppStore.getState().activeTab;
+    if (path !== null && scrollWriteRef.current === null) {
+      const top = element.scrollTop;
+      scrollWriteRef.current = requestAnimationFrame(() => {
+        scrollWriteRef.current = null;
+        rememberScroll(path, top);
+      });
+    }
+    if (element.scrollTop + element.clientHeight >= element.scrollHeight - 240) {
+      void loadMore();
+    }
+  };
+
+  /**
+   * 切标签后还原滚动位置（v0.9 C-6 / PERF-02「不跳一下」）。
+   *
+   * 三条纪律：
+   * 1. `useLayoutEffect`：在绘制前把 `scrollTop` 摆好，用户看不到「先到顶再跳回去」；
+   * 2. **只在 `activeTab` 变化时跑**：列宽（`--list-w`）变化、`log` 追加、行数变化都**不**
+   *    重放 —— 否则拖一下列宽就把用户的滚动位置弹回上次切标签的位置；
+   * 3. clamp 到 `scrollHeight - clientHeight`：切回来时列表可能变短了（换了筛选 / 提交被
+   *    rebase 掉），直接赋值会被浏览器截断到最大值，但拿它算出的值仍然要自己夹一下，
+   *    免得把「越界值」记进 Map 下次接着用。
+   */
+  useLayoutEffect(() => {
+    const element = scrollRef.current;
+    if (element === null) {
+      return;
+    }
+    if (activeTab === null) {
+      element.scrollTop = 0;
+      return;
+    }
+    const saved = takeScroll(activeTab);
+    if (saved === null) {
+      // 第一次进这个标签：回到顶部（否则会沿用上一个仓库的滚动位置）
+      element.scrollTop = 0;
+      return;
+    }
+    const max = Math.max(0, element.scrollHeight - element.clientHeight);
+    element.scrollTop = Math.min(saved, max);
+    // 依赖只列 activeTab：列宽 / 列表内容变化不得重置滚动（见上面第 2 条）
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab]);
+
+  /**
+   * 入场动画播完 → 记下这个 epoch，类名摘掉。
+   *
+   * 摘掉是必须的：留着就说明「这一轮已经播过了」，下一次切分支时 epoch 再变才会重新挂上。
+   * 这里只挂监听、不等任何计时器，动画时长完全由 CSS 的 `--dur-slow` 决定
+   * （`prefers-reduced-motion` 下时长被压到 0.01ms，事件照常派发，标记不会卡住）。
+   */
+  const onEnterEnd = (event: { target: unknown; currentTarget: unknown }): void => {
+    // 行内没有任何 animation，但将来加了子级动画也别让它把我这次标记提前用掉
+    if (event.target !== event.currentTarget) {
+      return;
+    }
+    markSwitchSeen(switchEpoch);
+  };
+
+  /**
+   * 文件范围条（v0.3.17，计划第 5 条）：紧贴列表上方，32px。
+   *
+   * 它不是「列表之外的一个筛选器」，而是「列表**现在只装这个文件的历史**」——
+   * 所以长在列表面板上（左边一道 2px accent），而不是飘进工具行。没有它，
+   * 用户从详情面板点进来只会看到列表变短，却不知道是被什么收窄了。
+   */
+  const scopeBar =
+    fileScope === null ? null : (
+      <div className="scope-bar" role="status">
+        <IconFileDoc />
+        <span className="scope-path" {...tip(fileScope)}>
+          {/* 目录淡一档、文件名正常：长路径里一眼能认出是哪个文件 */}
+          <span className="dir">{dirName(fileScope) === '' ? '' : `${dirName(fileScope)}/`}</span>
+          {baseName(fileScope)}
+        </span>
+        <span className="scope-cnt" {...tip(`已载入 ${rows.length} 条碰过这个文件的提交`)}>
+          {rows.length}
+        </span>
+        <button
+          className="scope-clear"
+          type="button"
+          {...tip('清除文件范围，回到整条历史')}
+          onClick={() => {
+            void clearFileScope();
+          }}
+        >
+          <IconClose />
+          清除
+        </button>
+      </div>
+    );
+
+  /* ------------------------------ 加载中 ------------------------------
+     `activate()` 给新标签的切片是空的（log: []），数据要等 `refreshActiveTab` 回来。
+     这段时间原来会落到下面的空态分支，显示「这个仓库还没有提交」—— 一个几秒钟的假消息。
+     现在先给占位：转圈 + 一句在做什么，数据到了自然被列表替换。 */
+  if (logLoading && rows.length === 0) {
+    return (
+      <div className="panel-body">
+        {scopeBar}
+        <div className="empty" role="status" aria-live="polite">
+          <div className="loading-spin" aria-hidden="true" />
+          <div className="t">正在读取提交历史…</div>
+          <div className="d">正在从 git 读取当前分支的提交记录。</div>
+        </div>
+      </div>
+    );
+  }
+
+  /* ------------------------------ 空态 ------------------------------ */
+
+  if (!logLoading && rows.length === 0) {
+    /*
+     * 文件范围的空态（v0.3.17）：新文件还没提交过、或者改动只在工作区 —— 不是错误，
+     * 但也不能白屏。范围条照常显示，用户可以直接「清除」回到整条历史。
+     */
+    if (fileScope !== null) {
+      return (
+        <div className="panel-body">
+          {scopeBar}
+          <div className="empty">
+            <div className="ico">
+              <IconFileDoc />
+            </div>
+            <div className="t">这个文件还没有提交历史</div>
+            <div className="d">它可能是刚新建还没提交，或者改动还没进入任何提交。</div>
+          </div>
+        </div>
+      );
+    }
+    if (q.trim() !== '') {
+      return (
+        <div className="panel-body">
+          <div className="empty">
+            <div className="ico">
+              <IconSearch />
+            </div>
+            <div className="t">没有匹配的提交</div>
+            <div className="d">没有找到包含「{q.trim()}」的提交信息、作者或哈希。</div>
+            <button
+              className="btn"
+              type="button"
+              onClick={() => {
+                setQuery('');
+              }}
+            >
+              清除搜索
+            </button>
+          </div>
+        </div>
+      );
+    }
+    return (
+      <div className="panel-body">
+        <div className="empty">
+          <div className="ico">
+            <IconCommit />
+          </div>
+          <div className="t">这个仓库还没有提交</div>
+          <div className="d">创建第一个提交后，历史会出现在这里。</div>
+        </div>
+      </div>
+    );
+  }
+
+  /* ------------------------------ 列表 ------------------------------ */
+
+  const style = {
+    ['--c-hash' as string]: `${cols.hash}px`,
+    ['--c-author' as string]: `${cols.author}px`,
+    // 时间列同样可拖；老 prefs 里没有这个字段时不写，走 CSS 的 --c-meta 兜底
+    ...(cols.time === undefined ? {} : { ['--c-time' as string]: `${cols.time}px` }),
+    ...(cols.desc === undefined ? {} : { ['--c-desc' as string]: `${cols.desc}px` }),
+    // 泳道列宽：没设过就不写，走 CSS 兜底 66px（双击复位 = 删掉该字段）
+    ...(isSvn
+      ? { ['--graph-w' as string]: '0px' }
+      : cols.graph === undefined
+        ? {}
+        : { ['--graph-w' as string]: `${cols.graph}px` }),
+  };
+
+  /**
+   * 这一行的「退后」延迟：HEAD 上面第一行 90ms，越往远越晚（每行 +26ms）。
+   *
+   * HEAD 下面（或列表里没有 HEAD）一律 0ms —— 那些行不是「从落点往外推开」的一环。
+   */
+  const offDelayOf = (index: number): number => {
+    if (headIndex <= 0 || index >= headIndex) {
+      return 0;
+    }
+    return OFF_DELAY_START_MS + (headIndex - 1 - index) * OFF_DELAY_STEP_MS;
+  };
+
+  const rowProps = (row: GraphRow, index: number): HistoryRowProps => ({
+    row,
+    index,
+    selected: row.commit.hash === commit,
+    chips: chipsByHash.get(row.commit.hash) ?? EMPTY_CHIPS,
+    timeMode: prefs.time,
+    rowHeight: ROW_HEIGHT,
+    pushSet,
+    orphanedSet,
+    offChainSet,
+    /* 首行没有上一行 → null（那一段上半格本来就是空的） */
+    prevHash: rows[index - 1]?.commit.hash ?? null,
+    isHead: isHeadCommit(repo, branches, row.commit.hash),
+    /*
+     * 「退后」的错开时间：离 HEAD 越近越早开始（90ms 起、每行 +26ms）。
+     *
+     * HEAD 上面那一行 = 90ms，再往上一行 = 116ms…… 由近及远正是「一圈涟漪往外推」的
+     * 观感，也是原型里 `90 + order * 26` 的口径。HEAD 下面的行（别的分支）没有先后
+     * 关系，一律 0ms —— 否则它们会跟着逐个延迟，像在排队。
+     */
+    offDelay: offDelayOf(index),
+    landing: landHash !== null && row.commit.hash === landHash,
+    lanes: !isSvn,
+    onPick,
+    onContext,
+  });
+
+  return (
+    <div
+      className={`panel-body${switching ? ' is-switching' : ''}${slow ? ' is-slow' : ''}`}
+      data-desc={cols.desc === undefined ? 'auto' : 'fixed'}
+      style={style}
+    >
+      {/* 文件范围条（v0.3.17）：紧贴列表上方，不在 `.hist-scroll` 里 —— 它不该跟着列表滚走 */}
+      {scopeBar}
+      {/* 慢切换（>500ms）：零高度、sticky 的挂载点，只放绝对定位的进度条和浮动提示，
+          不进 flex 流，所以出现/消失在布局上是零位移的。 */}
+      {slow ? (
+        <div className="switch-busy" role="status" aria-live="polite">
+          <span className="switch-busy-bar" aria-hidden="true" />
+          <div className="switch-busy-note">
+            <span className="switch-busy-line">
+              <span className="switch-busy-dot" aria-hidden="true" />
+              <span className="switch-busy-text">
+                正在切换到 <b>{switchTarget ?? '新分支'}</b>
+              </span>
+              <span className="switch-busy-time">{((slowMs ?? 0) / 1000).toFixed(1)}s</span>
+            </span>
+            {slowMs !== null && slowMs >= VERY_SLOW_SWITCH_MS ? (
+              <span className="switch-busy-hint">仓库较大时首次切换要改写整个工作区，等它跑完，别关窗口</span>
+            ) : null}
+          </div>
+        </div>
+      ) : null}
+      <div className="hist-scroll" ref={bindScroll} onScroll={onScroll}>
+        <div className="hist-head" ref={headRef}>
+          <div className="h-graph">
+            {/* svn 下这一列宽 0、无内容 → 拖拽把手也不渲染（0 宽的把手抓不到，只会误导） */}
+            {isSvn ? null : (
+              <span
+                className={`col-res ${resize.dragging === 'graph' ? 'is-drag' : ''}`}
+                data-col="graph"
+                {...tip({ title: '拖动调整泳道宽度', desc: '双击恢复默认' })}
+                onPointerDown={(event) => {
+                  event.preventDefault();
+                  resize.onPointerDown('graph', event);
+                }}
+                onDoubleClick={() => {
+                  resize.onDoubleClick('graph');
+                }}
+              />
+            )}
+          </div>
+          <div className="h-desc">
+            提交信息
+            <span
+              className={`col-res ${resize.dragging === 'desc' ? 'is-drag' : ''}`}
+              data-col="desc"
+              {...tip({ title: '拖动调整「提交信息」列宽度', desc: '双击恢复默认' })}
+              onPointerDown={(event) => {
+                event.preventDefault();
+                resize.onPointerDown('desc', event);
+              }}
+              onDoubleClick={() => {
+                resize.onDoubleClick('desc');
+              }}
+            />
+          </div>
+          <div className="h-time">
+            时间
+            <span
+              className={`col-res ${resize.dragging === 'time' ? 'is-drag' : ''}`}
+              data-col="time"
+              {...tip({ title: '拖动调整「时间」列宽度', desc: '双击恢复默认' })}
+              onPointerDown={(event) => {
+                event.preventDefault();
+                resize.onPointerDown('time', event);
+              }}
+              onDoubleClick={() => {
+                resize.onDoubleClick('time');
+              }}
+            />
+          </div>
+          <div className="h-author">
+            作者
+            <span
+              className={`col-res ${resize.dragging === 'author' ? 'is-drag' : ''}`}
+              data-col="author"
+              {...tip({ title: '拖动调整「作者」列宽度', desc: '双击恢复默认' })}
+              onPointerDown={(event) => {
+                event.preventDefault();
+                resize.onPointerDown('author', event);
+              }}
+              onDoubleClick={() => {
+                resize.onDoubleClick('author');
+              }}
+            />
+          </div>
+          <div className="h-hash">
+            哈希
+            <span
+              className={`col-res ${resize.dragging === 'hash' ? 'is-drag' : ''}`}
+              data-col="hash"
+              {...tip({ title: '拖动调整「哈希」列宽度', desc: '双击恢复默认' })}
+              onPointerDown={(event) => {
+                event.preventDefault();
+                resize.onPointerDown('hash', event);
+              }}
+              onDoubleClick={() => {
+                resize.onDoubleClick('hash');
+              }}
+            />
+          </div>
+        </div>
+
+        {/* key 跟着 switchEpoch 换 → 元素重建 → 入场动画必然从头播：
+            快切时上一轮还没播完也不会被复用（真快切也播满一次）。 */}
+        {virtual ? (
+          <div
+            key={`vr${switchEpoch}`}
+            className={`hist-rows is-virtual${playEnter ? ' is-switch-in' : ''}`}
+            onAnimationEnd={onEnterEnd}
+            style={{ height: `${virtualizer.getTotalSize()}px`, position: 'relative' }}
+          >
+            {virtualItems.map((item) => {
+              const row = rows[item.index];
+              if (row === undefined) {
+                return null;
+              }
+              return (
+                <div
+                  key={item.key}
+                  style={{
+                    position: 'absolute',
+                    top: 0,
+                    left: 0,
+                    // 宽度由 CSS 的 `.hist-rows.is-virtual > div` 统一给
+                    // （`var(--list-w, 100%)`）：JS 里不写宽度，才不会出现
+                    // 「两处各算一遍」——那正是列错位的成因（见 `useListWidth`）。
+                    height: `${item.size}px`,
+                    transform: `translateY(${item.start}px)`,
+                  }}
+                >
+                  <HistoryRow {...rowProps(row, item.index)} />
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <div
+            key={`r${switchEpoch}`}
+            className={`hist-rows${playEnter ? ' is-switch-in' : ''}`}
+            onAnimationEnd={onEnterEnd}
+          >
+            {rows.map((row, index) => (
+              <HistoryRow key={row.commit.hash} {...rowProps(row, index)} />
+            ))}
+          </div>
+        )}
+
+        <div className="list-end">
+          {moreLoading ? (
+            '正在加载更多…'
+          ) : hasMore ? (
+            <>
+              <IconEmpty /> 已显示 {rows.length} 个提交 · 滚动到底继续加载
+            </>
+          ) : (
+            `已显示 ${rows.length} 个提交 · 全部加载完毕`
+          )}
+        </div>
+      </div>
+
+      {/* v0.7：提交行右键菜单（挂在列表面板内，位置用视口坐标） */}
+      {menu !== null && menu.kind === 'commitCtx' && menu.hash !== undefined ? (
+        <CommitContextMenu
+          x={menu.x ?? 0}
+          y={menu.y ?? 0}
+          hash={menu.hash}
+          onClose={() => {
+            setMenu(null);
+            /*
+             * 关掉菜单把焦点还给那一行（计划第 19 条）。
+             *
+             * 右键时行已拿到焦点（`HistoryRow` 的 `onContextMenu`），但菜单一挂载就把焦点
+             * 抢到第一项去了；关掉时不还回来，焦点会落到 `body` —— 之后按 ↑↓ 什么也不发生，
+             * 键盘用户得重新 Tab 进列表。还到「打开菜单的那一行」才接得上。
+             */
+            const row = scrollRef.current?.querySelector<HTMLElement>(
+              `.hist-row[data-hash="${menu.hash}"]`,
+            );
+            row?.focus();
+          }}
+        />
+      ) : null}
+    </div>
+  );
+}

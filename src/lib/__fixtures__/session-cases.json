@@ -1,0 +1,451 @@
+[
+  {
+    "name": "老格式（tab 只有 path/name，没有 groups 键）→ 全部补 null",
+    "input": {
+      "v": 1,
+      "tabs": [
+        { "path": "D:/work/api", "name": "api" },
+        { "path": "D:/work/web", "name": "web" }
+      ],
+      "active": "D:/work/api"
+    },
+    "expect": {
+      "v": 1,
+      "tabs": [
+        { "path": "D:/work/api", "name": "api", "alias": null, "group": null, "pin": null },
+        { "path": "D:/work/web", "name": "web", "alias": null, "group": null, "pin": null }
+      ],
+      "active": "D:/work/api",
+      "groups": []
+    }
+  },
+  {
+    "name": "groups 显式空数组 + active 为 null",
+    "input": { "v": 1, "tabs": [{ "path": "D:/a", "name": "a" }], "active": null, "groups": [] },
+    "expect": {
+      "v": 1,
+      "tabs": [{ "path": "D:/a", "name": "a", "alias": null, "group": null, "pin": null }],
+      "active": null,
+      "groups": []
+    }
+  },
+  {
+    "name": "21 字符别名按字符截到 20",
+    "input": {
+      "v": 1,
+      "tabs": [{ "path": "D:/a", "name": "a", "alias": "abcdefghijklmnopqrstu" }],
+      "active": "D:/a"
+    },
+    "expect": {
+      "v": 1,
+      "tabs": [
+        { "path": "D:/a", "name": "a", "alias": "abcdefghijklmnopqrst", "group": null, "pin": null }
+      ],
+      "active": "D:/a",
+      "groups": []
+    }
+  },
+  {
+    "name": "20 个中文字符的别名不截断（按字符不按字节）",
+    "input": {
+      "v": 1,
+      "tabs": [{ "path": "D:/a", "name": "a", "alias": "别名别名别名别名别名别名别名别名别名别名" }],
+      "active": null
+    },
+    "expect": {
+      "v": 1,
+      "tabs": [
+        {
+          "path": "D:/a",
+          "name": "a",
+          "alias": "别名别名别名别名别名别名别名别名别名别名",
+          "group": null,
+          "pin": null
+        }
+      ],
+      "active": null,
+      "groups": []
+    }
+  },
+  {
+    "name": "alias 纯空格 → null（清空别名 = 回落目录名）",
+    "input": {
+      "v": 1,
+      "tabs": [{ "path": "D:/a", "name": "a", "alias": "   " }],
+      "active": null
+    },
+    "expect": {
+      "v": 1,
+      "tabs": [{ "path": "D:/a", "name": "a", "alias": null, "group": null, "pin": null }],
+      "active": null,
+      "groups": []
+    }
+  },
+  {
+    "name": "alias 首尾空格被 trim",
+    "input": {
+      "v": 1,
+      "tabs": [{ "path": "D:/a", "name": "a", "alias": "  payment-api  " }],
+      "active": null
+    },
+    "expect": {
+      "v": 1,
+      "tabs": [
+        { "path": "D:/a", "name": "a", "alias": "payment-api", "group": null, "pin": null }
+      ],
+      "active": null,
+      "groups": []
+    }
+  },
+  {
+    "name": "group 孤儿（groups 里没有）→ 自动补登记到末尾",
+    "input": {
+      "v": 1,
+      "tabs": [
+        { "path": "D:/a", "name": "a", "group": "前端" },
+        { "path": "D:/b", "name": "b" }
+      ],
+      "active": null,
+      "groups": []
+    },
+    "expect": {
+      "v": 1,
+      "tabs": [
+        { "path": "D:/a", "name": "a", "alias": null, "group": "前端", "pin": null },
+        { "path": "D:/b", "name": "b", "alias": null, "group": null, "pin": null }
+      ],
+      "active": null,
+      "groups": ["前端"]
+    }
+  },
+  {
+    "name": "groups 重复（忽略大小写）→ 保留首次拼写，标签归属改写成登记的拼写",
+    "input": {
+      "v": 1,
+      "tabs": [{ "path": "D:/a", "name": "a", "group": "frontend" }],
+      "active": null,
+      "groups": ["FrontEnd", "frontend", "BackEnd"]
+    },
+    "expect": {
+      "v": 1,
+      "tabs": [
+        { "path": "D:/a", "name": "a", "alias": null, "group": "FrontEnd", "pin": null }
+      ],
+      "active": null,
+      "groups": ["FrontEnd", "BackEnd"]
+    }
+  },
+  {
+    "name": "groups 不是数组 → 当空列表，再按孤儿规则补登记",
+    "input": {
+      "v": 1,
+      "tabs": [{ "path": "D:/a", "name": "a", "group": "前端" }],
+      "active": null,
+      "groups": "oops"
+    },
+    "expect": {
+      "v": 1,
+      "tabs": [
+        { "path": "D:/a", "name": "a", "alias": null, "group": "前端", "pin": null }
+      ],
+      "active": null,
+      "groups": ["前端"]
+    }
+  },
+  {
+    "name": "groups 逐项 trim、丢空项、截 16 字符、丢掉非字符串项",
+    "input": {
+      "v": 1,
+      "tabs": [{ "path": "D:/a", "name": "a" }],
+      "active": null,
+      "groups": ["  前端  ", "", "   ", "verylonggroupname12345", 42]
+    },
+    "expect": {
+      "v": 1,
+      "tabs": [{ "path": "D:/a", "name": "a", "alias": null, "group": null, "pin": null }],
+      "active": null,
+      "groups": ["前端", "verylonggroupnam"]
+    }
+  },
+  {
+    "name": "空分组保留（没有任何标签属于它）",
+    "input": {
+      "v": 1,
+      "tabs": [{ "path": "D:/a", "name": "a" }],
+      "active": null,
+      "groups": ["前端"]
+    },
+    "expect": {
+      "v": 1,
+      "tabs": [{ "path": "D:/a", "name": "a", "alias": null, "group": null, "pin": null }],
+      "active": null,
+      "groups": ["前端"]
+    }
+  },
+  {
+    "name": "pin 重复 → 按 (pin, 原序) 重编号 1..n",
+    "input": {
+      "v": 1,
+      "tabs": [
+        { "path": "D:/a", "name": "a", "pin": 5 },
+        { "path": "D:/b", "name": "b", "pin": 5 },
+        { "path": "D:/c", "name": "c" }
+      ],
+      "active": null
+    },
+    "expect": {
+      "v": 1,
+      "tabs": [
+        { "path": "D:/a", "name": "a", "alias": null, "group": null, "pin": 1 },
+        { "path": "D:/b", "name": "b", "alias": null, "group": null, "pin": 2 },
+        { "path": "D:/c", "name": "c", "alias": null, "group": null, "pin": null }
+      ],
+      "active": null,
+      "groups": []
+    }
+  },
+  {
+    "name": "pin 乱序 + 0 / 负数 / 非数字 / 小数 → null，其余按升序重编号",
+    "input": {
+      "v": 1,
+      "tabs": [
+        { "path": "D:/a", "name": "a", "pin": 3 },
+        { "path": "D:/b", "name": "b", "pin": 1 },
+        { "path": "D:/c", "name": "c", "pin": 0 },
+        { "path": "D:/d", "name": "d", "pin": -2 },
+        { "path": "D:/e", "name": "e", "pin": "1" },
+        { "path": "D:/f", "name": "f", "pin": 3.5 }
+      ],
+      "active": null
+    },
+    "expect": {
+      "v": 1,
+      "tabs": [
+        { "path": "D:/a", "name": "a", "alias": null, "group": null, "pin": 2 },
+        { "path": "D:/b", "name": "b", "alias": null, "group": null, "pin": 1 },
+        { "path": "D:/c", "name": "c", "alias": null, "group": null, "pin": null },
+        { "path": "D:/d", "name": "d", "alias": null, "group": null, "pin": null },
+        { "path": "D:/e", "name": "e", "alias": null, "group": null, "pin": null },
+        { "path": "D:/f", "name": "f", "alias": null, "group": null, "pin": null }
+      ],
+      "active": null,
+      "groups": []
+    }
+  },
+  {
+    "name": "固定标签脱离分组区（pin 与 group 同时存在时两者都保留）",
+    "input": {
+      "v": 1,
+      "tabs": [
+        { "path": "D:/a", "name": "a", "group": "前端", "pin": 2 },
+        { "path": "D:/b", "name": "b", "group": "前端" }
+      ],
+      "active": "D:/b",
+      "groups": ["前端"]
+    },
+    "expect": {
+      "v": 1,
+      "tabs": [
+        { "path": "D:/a", "name": "a", "alias": null, "group": "前端", "pin": 1 },
+        { "path": "D:/b", "name": "b", "alias": null, "group": "前端", "pin": null }
+      ],
+      "active": "D:/b",
+      "groups": ["前端"]
+    }
+  },
+  {
+    "name": "13 条截 12 条并保住 active（active 是被先丢掉的最老那条）",
+    "input": {
+      "v": 1,
+      "tabs": [
+        { "path": "D:/repo-0", "name": "repo-0" },
+        { "path": "D:/repo-1", "name": "repo-1" },
+        { "path": "D:/repo-2", "name": "repo-2" },
+        { "path": "D:/repo-3", "name": "repo-3" },
+        { "path": "D:/repo-4", "name": "repo-4" },
+        { "path": "D:/repo-5", "name": "repo-5" },
+        { "path": "D:/repo-6", "name": "repo-6" },
+        { "path": "D:/repo-7", "name": "repo-7" },
+        { "path": "D:/repo-8", "name": "repo-8" },
+        { "path": "D:/repo-9", "name": "repo-9" },
+        { "path": "D:/repo-10", "name": "repo-10" },
+        { "path": "D:/repo-11", "name": "repo-11" },
+        { "path": "D:/repo-12", "name": "repo-12" }
+      ],
+      "active": "D:/repo-0"
+    },
+    "expect": {
+      "v": 1,
+      "tabs": [
+        { "path": "D:/repo-0", "name": "repo-0", "alias": null, "group": null, "pin": null },
+        { "path": "D:/repo-2", "name": "repo-2", "alias": null, "group": null, "pin": null },
+        { "path": "D:/repo-3", "name": "repo-3", "alias": null, "group": null, "pin": null },
+        { "path": "D:/repo-4", "name": "repo-4", "alias": null, "group": null, "pin": null },
+        { "path": "D:/repo-5", "name": "repo-5", "alias": null, "group": null, "pin": null },
+        { "path": "D:/repo-6", "name": "repo-6", "alias": null, "group": null, "pin": null },
+        { "path": "D:/repo-7", "name": "repo-7", "alias": null, "group": null, "pin": null },
+        { "path": "D:/repo-8", "name": "repo-8", "alias": null, "group": null, "pin": null },
+        { "path": "D:/repo-9", "name": "repo-9", "alias": null, "group": null, "pin": null },
+        { "path": "D:/repo-10", "name": "repo-10", "alias": null, "group": null, "pin": null },
+        { "path": "D:/repo-11", "name": "repo-11", "alias": null, "group": null, "pin": null },
+        { "path": "D:/repo-12", "name": "repo-12", "alias": null, "group": null, "pin": null }
+      ],
+      "active": "D:/repo-0",
+      "groups": []
+    }
+  },
+  {
+    "name": "path 分隔符/尾斜杠重复 → 只留第一条，active 回填原样拼写",
+    "input": {
+      "v": 1,
+      "tabs": [
+        { "path": "D:/work/Repo", "name": "Repo" },
+        { "path": "D:\\work\\Repo", "name": "Repo2" },
+        { "path": "D:/work/Repo/", "name": "Repo3" },
+        { "path": "D:/work/web", "name": "web" }
+      ],
+      "active": "D:\\work\\Repo"
+    },
+    "expect": {
+      "v": 1,
+      "tabs": [
+        { "path": "D:/work/Repo", "name": "Repo", "alias": null, "group": null, "pin": null },
+        { "path": "D:/work/web", "name": "web", "alias": null, "group": null, "pin": null }
+      ],
+      "active": "D:/work/Repo",
+      "groups": []
+    }
+  },
+  {
+    "name": "重复路径上带元数据 → 只留第一条的元数据（身份只看 path）",
+    "input": {
+      "v": 1,
+      "tabs": [
+        { "path": "D:/work/Repo", "name": "Repo" },
+        { "path": "D:\\work\\Repo", "name": "Repo2", "alias": "别名", "group": "前端", "pin": 1 }
+      ],
+      "active": null,
+      "groups": ["前端"]
+    },
+    "expect": {
+      "v": 1,
+      "tabs": [{ "path": "D:/work/Repo", "name": "Repo", "alias": null, "group": null, "pin": null }],
+      "active": null,
+      "groups": ["前端"]
+    }
+  },
+  {
+    "name": "active 不在 tabs 里 → null",
+    "input": {
+      "v": 1,
+      "tabs": [{ "path": "D:/a", "name": "a" }],
+      "active": "D:/ghost"
+    },
+    "expect": {
+      "v": 1,
+      "tabs": [{ "path": "D:/a", "name": "a", "alias": null, "group": null, "pin": null }],
+      "active": null,
+      "groups": []
+    }
+  },
+  {
+    "name": "非字符串 name / alias / group 与非法 pin 只让该字段回落（不丢标签、不丢会话）",
+    "input": {
+      "v": 1,
+      "tabs": [{ "path": "D:/a", "name": 42, "alias": 42, "group": true, "pin": "3" }],
+      "active": "D:/a"
+    },
+    "expect": {
+      "v": 1,
+      "tabs": [{ "path": "D:/a", "name": "a", "alias": null, "group": null, "pin": null }],
+      "active": "D:/a",
+      "groups": []
+    }
+  },
+  {
+    "name": "已登记 24 个分组 → 新的孤儿分组登记不进去，归属置 null",    "input": {
+      "v": 1,
+      "tabs": [{ "path": "D:/a", "name": "a", "group": "extra" }],
+      "active": null,
+      "groups": [
+        "g01",
+        "g02",
+        "g03",
+        "g04",
+        "g05",
+        "g06",
+        "g07",
+        "g08",
+        "g09",
+        "g10",
+        "g11",
+        "g12",
+        "g13",
+        "g14",
+        "g15",
+        "g16",
+        "g17",
+        "g18",
+        "g19",
+        "g20",
+        "g21",
+        "g22",
+        "g23",
+        "g24"
+      ]
+    },
+    "expect": {
+      "v": 1,
+      "tabs": [{ "path": "D:/a", "name": "a", "alias": null, "group": null, "pin": null }],
+      "active": null,
+      "groups": [
+        "g01",
+        "g02",
+        "g03",
+        "g04",
+        "g05",
+        "g06",
+        "g07",
+        "g08",
+        "g09",
+        "g10",
+        "g11",
+        "g12",
+        "g13",
+        "g14",
+        "g15",
+        "g16",
+        "g17",
+        "g18",
+        "g19",
+        "g20",
+        "g21",
+        "g22",
+        "g23",
+        "g24"
+      ]
+    }
+  },
+  {
+    "name": "path/active 前后空格被 trim、空 name 回落末段、超大 pin 双端排序一致",
+    "input": {
+      "v": 1,
+      "tabs": [
+        { "path": "  D:/work/api  ", "name": "   " },
+        { "path": "D:/work/web", "name": "web", "pin": 1e21 },
+        { "path": "D:/work/docs", "name": "docs", "pin": 1e10 }
+      ],
+      "active": "  D:/work/api  "
+    },
+    "expect": {
+      "v": 1,
+      "tabs": [
+        { "path": "D:/work/api", "name": "api", "alias": null, "group": null, "pin": null },
+        { "path": "D:/work/web", "name": "web", "alias": null, "group": null, "pin": 1 },
+        { "path": "D:/work/docs", "name": "docs", "alias": null, "group": null, "pin": 2 }
+      ],
+      "active": "D:/work/api",
+      "groups": []
+    }
+  }
+]

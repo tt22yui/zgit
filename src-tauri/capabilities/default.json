@@ -1,0 +1,27 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "ZGit 一期权限：主窗口 + 唯一的对比窗口（label 固定 diff；窗口内多标签页）；允许目录选择器（P0-1）、窗口生命周期（P0-6）与无边框标题栏的自绘窗口控制（最小化 / 最大化 / 还原 / 拖动 / 读最大化状态 / 改窗口标题 / 任务栏·Dock 进度）；允许前端日志经 log 插件落到本地文件（log:default）",
+  "windows": [
+    "main",
+    "diff"
+  ],
+  "permissions": [
+    "core:default",
+    "core:window:allow-close",
+    "core:window:allow-set-focus",
+    "core:window:allow-set-title",
+    "core:window:allow-destroy",
+    "core:window:allow-minimize",
+    "core:window:allow-maximize",
+    "core:window:allow-unmaximize",
+    "core:window:allow-toggle-maximize",
+    "core:window:allow-is-maximized",
+    "core:window:allow-start-dragging",
+    "core:window:allow-set-progress-bar",
+    "core:webview:allow-create-webview-window",
+    "dialog:allow-open",
+    "opener:allow-open-url",
+    "log:default"
+  ]
+}

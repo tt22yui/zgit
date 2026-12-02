@@ -1,0 +1,83 @@
+# 仓库唯一的 .gitignore。
+#
+# 前端与 Tauri 工程现在直接在根（`src/`、`src-tauri/`、`package.json`…），
+# 不再有 `app/` 这一层。
+# 规则写法注意：**含斜杠或以 `/` 开头的模式锚定仓库根**，只匹配根下那一份；
+# 无斜杠的模式、`**/` 前缀才匹配任意层级。构建缓存一律用任意层级写法，
+# 否则子目录里再生成一份就会漏网（曾让 app/src-tauri/target 攒了上万文件）。
+# 新增规则请按下面的分组插入，别在中间随手追加。
+# 注意：`ai/` 是团队共享的经验库，**必须入库**，不要忽略它。
+
+# ── 依赖与构建产物 ───────────────────────────────────
+
+# 任意层级的 node_modules
+node_modules/
+
+# 前端产物：tauri::generate_context! 编译期要读它，但它是生成物
+dist/
+
+# Rust 编译缓存（含 target/release 下的打包产物）
+**/src-tauri/target/
+
+# Tauri 自动生成的 schema / capability 代码
+**/src-tauri/gen/
+
+# 构建 / 测试工具缓存
+coverage/
+.vite/
+*.tsbuildinfo
+
+# ── 本机状态 / 工具产物（不入库） ─────────────────────
+
+# 重构前的项目根 `app/`：这一层已废弃，别在里面放源码。
+# 目录里只剩旧构建缓存（node_modules / dist / target / gen，约 5.4 GB），整个不入库。
+/app/
+
+# 仓库根的 `tmp/`：AI 会话的探测脚本、临时 git/svn 仓库、QA 的冻结副本等。
+# 全部是一次性产物（用完即弃），不是源码也不是文档；锚定根目录，避免误伤子目录里
+# 恰好叫 tmp 的源码。历史原因 `*.tmp`（第 62 行）只匹配文件名、匹配不到这个目录。
+/tmp/
+
+# AI 工具本地会话数据与记忆缓存（只属于本机；经验库在 ai/，那个入库）
+.workbuddy/
+.workbuddy-ai/
+
+# 编辑器工具产出的分享包（本机状态，不入库）
+.trae-html-share-packages/
+
+# 便携版 exe 旁的偏好/缓存目录（prefs.json、webview 数据等本机状态，不入库）
+data/
+
+# 设计评审用的单页原型：**所有原型统一放 prototype/**，别散进 docs/。
+# （每个都是一次性的对照页，评审完就过期；结论已经落进 src/ 与 ai/，
+#   html 散在别处只会攒成第二份真相）
+prototype/
+
+# python 缓存（任意层级）
+__pycache__/
+*.pyc
+
+# ── 编辑器与系统 ─────────────────────────────────────
+
+.vscode/
+.idea/
+
+# ── 通用临时文件 ─────────────────────────────────────
+
+*.tmp
+*.temp
+*.log
+*.bak
+*~
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# 本机环境变量 / 凭据：只保留示例模板
+.env
+.env.*
+!.env.example
+
+# IDE 工作区文件（VSCode 自动生成，内容只有 folders:["."]，不含项目配置）
+*.code-workspace
+/docs/

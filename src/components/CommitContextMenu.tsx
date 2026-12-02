@@ -1,0 +1,205 @@
+/**
+ * 历史列表的提交行右键菜单（v0.7，按同类客户端布局的菜单裁成 11 项）。
+ *
+ * | 菜单项 | 落地方式 | 说明 |
+ * |---|---|---|
+ * | 创建分支… | `overlay: newBranchAt` | 以这个提交为基点建分支并切过去 |
+ * | 创建标签… | `overlay: newTag` | 轻量标签，名字在这里输入 |
+ * | 创建补丁… | `pickFolder` → `create_patch` | 选目录后立刻导出，不再弹第二个框 |
+ * | 回滚此提交… | `overlay: confirmHistory` | `git revert --no-edit`（历史不改写） |
+ * | 重置 <分支> 到此版本… | `overlay: resetCommit` | `git reset --mixed/--hard`，弹窗里选模式 |
+ * | 修改提交信息… | `overlay: amendMessage` | HEAD 恒可用；更早的提交只有**未推送**才可用（改写会重写后缀） |
+ * | 压缩提交 | 恒禁用 | 需要交互式 rebase，zgit 没做 |
+ * | 检出提交… | `overlay: confirmHistory` | 结果是游离 HEAD |
+ * | 拣选到当前分支… | 同上 | `git cherry-pick` |
+ * | 合并… | 同上 | `git merge` |
+ * | 变基… | 同上 | `git rebase` |
+ *
+ * 会改工作区的 5 个动作（回滚 / 检出 / 拣选 / 合并 / 变基）统一走 `confirmHistory`：
+ * 确认弹窗还负责在冲突后留在原地说明「去终端解决 / 放弃」，所以不能用只给一次出口的
+ * `ConfirmModal`。v0.3.1 起「重置」单独走 `resetCommit`（要选 Mixed / Hard）。
+ */
+import type { ReactElement } from 'react';
+
+import { pickFolder } from '../lib/folder';
+import { isBusyFor, isHeadCommit, useAppStore } from '../store';
+import { FloatingMenu, withGroups, type MenuItem } from './FloatingMenu';
+
+export interface CommitContextMenuProps {
+  /** 鼠标位置（视口坐标） */
+  x: number;
+  y: number;
+  /** 右键命中的提交（完整 hash） */
+  hash: string;
+  onClose: () => void;
+}
+
+export function CommitContextMenu({ x, y, hash, onClose }: CommitContextMenuProps): ReactElement {
+  const log = useAppStore((state) => state.log);
+  const repo = useAppStore((state) => state.repo);
+  const branches = useAppStore((state) => state.branches);
+  const busy = useAppStore((state) => state.busy);
+  const activeTab = useAppStore((state) => state.activeTab);
+  const setOverlay = useAppStore((state) => state.setOverlay);
+  const createPatchAt = useAppStore((state) => state.createPatchAt);
+
+  const busyHere = isBusyFor(busy, activeTab);
+  const short = hash.slice(0, 7);
+  const commit = log.find((item) => item.hash === hash) ?? null;
+  const message = commit?.msg ?? '';
+  /**
+   * 菜单头部：消息太长会把菜单撑宽，截 20 个**字符**（同类客户端也是这个长度）。
+   *
+   * 用 `Array.from` 按码点切而不是 `String.prototype.slice`：后者按 UTF-16 code unit 切，
+   * 第 20 位正好落在 emoji 上时会把代理对切成半个字符，界面上变成一个方块。
+   */
+  const chars = Array.from(message);
+  const preview = chars.length > 20 ? `${chars.slice(0, 20).join('')}…` : message;
+  const header = preview === '' ? `提交 ${short}` : `提交 ${short} · ${preview}`;
+
+  // HEAD 判定见 `isHeadCommit`：`repo.headHash` 是短 hash，不能和完整 hash 直接比
+  const isHead = isHeadCommit(repo, branches, hash);
+  /*
+   * 非 HEAD 的提交能不能改：只有「还没推送到上游」的才放行。
+   * 改写会重写它之后的所有提交，已推送的话本地和远端直接分叉。
+   * `commit` 为 null（列表还没加载完）时按未推送处理，让后端去兜底报错。
+   */
+  const unpushed = commit === null || commit.unpushed;
+  const currentBranch = branches.local.find((branch) => branch.isCurrent)?.name ?? repo?.currentBranch ?? 'HEAD';
+
+  /*
+   * v0.3.17（计划第 8 条）：三组，分隔线交给 `withGroups`。
+   *
+   * | 组 | 内容 | 为什么 |
+   * |---|---|---|
+   * | 一 | 创建分支 / 标签 / 补丁 | 在这个提交上「新建东西」，不改历史 |
+   * | 二 | 回滚 · 重置 · 修改信息 · 压缩（灰） | 改写当前分支（回滚虽落在这一组，仍是唯一红色） |
+   * | 三 | 检出 · 拣选 · 合并 · 变基 | 把这条提交的改动搬来搬去 |
+   *
+   * 「检出提交…」从组二挪到组三（本条的唯一一处**换组**）：「检出」不改这条提交，
+   * 它只是把工作区挪过去 —— 和拣选 / 合并 / 变基一样是「搬动」，不是「改写」。
+   * 组内的相对顺序没动，所以两组各自仍然读得通。
+   */
+  const items: MenuItem[] = [
+    { key: 'head', label: header, group: true },
+    ...withGroups([
+      /* 组一：在这个提交上「新建东西」（不改历史） */
+      [
+        { key: 'new-branch', label: '创建分支…', disabled: busyHere, title: '以这个提交为基点建一个分支，并立即切过去' },
+        { key: 'new-tag', label: '创建标签…', disabled: busyHere, title: '打一个轻量标签，只指向这个提交' },
+        { key: 'patch', label: '创建补丁…', disabled: busyHere, title: '选一个目录，把这条提交导出成 .patch' },
+      ],
+      /* 组二：改写当前分支（会动历史 / 工作区） */
+      [
+        {
+          key: 'revert',
+          label: '回滚此提交…',
+          disabled: busyHere,
+          title: '生成一条反向提交来抵消它（不改写历史）',
+        },
+        {
+          key: 'reset',
+          label: `重置 ${currentBranch} 到此版本…`,
+          danger: true,
+          disabled: busyHere,
+          // v0.3.1：不再是「硬重置」—— 弹窗里可选 Mixed（保留改动）/ Hard（放弃改动）
+          title: '把当前分支的 HEAD 指到这个提交，可选择是否保留本地改动',
+        },
+        {
+          key: 'amend',
+          label: '修改提交信息…',
+          disabled: busyHere || !(isHead || unpushed),
+          title: isHead
+            ? '改写这条提交的说明文字'
+            : unpushed
+              ? '改写这条提交的说明文字（会重写它之后的所有提交）'
+              : '只能改最新提交，或还没推送到上游的提交',
+        },
+        {
+          key: 'squash',
+          label: '压缩提交',
+          disabled: true,
+          title: '需要交互式 rebase，暂不支持',
+        },
+      ],
+      /* 组三：把这条提交「搬到」别处去（不改写它自己） */
+      [
+        {
+          key: 'checkout',
+          label: '检出提交…',
+          disabled: busyHere,
+          title: '会进入游离 HEAD（提交不会属于任何分支）',
+        },
+        {
+          key: 'cherry-pick',
+          label: '拣选到当前分支…',
+          disabled: busyHere,
+          title: '把这个提交的改动复制成当前分支上的一条新提交',
+        },
+        { key: 'merge', label: '合并…', disabled: busyHere, title: '把这个提交合并进当前分支' },
+        {
+          key: 'rebase',
+          label: '变基…',
+          danger: true,
+          disabled: busyHere,
+          title: '把当前分支的本地提交挪到这个提交之上（hash 会变）',
+        },
+      ],
+    ]),
+  ];
+
+  return (
+    <FloatingMenu
+      anchor={{ kind: 'point', x, y }}
+      className="menu menu-ctx"
+      width={286}
+      items={items}
+      onClose={onClose}
+      onPick={(key) => {
+        onClose();
+        switch (key) {
+          case 'new-branch':
+            setOverlay({ kind: 'newBranchAt', base: hash });
+            return;
+          case 'new-tag':
+            setOverlay({ kind: 'newTag', rev: hash, shortHash: short });
+            return;
+          case 'patch':
+            // 选目录这一步本身就是「弹窗」，选完直接执行，不再多套一层确认
+            void pickFolder('选择补丁保存目录').then((dir) => {
+              if (dir === null) {
+                return;
+              }
+              void createPatchAt(hash, dir);
+            });
+            return;
+          case 'amend':
+            setOverlay({ kind: 'amendMessage', hash, message });
+            return;
+          case 'revert':
+            setOverlay({ kind: 'confirmHistory', action: 'revert', hash });
+            return;
+          case 'reset':
+            // v0.3.1：重置有自己的弹窗（要选 Mixed / Hard），`msg` 让弹窗能写清「移动到哪儿」
+            setOverlay({ kind: 'resetCommit', hash, msg: message });
+            return;
+          case 'checkout':
+            setOverlay({ kind: 'confirmHistory', action: 'checkout', hash });
+            return;
+          case 'cherry-pick':
+            setOverlay({ kind: 'confirmHistory', action: 'cherryPick', hash });
+            return;
+          case 'merge':
+            setOverlay({ kind: 'confirmHistory', action: 'merge', hash });
+            return;
+          case 'rebase':
+            setOverlay({ kind: 'confirmHistory', action: 'rebase', hash });
+            return;
+          default:
+            // 'squash' 与组标题不可点（disabled / group），不会走到这里
+            return;
+        }
+      }}
+    />
+  );
+}

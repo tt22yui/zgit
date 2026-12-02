@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>泽吉</title>
+<style>
+  /*
+   * 首帧底色：**不再铺**。
+   * 窗口是 `transparent: true` + 圆角（见 styles.css「窗口圆角」），html 一旦铺满底色，
+   * 圆角外侧就会露出一圈直角色块。防闪白改由 `visible: false` + `revealWindow()` 负责：
+   * 窗口在 React 首帧画完之前根本不可见，所以这里透明也不会闪。
+   */
+  html { background: transparent; }
+</style>
+<script>
+  /*
+   * 防闪白：首帧渲染前同步写入 data-theme。
+   * v0.3 起主题唯一权威是 localStorage['zgit.prefs.v1']（见 src/lib/prefs.ts）：
+   * 这里只解析主题三态里的具体色，`auto` 时跟随系统；解析结果再镜像到 zgit.theme，
+   * 让后续启动（以及 data-theme 的其它读取方）不必重复解析。
+   */
+  (function () {
+    try {
+      /* 默认（没有任何偏好时）按系统深浅走 —— 与 prefs 的 theme 默认 'auto' 对齐 */
+      var theme = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+      var raw = localStorage.getItem('zgit.prefs.v1');
+      if (raw) {
+        var parsed = JSON.parse(raw);
+        var mode = parsed && parsed.theme;
+        /* 白名单必须与 src/lib/prefs.ts 的 ThemeMode 一致，漏一个就会在首帧闪成深色 */
+        if (mode === 'light' || mode === 'dark' || mode === 'warm') {
+          theme = mode;
+        } else if (mode === 'auto') {
+          theme = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+        }
+      } else {
+        var mirror = localStorage.getItem('zgit.theme');
+        if (mirror === 'light' || mirror === 'dark' || mirror === 'warm') {
+          theme = mirror;
+        }
+      }
+      document.documentElement.dataset.theme = theme;
+    } catch (e) {
+      /* 隐私模式下 localStorage 可能抛错，忽略即可（沿用 html 上的 data-theme） */
+    }
+  })();
+</script>
+</head>
+<body>
+<div id="root"></div>
+<script type="module" src="/src/main.tsx"></script>
+</body>
+</html>

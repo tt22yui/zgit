@@ -1,0 +1,674 @@
+// @vitest-environment jsdom
+/**
+ * D 区历史列表（v0.3 T11）。
+ *
+ * 覆盖：表头 5 列 + 文案「提交信息」；7 位短 sha（`title` 全 sha）；
+ * ref chip 折叠成 `+N`（悬停看全量）；`prefs.time=absolute` 影响时间列。
+ */
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+
+vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
+
+import { HistoryList } from '../HistoryList';
+import { hideTip, TooltipLayer } from '../Tooltip';
+import { installMockGit } from '../../test/gitMock';
+import { cloneDefaults } from '../../lib/prefs';
+import { useAppStore } from '../../store';
+import type { BranchSet, Commit } from '../../lib/types';
+
+/*
+ * v0.5：行内所有原生 `title` 都换成了自绘三段式气泡（在 `memo(HistoryRow)` 内部
+ * spread —— `memo` 只比父传的 props，所以不破浅比较）。断言随之从「读属性」
+ * 改成「悬停读气泡」。
+ */
+
+/** 气泡三段文本（缺哪段就是空串）。 */
+async function tipOf(el: Element): Promise<{ t: string; d: string; c: string }> {
+  // 单例气泡：上一个用例/上一次悬停没收掉的会立刻被 waitFor 读到（= 假绿）
+  act(() => {
+    hideTip();
+  });
+  fireEvent.mouseOver(el);
+  const bubble = await waitFor(() => screen.getByRole('tooltip'));
+  return {
+    t: bubble.querySelector('.ti-t')?.textContent ?? '',
+    d: bubble.querySelector('.ti-d')?.textContent ?? '',
+    c: bubble.querySelector('.ti-c')?.textContent ?? '',
+  };
+}
+
+/** 列表 + 气泡层（断言气泡必须挂上 `TooltipLayer`）。 */
+function renderList(): HTMLElement {
+  return render(
+    <>
+      <HistoryList />
+      <TooltipLayer />
+    </>,
+  ).container;
+}
+
+function reset(prefs = cloneDefaults()): void {
+  useAppStore.setState({
+    prefs,
+    cols: { ...prefs.cols },
+    openTabs: [],
+    activeTab: null,
+    perRepo: {},
+    tabMeta: {},
+    repo: null,
+    branches: { local: [], remote: [], tags: [] },
+    log: [],
+    status: null,
+    stashList: [],
+    commit: null,
+    q: '',
+    logLoading: false,
+    moreLoading: false,
+    hasMore: false,
+    switching: false,
+    switchEpoch: 0,
+    switchSeen: 0,
+  });
+}
+
+async function openRepo(): Promise<void> {
+  await act(async () => {
+    await useAppStore.getState().openRepo('D:/tmp/fake-repo');
+  });
+}
+
+beforeEach(() => {
+  reset();
+});
+
+describe('HistoryList · 五列与哈希列（D-03 / D-06）', () => {
+  it('表头是 泳道 / 提交信息 / 时间 / 作者 / 哈希，共 5 个单元格', async () => {
+    installMockGit({});
+    await openRepo();
+    const { container } = render(<HistoryList />);
+    const head = container.querySelector('.hist-head');
+    expect(head).not.toBeNull();
+    expect(head?.querySelectorAll(':scope > div')).toHaveLength(5);
+    // DOM 顺序必须与栅格轨道一致（哈希 / 时间已互换位置）
+    expect([...(head?.querySelectorAll(':scope > div') ?? [])].map((cell) => cell.className)).toEqual([
+      'h-graph',
+      'h-desc',
+      'h-time',
+      'h-author',
+      'h-hash',
+    ]);
+    expect(head?.querySelector('.h-desc')?.textContent).toContain('提交信息');
+    expect(head?.querySelector('.h-graph')?.textContent).toBe('');
+    // 泳道列可拖（v0.1.5）：把手挂在泳道格右边界
+    expect(head?.querySelector('.h-graph .col-res[data-col="graph"]')).not.toBeNull();
+    expect(head?.querySelector('.h-hash')?.textContent).toContain('哈希');
+    expect(head?.querySelector('.h-author')?.textContent).toContain('作者');
+    expect(head?.querySelector('.h-time')?.textContent).toContain('时间');
+  });
+
+  it('行内哈希是 7 位短 sha，气泡里是全 sha', async () => {
+    installMockGit({});
+    await openRepo();
+    const container = renderList();
+    const cell = container.querySelector('.hist-row .hash');
+    expect(cell?.textContent).toBe('9b43b16');
+    const parts = await tipOf(cell as Element);
+    expect(parts.t).toBe('9b43b16aa');
+  });
+
+  it('每行有 5 列（泳道 / 描述 / 时间 / 作者 / 哈希），且顺序与表头一致', async () => {
+    installMockGit({});
+    await openRepo();
+    const { container } = render(<HistoryList />);
+    const row = container.querySelector('.hist-row');
+    expect(row?.querySelectorAll(':scope > div')).toHaveLength(5);
+    expect([...(row?.querySelectorAll(':scope > div') ?? [])].map((cell) => cell.className)).toEqual([
+      'g',
+      'm',
+      'time',
+      'author',
+      'hash',
+    ]);
+    expect(row?.querySelector('.g')).not.toBeNull();
+    expect(row?.querySelector('.m')).not.toBeNull();
+    expect(row?.querySelector('.author')).not.toBeNull();
+    expect(row?.querySelector('.time')).not.toBeNull();
+  });
+
+  it('表头在 .hist-scroll 内部（sticky 吸顶 + 横向滚动）', async () => {
+    installMockGit({});
+    await openRepo();
+    const { container } = render(<HistoryList />);
+    expect(container.querySelector('.hist-scroll > .hist-head')).not.toBeNull();
+  });
+});
+
+describe('HistoryList · ref chip 收敛（D-07）', () => {
+  /*
+   * v0.3.17：`prefs.refLimit` 已删，上限固定 `REF_CHIP_LIMIT = 3`；
+   * 同一条第 21 条又把「第一个分支」摘成了泳道名条 —— 于是 5 个 ref 的落点是
+   * **1 枚名条 + 3 个 chip + `+1`**（名条不占那 3 个额度，但它占用掉的那个 ref 不再出 chip）。
+   */
+  it('同一提交挂 5 个 ref → 名条 1 枚 + 3 个 chip + `+1`（气泡给全量）', async () => {
+    installMockGit({});
+    await openRepo();
+    const branches: BranchSet = {
+      local: [
+        { name: 'main', isRemote: false, commitHash: '9b43b16aa', upstream: 'origin/main', ahead: 0, behind: 0, isCurrent: true },
+        { name: 'feature/a', isRemote: false, commitHash: '9b43b16aa', upstream: null, ahead: 0, behind: 0, isCurrent: false },
+        { name: 'feature/b', isRemote: false, commitHash: '9b43b16aa', upstream: null, ahead: 0, behind: 0, isCurrent: false },
+      ],
+      remote: [
+        { name: 'origin/main', isRemote: true, commitHash: '9b43b16aa', upstream: null, ahead: 0, behind: 0, isCurrent: false },
+      ],
+      tags: [{ name: 'v1.0.0', commitHash: '9b43b16aa', creatorDate: '2026-01-01T00:00:00+08:00' }],
+    };
+    await act(async () => {
+      useAppStore.setState({ branches });
+    });
+
+    const container = renderList();
+    const firstRow = container.querySelector('.hist-row');
+    // `.ref.cur` 是「当前」位置徽标（v0.3.12），不是 ref chip，不计入收敛口径
+    expect(firstRow?.querySelector('.nametag')?.textContent).toBe('main');
+    const chips = firstRow?.querySelectorAll('.ref:not(.cur)');
+    // 3 个正常 chip + 1 个 +N
+    expect(chips).toHaveLength(4);
+    const more = firstRow?.querySelector('.ref.more');
+    expect(more?.textContent).toBe('+1');
+    // main 已经是名条了，剩下的按权重排：本地两支 → 标签 → 远程，折掉的只有 remote
+    expect((await tipOf(more as Element)).t).toBe('origin/main');
+  });
+});
+
+/*
+ * HEAD 位置标记（v0.3.12）：左缘 2px 竖条 + 「当前」徽标。
+ *
+ * 回归点：`repo.headHash` 是 7 位**短** hash（`rev-parse --short HEAD`），`log[].hash` 是完整 hash，
+ * 直接全等判定永远为假 —— 真机上这两个标记一次都没亮过，而当时的 mock 把 `headHash` 抄成了完整
+ * hash，所以单测是绿的。下面第一条用例就是在「短 hash」这个真实形状下钉住它。
+ */
+describe('HistoryList · HEAD 位置标记（is-head）', () => {
+  it('短 hash 的 headHash 也能点亮首行：`.is-head` + 「当前」徽标，其余行没有', async () => {
+    installMockGit({});
+    await openRepo();
+    // 前提：mock 与真后端同形，headHash 只有 7 位
+    const headHash = useAppStore.getState().repo?.headHash ?? '';
+    expect(headHash).toHaveLength(7);
+
+    const { container } = render(<HistoryList />);
+    const rows = [...container.querySelectorAll('.hist-row')];
+    expect(rows[0]?.classList.contains('is-head')).toBe(true);
+    expect(rows[0]?.querySelector('.ref.cur')?.textContent).toBe('当前');
+    // 其他行不许带标记（否则「我在哪」就指不出唯一一行）
+    expect(rows.slice(1).some((row) => row.classList.contains('is-head'))).toBe(false);
+    expect(rows.slice(1).some((row) => row.querySelector('.ref.cur') !== null)).toBe(false);
+  });
+
+  it('游离 HEAD 没有「当前分支」可比 → 退回短 hash 前缀判定', async () => {
+    installMockGit({ detached: true });
+    await openRepo();
+    // 把当前分支标记摘掉，模拟 `detached`：`isHeadCommit` 只能靠前缀比
+    await act(async () => {
+      const { branches } = useAppStore.getState();
+      useAppStore.setState({
+        branches: {
+          ...branches,
+          local: branches.local.map((branch) => ({ ...branch, isCurrent: false })),
+        },
+      });
+    });
+
+    const { container } = render(<HistoryList />);
+    expect(container.querySelector('.hist-row')?.classList.contains('is-head')).toBe(true);
+  });
+});
+
+describe('HistoryList · 时间显示方式（prefs.time）', () => {
+  it('absolute → `MM-DD HH:mm` 形态', async () => {
+    const prefs = { ...cloneDefaults(), time: 'absolute' as const };
+    reset(prefs);
+    installMockGit({});
+    await openRepo();
+    const { container } = render(<HistoryList />);
+    const time = container.querySelector('.hist-row .time')?.textContent ?? '';
+    expect(time).toMatch(/^\d{2}-\d{2} \d{2}:\d{2}$/);
+  });
+});
+
+/* ==================== 未推送区间：压泳道线，不改行底（v0.3.6） ==================== */
+
+describe('HistoryList · 未推送区间', () => {
+  it('只有 unpushed=true 的行带 is-unpushed 类，且列表里没有任何「未推送」文字', async () => {
+    reset();
+    installMockGit({ unpushed: ['feat: ZGit 一期原型'] }); // 精确点名第一条
+    await openRepo();
+
+    const { container } = render(<HistoryList />);
+    const rows = [...container.querySelectorAll('.hist-row')];
+    expect(rows).toHaveLength(3);
+
+    const classes = rows.map((row) => row.className);
+    expect(classes[0]).toContain('is-unpushed');
+    for (const row of rows.slice(1)) {
+      expect(row.className).not.toContain('is-unpushed');
+    }
+    // 关键：不再有任何徽标 / 文字 / 箭头
+    expect(container.querySelector('.unpushed-badge')).toBeNull();
+    expect(container.textContent).not.toContain('未推送');
+    // 行内只剩 泳道 / 描述 / 时间 / 作者 / 哈希 五格（没有多出来的占位）
+    expect(rows[0]?.querySelectorAll(':scope > div')).toHaveLength(5);
+  });
+
+  it('全部已推送时没有任何行带 is-unpushed', async () => {
+    reset();
+    installMockGit({});
+    await openRepo();
+
+    const { container } = render(<HistoryList />);
+    expect(container.querySelector('.hist-row.is-unpushed')).toBeNull();
+  });
+
+  it('未推送提示只在气泡里（悬停可看，不占版面）', async () => {
+    reset();
+    installMockGit({ unpushed: ['feat: ZGit 一期原型'] });
+    await openRepo();
+
+    const container = renderList();
+    const first = container.querySelector('.hist-row') as HTMLElement;
+    expect(first.getAttribute('title')).toBeNull();
+    expect((await tipOf(first)).t).toContain('还没推送到上游');
+    const pushed = container.querySelectorAll('.hist-row')[1] as HTMLElement;
+    expect((await tipOf(pushed)).t).not.toContain('未推送');
+  });
+
+  it('is-unpushed 只是行级语义标记（背景不再由它承载），与 is-sel 可以并存', async () => {
+    reset();
+    installMockGit({ unpushed: ['feat: ZGit 一期原型'] });
+    await openRepo();
+
+    const { container } = render(<HistoryList />);
+    // `applyLog` 首屏会自动选中最新一条，正是那条未推送的提交
+    const first = container.querySelector('.hist-row') as HTMLElement;
+    expect(first.className).toContain('is-sel');
+    expect(first.className).toContain('is-unpushed');
+  });
+
+  it('未推送那几段线带 un 类；跨在分界上的那条边也算未推送', async () => {
+    reset();
+    /* 只点名最新一条：它未推送，它下面的父提交已推送 —— 那条边正好横跨分界 */
+    installMockGit({ unpushed: ['feat: ZGit 一期原型'] });
+    await openRepo();
+
+    const { container } = render(<HistoryList />);
+    const rows = [...container.querySelectorAll('.hist-row')];
+    const lines = (index: number): Element[] => [...(rows[index]?.querySelectorAll('svg line') ?? [])];
+    const dim = (line: Element): boolean => line.getAttribute('class') === 'un';
+
+    // 第 1 行未推送：连向父提交的那一段淡
+    const first = lines(0);
+    expect(first.length).toBeGreaterThan(0);
+    expect(first.every(dim)).toBe(true);
+
+    /*
+     * 第 2 行已推送，但上一行未推送 → 上半格仍属于未推送区间，下半格才恢复实色。
+     * 这一条守的正是「最后一个本地提交连向它已发布的父」那条跨界边：
+     * 只按父端判定的话，它会是全图最亮的一段，分界反而读不出来。
+     */
+    // 34 行高 → 中线 17（原来 30 行高是 15）
+    const upper = lines(1).filter((line) => line.getAttribute('y2') === '17');
+    const lower = lines(1).filter((line) => line.getAttribute('y1') === '17');
+    expect(upper.length).toBeGreaterThan(0);
+    expect(upper.every(dim)).toBe(true);
+    expect(lower.length).toBeGreaterThan(0);
+    expect(lower.every((line) => line.getAttribute('class') === null)).toBe(true);
+
+    // 离分界再远一行：整行都是实色
+    expect(lines(2).every((line) => !dim(line))).toBe(true);
+  });
+
+  it('长提交信息仍然打点（线的透明度不影响文本溢出策略）', async () => {
+    reset();
+    installMockGit({ unpushed: ['feat: ZGit 一期原型'] });
+    await openRepo();
+
+    const { container } = render(<HistoryList />);
+    const msg = container.querySelector('.hist-row .msg') as HTMLElement;
+    expect(msg.className).toContain('msg');
+    // 单测不加载 styles.css（视觉由 Playwright 探针验），这里只保证结构没被改坏
+    expect(msg.textContent).toBeTruthy();
+  });
+});
+
+describe('HistoryList · 分支切换入场动画（v0.1.8）', () => {
+  it('首屏与普通刷新不播；只有 switchEpoch 变化才重建并挂 is-switch-in', async () => {
+    reset();
+    installMockGit({});
+    await openRepo();
+
+    const { container } = render(<HistoryList />);
+    const rowsNode = (): Element | null => container.querySelector('.hist-rows');
+    // 首屏（epoch = 0）不该空跑一次动画
+    expect(rowsNode()?.className).not.toContain('is-switch-in');
+
+    // 重新拉日志（聚焦刷新 / 搜索 / 筛选器都走这条）不播
+    await act(async () => {
+      await useAppStore.getState().reloadLog();
+    });
+    expect(rowsNode()?.className).not.toContain('is-switch-in');
+
+    // 真正的切换成功：store 递增 epoch → 行容器重建（key 变化）+ 挂入场动画。
+    // 重建这点很关键：快切时上一轮动画就算没播完也会从头再来一遍。
+    const before = rowsNode();
+    await act(async () => {
+      useAppStore.setState({ switchEpoch: 1 });
+    });
+    expect(rowsNode()?.className).toContain('is-switch-in');
+    expect(rowsNode()).not.toBe(before);
+  });
+
+  it('切换进行中：panel-body 挂 is-switching（旧内容压暗），结束后摘掉', async () => {
+    reset();
+    installMockGit({});
+    await openRepo();
+
+    const { container } = render(<HistoryList />);
+    const panel = (): Element | null => container.querySelector('.panel-body');
+    expect(panel()?.className).not.toContain('is-switching');
+
+    const path = useAppStore.getState().repo?.path ?? '';
+    await act(async () => {
+      useAppStore.setState({ switching: true, busy: { kind: 'checkout', label: '切换中…', path } });
+    });
+    expect(panel()?.className).toContain('is-switching');
+
+    // 切到一半换标签：`busy.path` 不再指向这个仓库 → 别把另一个仓库的历史也压暗
+    await act(async () => {
+      useAppStore.setState({ busy: { kind: 'checkout', label: '切换中…', path: 'D:/tmp/other-repo' } });
+    });
+    expect(panel()?.className).not.toContain('is-switching');
+
+    await act(async () => {
+      useAppStore.setState({ switching: false, busy: null });
+    });
+    expect(panel()?.className).not.toContain('is-switching');
+  });
+});
+
+/* ====== 第三档状态：已不在任何 ref 上（后端 `Commit.orphaned`，被 reset 丢弃） ====== */
+
+/**
+ * 重置回列表里的提交之后，被摘下来那一截**不能**画成「已推送、还在分支上」。
+ *
+ * 后端按 `rev-list <分支> --not <上游>` 算 `unpushed`，这些提交已经不在分支上、
+ * 远端也没有 → `unpushed = false` → 按既有规则画成实心圆点，正好是最错的那句话。
+ * 所以后端另跑一次 `rev-list <rev> --not --all` 给出 `orphaned`（判据在
+ * `src-tauri/src/log.rs::mark_orphaned`，有 Rust 用例守着），前端只消费它。
+ */
+describe('HistoryList · 已丢弃（后端 orphaned）', () => {
+  /** 4 条线性历史（`[0]` 最新）；前两条标 orphaned = 被 reset 摘掉的那一截。 */
+  function history(orphanedFlags: [boolean, boolean, boolean, boolean]): Commit[] {
+    const heads = ['aaa1111', 'bbb2222', 'ccc3333', 'ddd4444'];
+    const msgs = ['feat: 被丢弃的提交', 'fix: 也被丢弃', 'feat: 重置目标', 'docs: 根提交'];
+    return heads.map((short, index) => ({
+      hash: `${short}aa`,
+      shortHash: short,
+      msg: msgs[index] as string,
+      author: 'tianlan',
+      authorEmail: 'tianlan@example.com',
+      ts: '2026-10-29T09:00:00+08:00',
+      parents: index + 1 < heads.length ? [`${heads[index + 1]}aa`] : [],
+      isMerge: false,
+      // 前置事实：被丢弃的提交**一定**是 unpushed=false（它们已经不在分支上，
+      // 后端按分支算不出来）—— 这正是必须有独立一档的原因
+      unpushed: false,
+      orphaned: orphanedFlags[index] as boolean,
+    }));
+  }
+
+  /** 让当前分支指向第 3 条（= 重置目标），于是前两行是「被摘掉的那一截」。 */
+  async function moveBranchToThird(): Promise<void> {
+    await act(async () => {
+      const { branches } = useAppStore.getState();
+      useAppStore.setState({
+        branches: {
+          ...branches,
+          local: branches.local.map((branch) => ({ ...branch, commitHash: 'ccc3333aa' })),
+        },
+      });
+    });
+  }
+
+  it('orphaned 的两行：`.is-orphaned` + 「已丢弃」徽标 + 虚线灰圈 + 压淡的泳道线', async () => {
+    installMockGit({ log: history([true, true, false, false]) });
+    await openRepo();
+    await moveBranchToThird();
+
+    const container = renderList();
+    const rows = [...container.querySelectorAll('.hist-row')];
+    expect(rows).toHaveLength(4);
+
+    for (const row of rows.slice(0, 2)) {
+      expect(row.className).toContain('is-orphaned');
+      // v0.5：主行说「已不在任何分支上」，reflog 与「右键重置」进说明行
+      const parts = await tipOf(row);
+      expect(parts.t).toContain('已不在任何分支上');
+      expect(parts.d).toContain('reflog');
+      expect(`${parts.t}${parts.d}`).not.toContain('还没推送到上游');
+      expect(parts.c).toContain('git reflog');
+      expect(row.querySelector('.ref.orphaned')?.textContent).toBe('已丢弃');
+      // 节点：空心 + 虚线 + 灰描边（实心会说「已推送、还在分支上」）
+      const node = row.querySelector('svg circle');
+      expect(node?.getAttribute('stroke-dasharray')).toBe('3 2');
+      expect(node?.getAttribute('stroke')).toBe('var(--text-3)');
+      expect(node?.getAttribute('fill')).toBe('var(--row-bg)');
+      // 泳道线单独一档（`.orphaned`），不复用未推送的 `.un`
+      const lines = [...row.querySelectorAll('svg line')];
+      expect(lines.length).toBeGreaterThan(0);
+      expect(lines.every((line) => line.getAttribute('class') === 'orphaned')).toBe(true);
+    }
+
+    // 正常行不受影响：HEAD 照旧是「当前」，根提交照旧实心
+    expect(rows[2]?.className).toContain('is-head');
+    expect(rows[2]?.querySelector('.ref.orphaned')).toBeNull();
+    expect(rows[3]?.className).not.toContain('is-orphaned');
+    expect(rows[3]?.querySelector('svg circle')?.getAttribute('stroke-dasharray')).toBeNull();
+  });
+
+  it('orphaned 压过 unpushed：两个字段同时为真时不出现「可推送」的空心观感', async () => {
+    // 直接构造「后端两个字段都为 true」的组合（现实里 unpushed 会是 false，
+    // 但前端必须按「orphaned 优先」实现，否则换个后端口径就又漏了）
+    const log = history([true, false, false, false]);
+    log[0] = { ...(log[0] as Commit), unpushed: true };
+    installMockGit({ log });
+    await openRepo();
+
+    const { container } = render(<HistoryList />);
+    const first = container.querySelector('.hist-row') as HTMLElement;
+    expect(first.className).toContain('is-orphaned');
+    expect(first.className).not.toContain('is-unpushed');
+    expect(first.querySelector('svg circle')?.getAttribute('fill')).toBe('var(--row-bg)');
+  });
+
+  it('这个状态跟着数据走：重拉历史（点刷新 / 切回页签）之后仍然标着', async () => {
+    installMockGit({ log: history([true, true, false, false]) });
+    await openRepo();
+
+    const container = renderList();
+    expect(container.querySelectorAll('.hist-row.is-orphaned').length).toBe(2);
+
+    /*
+     * 不存任何额外状态：`orphanedSet` 每次由 `log` 现算，而后端每一页都会重新打标
+     * （`mark_orphaned` 跟着 `get_log` 走）→ 重拉之后必然还在。
+     * 这条用例钉的是「别把它做成一次性标记」。
+     */
+    await act(async () => {
+      await useAppStore.getState().reloadLog();
+    });
+    expect(container.querySelectorAll('.hist-row.is-orphaned').length).toBe(2);
+    // 重拉之后行元素会被复用，节点引用要重新取（别用重拉前抓到的那一个）
+    const second = container.querySelectorAll('.hist-row')[1] as HTMLElement;
+    expect((await tipOf(second)).t).toContain('已不在任何分支上');
+  });
+
+  it('没标 orphaned 的仓库一条都不带（常态：锚点 = HEAD）', async () => {
+    installMockGit({ log: history([false, false, false, false]) });
+    await openRepo();
+
+    const { container } = render(<HistoryList />);
+    expect(container.querySelector('.hist-row.is-orphaned')).toBeNull();
+    expect(container.querySelector('.ref.orphaned')).toBeNull();
+    expect(container.textContent).not.toContain('已丢弃');
+  });
+});
+
+/*
+ * 右键把焦点挪到这一行（计划第 19 条）。
+ *
+ * 浏览器的右键**不会移动焦点**：只换选中、不换焦点，之后按 Esc / ↑↓ 时键盘动作落在
+ * 上一次点过的那一行。这里的判据是「关掉菜单后焦点回到右键的那一行」—— 菜单挂载时
+ * 会先把焦点抢到第一项（既有行为），所以只在打开瞬间断言行焦点是抓不到的。
+ */
+describe('HistoryList · 右键同时挪焦点', () => {
+  it('右键第 3 行 → 菜单拿到焦点；Esc 关闭后焦点回到该行', async () => {
+    installMockGit({});
+    await openRepo();
+    const { container } = render(<HistoryList />);
+    const rows = [...container.querySelectorAll<HTMLElement>('.hist-row')];
+    expect(rows.length).toBeGreaterThanOrEqual(3);
+
+    rows[0]?.focus();
+    expect(document.activeElement).toBe(rows[0]);
+
+    act(() => {
+      rows[2]?.dispatchEvent(
+        new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }),
+      );
+    });
+    // 选中换到这一行（菜单头部的「提交 …」才对得上），焦点进菜单第一项
+    expect(useAppStore.getState().commit).toBe(rows[2]?.getAttribute('data-hash'));
+    expect(useAppStore.getState().menu?.kind).toBe('commitCtx');
+
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    });
+    expect(useAppStore.getState().menu).toBeNull();
+    expect(document.activeElement).toBe(rows[2]);
+  });
+});
+
+/* ==================== 泳道名条（v0.3.17，计划第 21 条 · 方案 B 无引线） ==================== */
+
+describe('HistoryList · 泳道名条', () => {
+  /** 造一个本地分支；`isCurrent` 决定它是不是「当前分支」（chip kind = head）。 */
+  const local = (name: string, commitHash: string, isCurrent = false) => ({
+    name,
+    isRemote: false,
+    commitHash,
+    upstream: null,
+    ahead: 0,
+    behind: 0,
+    isCurrent,
+  });
+
+  /** 分支头那一行（默认日志首条 `9b43b16aa` 的 tip）。 */
+  async function withRefs(branches: BranchSet): Promise<HTMLElement> {
+    installMockGit({});
+    await openRepo();
+    await act(async () => {
+      useAppStore.setState({ branches });
+    });
+    return renderList();
+  }
+
+  it('分支头行有名条：显示分支名，同一个分支不再出 chip（一行只说一次）', async () => {
+    const container = await withRefs({
+      local: [local('main', '9b43b16aa', true)],
+      remote: [],
+      tags: [],
+    });
+
+    const first = container.querySelector('.hist-row');
+    const tags = first?.querySelectorAll('.nametag');
+    expect(tags).toHaveLength(1);
+    expect(tags?.[0]?.textContent).toBe('main');
+    // 名条写的分支不能再以 chip 出现（否则同一行说两遍「main」）；
+    // `.ref.cur` 是「当前位置」徽标，不是 ref chip，不计入
+    expect(first?.querySelectorAll('.ref:not(.cur)').length).toBe(0);
+  });
+
+  it('名条是 .m 的第一个子元素（行首位置就是「认亲」的一半）', async () => {
+    const container = await withRefs({
+      local: [local('feature/lane-name', '9b43b16aa')],
+      remote: [],
+      tags: [],
+    });
+
+    const m = container.querySelector('.hist-row .m');
+    expect(m?.firstElementChild?.className).toBe('nametag');
+    // 不绝对定位：靠占位让开，才可能「永不压字」
+    expect(getComputedStyle(m?.firstElementChild as Element).position).not.toBe('absolute');
+  });
+
+  it('tag 不出名条：只有标签的行照旧走 chip', async () => {
+    const container = await withRefs({
+      local: [],
+      remote: [],
+      tags: [{ name: 'v1.0.0', commitHash: '9b43b16aa', creatorDate: '2026-01-01T00:00:00+08:00' }],
+    });
+
+    const first = container.querySelector('.hist-row');
+    expect(first?.querySelector('.nametag')).toBeNull();
+    expect(first?.querySelector('.ref.tag')?.textContent).toBe('v1.0.0');
+  });
+
+  it('一行多分支：只出一枚名条，其余仍走 chip；+N 按剩余算（名条不占 3 个额度）', async () => {
+    // 1 个 head + 4 个 local + 1 个 remote = 6 个 ref → 名条 1 枚 + 剩余 5 个 → 3 chip + 2
+    const container = await withRefs({
+      local: [
+        local('main', '9b43b16aa', true),
+        local('feature/a', '9b43b16aa'),
+        local('feature/b', '9b43b16aa'),
+        local('feature/c', '9b43b16aa'),
+        local('feature/d', '9b43b16aa'),
+      ],
+      remote: [
+        { name: 'origin/main', isRemote: true, commitHash: '9b43b16aa', upstream: null, ahead: 0, behind: 0, isCurrent: false },
+      ],
+      tags: [],
+    });
+
+    const first = container.querySelector('.hist-row');
+    expect(first?.querySelectorAll('.nametag')).toHaveLength(1);
+    expect(first?.querySelector('.nametag')?.textContent).toBe('main');
+    // 名条没占额度：剩余 5 个里取 3 个 chip，折 2 个
+    expect(first?.querySelectorAll('.ref:not(.cur)')).toHaveLength(4); // 3 chip + 1 个 +N
+    expect(first?.querySelector('.ref.more')?.textContent).toBe('+2');
+    // 被名条占用的是 head（main），它不在 chip 里
+    expect([...(first?.querySelectorAll('.ref.local') ?? [])].map((el) => el.textContent)).not.toContain('main');
+  });
+
+  it('没有任何 ref 的行：不出名条，也不出 chip', async () => {
+    const container = await withRefs({ local: [], remote: [], tags: [] });
+    const first = container.querySelector('.hist-row');
+    expect(first?.querySelector('.nametag')).toBeNull();
+    expect(first?.querySelectorAll('.ref:not(.cur)').length).toBe(0);
+  });
+
+  it('远程分支被顶成 primary 时，名条用完整名 origin/main（不缩成 main）', async () => {
+    const container = await withRefs({
+      local: [],
+      remote: [
+        { name: 'origin/main', isRemote: true, commitHash: '9b43b16aa', upstream: null, ahead: 0, behind: 0, isCurrent: false },
+      ],
+      tags: [],
+    });
+    const tag = container.querySelector('.hist-row .nametag');
+    expect(tag?.textContent).toBe('origin/main');
+    // 名条气泡：主行是名字，说明行是「远程分支」这类类型标注
+    const parts = await tipOf(tag as Element);
+    expect(parts.t).toBe('origin/main');
+    expect(parts.d).toContain('远程分支');
+  });
+});
