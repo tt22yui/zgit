@@ -102,11 +102,12 @@ describe('CloneModal · 三条校验文案（逐字）', () => {
     await userEvent.type(document.getElementById('cloneUrl') as HTMLElement, 'ftp://x/y.git');
     await userEvent.click(screen.getByRole('button', { name: '开始克隆' }));
     // 前缀清单是契约；后面那句补充说明（不支持工作副本）可以再改
-    expect(
-      screen.getByText((text) =>
-        text.startsWith('地址要以 http:// 、https:// 、ssh:// 或 git@ 开头'),
-      ),
-    ).toBeInTheDocument();
+    const hint = screen.getByText((text) =>
+      text.startsWith('地址要以 http:// 、https:// 、ssh:// 或 git@ 开头'),
+    );
+    expect(hint).toBeInTheDocument();
+    // 尾部说明也要守住：删掉它用户就不知道 svn:// 为什么被拒
+    expect(hint.textContent).toContain('不支持 SVN 工作副本');
   });
 
   it('http:// （明文）也算合法前缀：不再报前缀错误，而是继续检查目录', async () => {
