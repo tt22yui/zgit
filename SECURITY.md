@@ -3,7 +3,7 @@
 ## 支持范围
 
 只维护**最新发布版**。旧版本不单独出补丁，请先升级到
-[Releases](https://github.com/tt22yui/zgit_gh/releases/latest) 里的最新一版再复现问题。
+[Releases](https://github.com/tt22yui/zgit/releases/latest) 里的最新一版再复现问题。
 
 | 版本 | 是否接收安全修复 |
 |---|---|
@@ -14,7 +14,7 @@
 
 **请不要用公开 issue 报安全问题。**
 
-1. **首选**：[GitHub Security Advisory 私密上报](https://github.com/tt22yui/zgit_gh/security/advisories/new)，
+1. **首选**：[GitHub Security Advisory 私密上报](https://github.com/tt22yui/zgit/security/advisories/new)，
    只有维护者和你可见，后续修复与致谢都在那里走。
 2. **备选**：如果无法使用上面的入口，先开一个**不含任何细节**的 issue，只写「有一个安全问题想私下沟通」，
    维护者会回复私下联系方式。**不要在公开 issue 里贴 PoC、路径、日志或凭据。**

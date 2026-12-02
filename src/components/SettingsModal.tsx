@@ -737,7 +737,7 @@ export function SettingsModal({ initialSection }: { initialSection?: Section } =
           <div className="set-hint">发版说明：{update.notes}</div>
         ) : null}
         <Row label="更新来源">
-          <span className="set-v">GitHub Releases · tt22yui/zgit_gh</span>
+          <span className="set-v">GitHub Releases · tt22yui/zgit</span>
         </Row>
         <Row label="设置存放">
           <span className="set-v">localStorage · zgit.prefs.v1</span>

@@ -34,7 +34,7 @@ Tauri 2（Rust）+ React 19 + TypeScript。主支持 Windows，macOS 提供通�
 
 ## 下载与安装
 
-从 [Releases](https://github.com/tt22yui/zgit_gh/releases/latest) 取最新一版：
+从 [Releases](https://github.com/tt22yui/zgit/releases/latest) 取最新一版：
 
 | 平台 | 文件 | 怎么装 |
 |---|---|---|

@@ -1,7 +1,7 @@
 # 更新日志
 
 只记**版本级**变化，一句话一条。每条对应的完整内容（产物、已知问题、升级提示）见
-[GitHub Releases](https://github.com/tt22yui/zgit_gh/releases)。
+[GitHub Releases](https://github.com/tt22yui/zgit/releases)。
 
 本项目遵循 [语义化版本](https://semver.org/lang/zh-CN/)：`0.x` 阶段曾允许 minor 携带不兼容的界面或数据调整；
 从 v1.1.1 起按 `1.x` 内保持兼容、破坏性改动升 major 的口径执行，升级提示写在 Release Notes 里。
@@ -62,4 +62,4 @@
 
 ---
 
-更早版本见 [GitHub Releases](https://github.com/tt22yui/zgit_gh/releases)。
+更早版本见 [GitHub Releases](https://github.com/tt22yui/zgit/releases)。

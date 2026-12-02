@@ -31,7 +31,7 @@ use sha2::{Digest, Sha256};
 ///
 /// 换仓库时，这里和 `scripts/pack.mjs` 的 `UPDATE_REPO` **两处要一起改**：
 /// 那边负责把清单里的载荷地址拼成这个仓库的 Release 下载链接，这边负责去同一条路径取。
-pub const UPDATE_REPO: &str = "tt22yui/zgit_gh";
+pub const UPDATE_REPO: &str = "tt22yui/zgit";
 
 /// 清单地址。
 ///

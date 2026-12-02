@@ -43,7 +43,7 @@ describe('SplashScreen · 文案与可达性', () => {
   });
 
   it('克隆阶段：状态行是「正在克隆仓库…」，地址进说明行并用等宽包起来', () => {
-    const url = 'https://github.com/tt22yui/zgit_gh.git';
+    const url = 'https://github.com/tt22yui/zgit.git';
     render(<SplashScreen stage="cloning" repoName={url} leaving={false} />);
 
     expect(screen.getByText('正在克隆仓库…')).toBeInTheDocument();

@@ -13,8 +13,8 @@
 | WebView2 | 系统自带 | Windows 10/11 已内置 |
 
 ```bash
-git clone https://github.com/tt22yui/zgit_gh.git
-cd zgit_gh
+git clone https://github.com/tt22yui/zgit.git
+cd zgit
 npm install
 ```
 

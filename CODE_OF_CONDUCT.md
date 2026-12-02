@@ -43,8 +43,8 @@
 
 **只用 GitHub，不要发邮件**（本项目未公开专用邮箱，任何自称官方邮箱的渠道都不要信）：
 
-- 行为问题：[开一个 issue](https://github.com/tt22yui/zgit_gh/issues/new)，标题以「行为准则」开头。
-- 涉及安全或需要保密的细节：[GitHub Security Advisory 私密上报](https://github.com/tt22yui/zgit_gh/security/advisories/new)，
+- 行为问题：[开一个 issue](https://github.com/tt22yui/zgit/issues/new)，标题以「行为准则」开头。
+- 涉及安全或需要保密的细节：[GitHub Security Advisory 私密上报](https://github.com/tt22yui/zgit/security/advisories/new)，
   只有维护者和你可见。安全问题请**不要**开公开 issue，详见 [`SECURITY.md`](SECURITY.md)。
 
 所有上报都会被及时、公正地审阅；维护者有义务保护上报者的隐私与安全。

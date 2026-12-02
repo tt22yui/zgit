@@ -4,7 +4,7 @@ name: release
 # 产物挂到 GitHub Release。
 #
 # **这里就是正式的发布出口**：客户端（`src-tauri/src/update.rs`）读
-# `https://github.com/tt22yui/zgit_gh/releases/latest/download/latest.json`，
+# `https://github.com/tt22yui/zgit/releases/latest/download/latest.json`，
 # 按清单里的 `url` 下裸 exe 并原地替换。所以 Windows 任务的 Release 附件必须包含
 # `latest.json` + `zgit-v*-win64.exe`，缺一个自动更新就断了。
 #

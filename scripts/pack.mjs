@@ -146,7 +146,7 @@ if (mismatch.length > 0) {
  * 客户端按那个常量去 `releases/latest/download/latest.json` 取清单，这里的用途是把清单里的
  * 载荷地址拼成同一个仓库的 Release 下载链接。
  */
-const UPDATE_REPO = "tt22yui/zgit_gh";
+const UPDATE_REPO = "tt22yui/zgit";
 
 /** 载荷的绝对地址：`.../releases/download/v<ver>/<exe>`，tag 与版本号同形。 */
 const payloadUrl = (fileName) =>

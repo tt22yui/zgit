@@ -91,7 +91,7 @@ beforeEach(() => {
 describe('store · onboard（新增项目的等待层）', () => {
   it('克隆：进行中带 { kind: clone, label: 地址 }，成功收尾后清空', async () => {
     const release = gateCommand('clone_repo');
-    const url = 'https://github.com/tt22yui/zgit_gh.git';
+    const url = 'https://github.com/tt22yui/zgit.git';
 
     const pending = useAppStore.getState().cloneRepo(url, 'D:/tmp');
 
@@ -115,7 +115,7 @@ describe('store · onboard（新增项目的等待层）', () => {
 
     let error: unknown = null;
     await act(async () => {
-      error = await useAppStore.getState().cloneRepo('https://github.com/tt22yui/zgit_gh.git', 'D:/tmp');
+      error = await useAppStore.getState().cloneRepo('https://github.com/tt22yui/zgit.git', 'D:/tmp');
     });
 
     expect(error).not.toBeNull();

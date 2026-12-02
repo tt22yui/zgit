@@ -39,7 +39,7 @@ after every successful git operation, or on `F5`), history rewriting beyond pull
 
 ## Download and install
 
-Grab the latest build from [Releases](https://github.com/tt22yui/zgit_gh/releases/latest):
+Grab the latest build from [Releases](https://github.com/tt22yui/zgit/releases/latest):
 
 | Platform | File | How to install |
 |---|---|---|
