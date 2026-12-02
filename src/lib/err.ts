@@ -106,19 +106,8 @@ export const ERROR_INFO: Record<ErrCode, ErrorInfo> = {
     showDetail: true,
   },
   NOT_A_REPO: {
-    /*
-     * **本版唯一一处 Git 可见的文案变更**（team-lead 2026-11-30 定）。
-     *
-     * 为什么值得破一次「Git 可见行为零变化」：R-2 是「**两者都不是**」的页面 ——
-     * 在已经有 SVN 模式的产品里只写「这个文件夹不是 Git 仓库」本身就是错的，
-     * 会让 SVN 用户以为「那我是不是走错门了」。反过来，只写 Git 也解释不了
-     * 「为什么它没变成 SVN 工作副本」。所以这一处必须双 VCS 中性表述。
-     *
-     * 注意：只改文案，**码不动**（`NOT_A_REPO` 由 git 与 svn 两个分类器共用，
-     * docs/13 §11.6 的「沿用不新增」）。
-     */
-    title: '这里既不是 Git 仓库，也不是 SVN 工作副本',
-    hint: '选一个仓库根目录打开；想从零开始，用「在此处初始化仓库」（git init）。',
+    title: '这里不是 Git 仓库',
+    hint: '选一个仓库根目录打开；想从零开始，用「在此处初始化仓库」（git init）。SVN 工作副本请用其他客户端。',
     actions: [
       { kind: 'pick-folder', label: '打开其他文件夹', primary: true },
       { kind: 'git-init', label: '在此处初始化仓库' },
@@ -295,81 +284,6 @@ export const ERROR_INFO: Record<ErrCode, ErrorInfo> = {
     title: '远端在你确认之后又被改过',
     hint: '这次强制推送已被拒绝（--force-with-lease 的保护）。重新打开「强制推送」看一眼新的远端版本，再决定要不要覆盖。',
     actions: [{ kind: 'retry', label: '重新判断', primary: true }, { kind: 'show-detail', label: '查看详细输出' }],
-    showDetail: true,
-  },
-  /*
-   * ==================== ⑩ SVN（docs/13 §11.6） ====================
-   * 10 条全部追加在 `GIT_FAILED` 之后（Git 的 26 条一字不动）。
-   * `ERROR_INFO` 是 `Record<ErrCode, ErrorInfo>`，漏一条 `npx tsc --noEmit` 直接红 ——
-   * 这是设计好的强制项，**不许改成 `Partial`**。
-   */
-  SVN_MISSING: {
-    title: '未找到 svn',
-    hint: '请先安装 Subversion 命令行客户端（或把 svn.exe 放进 PATH），装好后回这里重试。M0 只做只读能力，Git 模式不受影响。',
-    actions: [
-      { kind: 'open-download-page', label: '打开下载页', primary: true },
-      { kind: 'retry', label: '重试' },
-    ],
-    showDetail: true,
-  },
-  SVN_WC_NEEDS_UPGRADE: {
-    title: '这个工作副本的格式太旧，需要先升级',
-    hint: '在工作副本根目录执行 `svn upgrade`。这一步**不可回退**，升级后旧版 svn 客户端就打不开它了。',
-    actions: [{ kind: 'open-terminal', label: '打开终端' }],
-    showDetail: true,
-  },
-  SVN_WC_LOCKED: {
-    title: '工作副本被锁住了',
-    hint: '上一次 svn 操作没有正常结束。先执行 `svn cleanup` 清掉锁，再重试。',
-    actions: [{ kind: 'open-terminal', label: '打开终端' }],
-    showDetail: true,
-  },
-  SVN_LOCKED_BY_OTHER: {
-    title: '文件被别人锁在另一个工作副本里',
-    hint: '找到锁的持有人协商解锁，或在服务端抢占这把锁。强行提交不会成功。',
-    actions: [{ kind: 'show-detail', label: '查看详细输出' }],
-    showDetail: true,
-  },
-  SVN_OUT_OF_DATE: {
-    title: '工作副本已过期，提交被拒绝',
-    hint: '这些文件别人也改过。先更新再提交 —— 这里**不会**替你静默重试。',
-    actions: [
-      { kind: 'retry', label: '重新读取状态', primary: true },
-      { kind: 'show-detail', label: '查看详细输出' },
-    ],
-    showDetail: true,
-  },
-  SVN_CONFLICT: {
-    title: '有文件处于冲突状态',
-    hint: '先解决冲突（`svn resolve`）再提交；冲突文件不会进提交集合。',
-    actions: [{ kind: 'open-terminal', label: '打开终端' }],
-    showDetail: true,
-  },
-  SVN_EXTERNALS_BLOCKED: {
-    title: '暂存区里有外部目录（externals）的改动',
-    hint: '外部目录属于另一个仓库，它的改动不能随本工作副本一起提交。请把这些路径移出暂存区。',
-    actions: [],
-    showDetail: false,
-  },
-  SVN_NOTHING_TO_COMMIT: {
-    title: '暂存的文件已经没有可提交的改动了',
-    hint: '可能已被外部工具还原或删除。重新读取一次状态，再决定暂存哪些文件。',
-    actions: [{ kind: 'retry', label: '重新读取状态', primary: true }],
-    showDetail: true,
-  },
-  SVN_UNREACHABLE: {
-    title: '连不上 SVN 服务器',
-    hint: '网络或服务端问题。暂存清单与提交信息都还在，恢复后可以直接重试。',
-    actions: [
-      { kind: 'retry', label: '重试', primary: true },
-      { kind: 'show-detail', label: '查看详细输出' },
-    ],
-    showDetail: true,
-  },
-  SVN_FAILED: {
-    title: 'svn 命令执行失败',
-    hint: '展开详细输出可以看到 svn 的原始报错。',
-    actions: [{ kind: 'show-detail', label: '查看详细输出' }],
     showDetail: true,
   },
   GIT_FAILED: {

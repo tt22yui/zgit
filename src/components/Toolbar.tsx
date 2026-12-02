@@ -75,19 +75,6 @@ type AnchorRect = { left: number; top: number; width: number; height: number };
 
 export function Toolbar(): ReactElement {
   const repo = useAppStore((state) => state.repo);
-  /* docs/14 §3.3 白名单 11~13：SVN 模式只换文案 / 不渲染 caret / 短路动效。
-     Git 侧的代码一个字都不动 —— 三处都是 `isSvn` 前置的真分支。 */
-  const isSvn = repo?.vcs === 'svn';
-  const svnUpdatedAt = useAppStore((state) => state.svnUpdatedAt);
-  /*
-   * SVN 下两颗按钮的可用判据与 Git 完全不同（docs/14 §4 M1）：
-   * - 更新：svn 没有 remote，`pullDisabled`（依赖 hasRemote）恒真 → 恒禁用。改为只看 busy。
-   * - 提交：svn 没有 upstream，`pushUi.disabled` 也恒真。判据换成
-   *   「影子清单非空 + 提交信息非空」，与 D-3 同一份派生（`CommitBox` 的 canCommit 同口径）。
-   */
-  const svnStageCount = useAppStore((state) => state.svnStage.length);
-  const svnCommitMsg = useAppStore((state) => state.msg);
-  const svnSubmitDisabled = svnStageCount === 0 || svnCommitMsg.trim() === '';
   const branches = useAppStore((state) => state.branches);
   const log = useAppStore((state) => state.log);
   const filter = useAppStore((state) => state.filter);
@@ -146,8 +133,6 @@ export function Toolbar(): ReactElement {
     pullProgress !== null ? `${pullProgress.phase} ${pullProgress.percent}%` : (busy?.label ?? '拉取中');
   const prefs = useAppStore((state) => state.prefs);
   const syncPull = useAppStore((state) => state.syncPull);
-  // SVN：B 区「提交」走 `commitChanges`（与 D-3 同一入口），不走 `syncPush`
-  const commitChanges = useAppStore((state) => state.commitChanges);
   const syncPullRebase = useAppStore((state) => state.syncPullRebase);
   const syncPullMerge = useAppStore((state) => state.syncPullMerge);
   const syncPush = useAppStore((state) => state.syncPush);
@@ -270,23 +255,6 @@ export function Toolbar(): ReactElement {
     repo?.lastFetchAt === null || repo?.lastFetchAt === undefined
       ? '从未获取过（点「拉取」会先获取）'
       : `上次获取于 ${fullTime(repo.lastFetchAt)}`;
-
-  /*
-   * SVN 模式下两颗按钮的第二行（`.tl-cap`）—— 一律显示**相对时间**（v0.4.11）。
-   *
-   * 上一版写的是 `r102`（工作副本 BASE）和 `^/trunk`（相对 URL）：前者是**节点**的
-   * BASE，提交一个文件后根目录的 BASE 根本不动，看着像「没生效」；后者是内部表示法。
-   * 两个都是给开发看的东西，不是给用户看的，换成和 Git 拉取按钮同一套说法：
-   *   - 更新 → 本次会话最后一次 `svn update` 的时间（没更新过就是「尚未更新」）；
-   *   - 提交 → 最新一条历史的时间（工作副本里最近一次落地是什么时候）。
-   * `fetchRelative` 的「从未获取」在 svn 里语义不对，逐处换成各自的中性说法。
-   */
-  const svnRel = (iso: string | null | undefined, empty: string): string => {
-    const text = fetchRelative(iso ?? null);
-    return text === '从未获取' ? empty : text;
-  };
-  const svnUpdateCap = svnRel(repo === null ? null : svnUpdatedAt[repo.path], '尚未更新');
-  const svnCommitCap = svnRel(log[0]?.ts, '暂无提交');
 
   /* ---------------------- 撤销提交的可用性 ---------------------- */
 
@@ -648,19 +616,6 @@ export function Toolbar(): ReactElement {
    * 这条路径**不动效**：「关联」不是「把提交搬到远端」，没有卡片可以飞。
    */
   const startPushAction = (): void => {
-    /*
-     * SVN：B 区「提交」不是「推到远端」——svn 没有这个动作，`syncPush` 里也没有
-     * svn 分支（它的语义就是 push，给它加分支等于让它名不副实）。
-     *
-     * 所以这里在**动效之前**分派到 `commitChanges`，与 D-3 走同一个入口：
-     * 「已暂存为空 / 信息为空 → skip」「失败保留清单与信息」那套口径才不会在 B 区丢。
-     * `quiet: true` 与 D-3 一致（没有飞卡片动效，不要再弹一条重复的 toast）。
-     * Git 侧下面两行逐字未动。
-     */
-    if (isSvn) {
-      void commitChanges({ quiet: true });
-      return;
-    }
     if (pushUi.onClick === 'link') {
       void setUpstream();
       return;
@@ -679,8 +634,7 @@ export function Toolbar(): ReactElement {
   return (
     <div className="toolbar" data-region="B">
       <div className="toolbar-left">
-        {/* svn 是工作副本，不是「当前分支」—— 分支即目录、不提供切换（v0.4.11） */}
-        {isSvn ? null : <BranchPick />}
+        <BranchPick />
       </div>
 
       <div className="toolbar-center">
@@ -691,12 +645,8 @@ export function Toolbar(): ReactElement {
         <span
           ref={pullSplitRef}
           className="tool-split"
-          data-vcs={isSvn ? 'svn' : undefined}
           data-open={menu?.which === 'sync' ? '1' : '0'}
-          /* svn 下 `unavailable`（= `!hasRemote`）恒为真，但它在这里**不是禁用语义** ——
-             `.tool-split[data-disabled="1"] { background: transparent }` 会把按钮底去掉，
-             看着像灰的却点得动。所以 svn 下不写这个属性。 */
-          data-disabled={isSvn ? undefined : unavailable ? '1' : '0'}
+          data-disabled={unavailable ? '1' : '0'}
         >
           {/*
            * 进度画在**整颗分段按钮**身上（含右侧 caret 那 32px），不再有独立的进度指示器。
@@ -763,42 +713,28 @@ export function Toolbar(): ReactElement {
             aria-label={pullBusy ? pullBusyText : undefined}
             aria-busy={pullBusy ? true : undefined}
             {...tip(
-              /* svn：没有 fetch、也没有 detached —— 这两条 Git 说辞在这儿都是假话 */
-              isSvn
-                ? {
-                    title: '更新',
-                    desc: '把工作副本更新到服务器最新（svn update，冲突留给终端处理）',
-                    cmd: 'svn update',
-                  }
-                : detached
-                  ? { title: '拉取', desc: '当前不在任何分支上（detached HEAD），无法拉取' }
-                  : hasRemote
-                    ? {
-                        title: '拉取',
-                        desc: `把当前分支快进到上游（--ff-only）· ${lastFetchTitle}`,
-                        cmd: 'git pull --ff-only',
-                      }
-                    : { title: '拉取', desc: REMOTE_HINT },
+              detached
+                ? { title: '拉取', desc: '当前不在任何分支上（detached HEAD），无法拉取' }
+                : hasRemote
+                  ? {
+                      title: '拉取',
+                      desc: `把当前分支快进到上游（--ff-only）· ${lastFetchTitle}`,
+                      cmd: 'git pull --ff-only',
+                    }
+                  : { title: '拉取', desc: REMOTE_HINT },
             )}
-            /*
-             * M1：svn 下这颗按钮=「更新」，判据只剩「本仓库忙不忙」。
-             *
-             * 为什么是 `busyHere` 而不是 `busy`：`busy` 是全局单例，A 仓库更新时切到
-             * B 仓库，B 的「更新」会被一起灰掉 —— 与推送那颗的老 bug 同一类（`:825` 那段注释）。
-             * 也**不能**继续用 `pullDisabled`：它含 `!hasRemote`，而 svn 恒无 remote。
-             */
-            disabled={isSvn ? busyHere : pullDisabled}
+            disabled={pullDisabled}
             onClick={() => startPull()}
           >
             <IconPull />
             {/* 忙碌时主按钮里只留图标：长文案已经在上面那层，见本段开头的注释 */}
             {pullBusy ? null : (
               <span className="tl">
-                <span className="tl-cap" {...(isSvn ? {} : tip(lastFetchTitle))}>
-                  {isSvn ? svnUpdateCap : relative}
+                <span className="tl-cap" {...tip(lastFetchTitle)}>
+                  {relative}
                 </span>
                 <span className="tl-main">
-                  {isSvn ? '更新' : '拉取'}
+                  拉取
                   {/* 落后上游几条就写几（复用推送那颗的 `.tl-n`）：0 不出数字位，
                       忙碌时整段 `.tl` 不渲染 —— 与推送同一套口径，见上面 `pullCount`。 */}
                   {pullCount > 0 ? (
@@ -810,7 +746,6 @@ export function Toolbar(): ReactElement {
               </span>
             )}
           </button>
-          {isSvn ? null : (
           <button
             ref={syncCaretRef}
             className="tool-caret"
@@ -828,17 +763,14 @@ export function Toolbar(): ReactElement {
           >
             <IconCaret />
           </button>
-          )}
         </span>
 
         {/* 推送（无上游时整颗变「发布分支」，只缺关联时变「关联远端」） */}
         <span
           ref={pushSplitRef}
           className="tool-split"
-          data-vcs={isSvn ? 'svn' : undefined}
           data-open={menu?.which === 'push' ? '1' : '0'}
-          /* svn 下同「更新」那颗：`unavailable` 恒真但不禁用，别让底色被抹掉 */
-          data-disabled={isSvn ? undefined : unavailable ? '1' : '0'}
+          data-disabled={unavailable ? '1' : '0'}
           /* v0.3.18：`link` 态改用强调色（`.tl-main` / `.tl-cap` 各一条规则）。
              底色仍走 `--bg-split` / `--bg-hover` —— 加一块弱色底会和 caret 的接缝打架。 */
           data-tone={pushUi.tone === 'link' ? 'link' : undefined}
@@ -880,18 +812,7 @@ export function Toolbar(): ReactElement {
              * 300px 里折成四行，扫不出主次。`noUpstream` 那几条旧文案（「把…发布到远端」）
              * 已经搬进 `derivePushUi`，这里只剩一句兜底。
              */
-            {...tip(
-              /* svn：「提交」不是推远端，别复用 pushUi.tip / REMOTE_HINT 那句「没有配置远程地址」 */
-              isSvn
-                ? {
-                    title: '提交',
-                    desc: '只提交已暂存的那批文件（不含工作区里的其它改动）',
-                    cmd: 'svn commit',
-                  }
-                : hasRemote
-                  ? pushUi.tip
-                  : { title: '推送', desc: REMOTE_HINT },
-            )}
+            {...tip(hasRemote ? pushUi.tip : { title: '推送', desc: REMOTE_HINT })}
             /*
              * v0.3.18（QA 复审 C）：`pushUi.disabled` 之前是个**死字段** ——
              * `derivePushUi` 在 `detached` 时给它 `true`，但这里只看了 `syncDisabled`
@@ -899,12 +820,7 @@ export function Toolbar(): ReactElement {
              * 点了才由后端回一句「当前不在任何分支上」。
              * 同文件三处菜单项的判据都是 `syncDisabled || detached`，这里对齐。
              */
-            /*
-             * M1：svn 下这颗按钮=「提交」，判据与 D-3 同源（暂存清单非空 + 信息非空），
-             * 忙不忙仍只认**本仓库**（`busyHere`，理由见「更新」那颗）。
-             * `pushUi.disabled` / `syncDisabled` 都含 `!hasRemote`，svn 恒真 → 不能沿用。
-             */
-            disabled={isSvn ? svnSubmitDisabled || busyHere : syncDisabled || pushUi.disabled}
+            disabled={syncDisabled || pushUi.disabled}
             onClick={startPushAction}
           >
             <IconPush />
@@ -914,21 +830,17 @@ export function Toolbar(): ReactElement {
               <span className="tl">
                 <span
                   className="tl-cap"
-                  /* 上游名本身就能直接当主行；只有「无上游」需要补一句下一步。
-                     svn 下这行换成相对 URL（`^/trunk`），上游那套说辞不适用 */
-                  {...(isSvn
-                    ? {}
-                    : tip(
-                        pushUi.cap === '无上游'
-                          ? { title: '无上游', desc: '还没有上游分支，发布后就有了' }
-                          : pushUi.cap,
-                      ))}
+                  /* 上游名本身就能直接当主行；只有「无上游」需要补一句下一步 */
+                  {...tip(
+                    pushUi.cap === '无上游'
+                      ? { title: '无上游', desc: '还没有上游分支，发布后就有了' }
+                      : pushUi.cap,
+                  )}
                 >
-                  {isSvn ? svnCommitCap : pushUi.cap}
+                  {pushUi.cap}
                 </span>
                 <span className="tl-main">
-                  {/* SVN 下固定「提交」；Git 侧仍是 pushUi.main（含「发布分支」「关联远端」） */}
-                  {isSvn ? '提交' : pushUi.main}
+                  {pushUi.main}
                   {/* v0.2.4（方案 B）：ahead 内联在「推送」后面；0 时不渲染 ——
                       「没有要推的」不该也占一个数字位，右侧只留箭头一个元素。
                       `title` 让读屏 / 悬停能把裸数字读成「2 个待推送提交」。
@@ -954,7 +866,6 @@ export function Toolbar(): ReactElement {
               </span>
             )}
           </button>
-          {isSvn ? null : (
           <button
             ref={pushCaretRef}
             className="tool-caret"
@@ -972,7 +883,6 @@ export function Toolbar(): ReactElement {
           >
             <IconCaret />
           </button>
-          )}
         </span>
       </div>
 

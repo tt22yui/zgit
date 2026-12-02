@@ -275,16 +275,10 @@ function VersionBar({
  */
 export function FilePreview({ path, staged, onOpenDiff }: FilePreviewProps): ReactElement {
   const repoPath = useAppStore((state) => state.repo?.path ?? null);
-  /**
-   * SVN：工作副本没有 index，「暂存」只是客户端影子清单 —— 那边**只有一份内容**。
-   * 所以 `staged=true` 不能去读 `git cat-file :path`（工作副本上必然失败，
-   * 会显示成「暂存区里没有这个文件了」），一律读磁盘那一份；两版切换条也不渲染。
-   */
-  const isSvn = useAppStore((state) => state.repo?.vcs) === 'svn';
   const rev = useAppStore((state) => state.previewRev);
   /** 用户按过「看工作区版本」→ 这一帧改读磁盘那份 */
   const [viewWorktree, setViewWorktree] = useState(false);
-  const effectiveStaged = staged && !viewWorktree && !isSvn;
+  const effectiveStaged = staged && !viewWorktree;
   const { loading, preview, error } = useFilePreview(repoPath, path, effectiveStaged, rev);
 
   /**
@@ -320,7 +314,7 @@ export function FilePreview({ path, staged, onOpenDiff }: FilePreviewProps): Rea
    * 若这段时间把整条工具条去掉，按钮会消失再出现（布局塌一下、用户手也悬空）。
    * 现在的做法是「条一直在，按钮 disabled」。
    */
-  const showBar = staged && !isSvn && (differsNow || lastDiffers.current);
+  const showBar = staged && (differsNow || lastDiffers.current);
   const hint = showBar ? (
     <VersionBar viewWorktree={viewWorktree} disabled={loading} onChange={setViewWorktree} />
   ) : null;

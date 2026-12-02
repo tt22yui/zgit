@@ -843,8 +843,7 @@ export function DiffWindow(): ReactElement {
               {...tip({
                 title: '整份文件铺开',
                 desc: '默认开。大文件自动退回改动块视图',
-                // 命令按仓库类型写：在工作副本的窗口里写 `git diff` 是假信息
-                cmd: active.vcs === 'svn' ? 'svn diff -x -U999999' : 'git diff -U999999',
+                cmd: 'git diff -U999999',
               })}
               onClick={toggleFull}
             >
@@ -860,7 +859,7 @@ export function DiffWindow(): ReactElement {
               {...tip({
                 title: '忽略空白差异',
                 desc: '重算一遍，只有缩进 / 空行变化的段落不再算改动。大文件被截断时也值得试一次',
-                cmd: active.vcs === 'svn' ? 'svn diff -x -w' : 'git diff -w',
+                cmd: 'git diff -w',
               })}
               onClick={toggleWs}
             >

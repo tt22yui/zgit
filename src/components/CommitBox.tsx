@@ -60,11 +60,6 @@ export function CommitBox(): ReactElement {
   const unstagedCount = changes.length - stagedCount;
   const hasMessage = msg.trim().length > 0;
   const userConfigured = repo?.userConfigured ?? false;
-  /**
-   * SVN：身份来自服务端账号（`userConfigured` 恒 true），两条命令提示里
-   * `git add` / `git commit` 在工作副本上是假话 —— 换成 svn 自己的两条。
-   */
-  const isSvn = repo?.vcs === 'svn';
   /*
    * 「提交中」要一直持续到**卡片落地**（v0.4.7 起动效整套约 2s）。
    *
@@ -228,26 +223,20 @@ export function CommitBox(): ReactElement {
       />
 
       <div className="commit-actions">
-        {/*
-          svn 没有「推送」这个动作（更新=svn update、提交=svn commit），
-          这颗开关在 svn 下点了也不会有任何效果 —— 直接不渲染，别留一颗点了没反应的按钮。
-        */}
-        {repo?.vcs === 'svn' ? null : (
-          <button
-            className={`switch ${pushAfter ? 'on' : ''}`}
-            type="button"
-            role="switch"
-            aria-checked={pushAfter}
-            disabled={busyBlocked}
-            {...tip({ title: '提交后立即推送', desc: '提交成功后自动把当前分支推到上游' })}
-            onClick={() => {
-              setPushAfter(!pushAfter);
-            }}
-          >
-            <span className="track" />
-            提交后立即推送
-          </button>
-        )}
+        <button
+          className={`switch ${pushAfter ? 'on' : ''}`}
+          type="button"
+          role="switch"
+          aria-checked={pushAfter}
+          disabled={busyBlocked}
+          {...tip({ title: '提交后立即推送', desc: '提交成功后自动把当前分支推到上游' })}
+          onClick={() => {
+            setPushAfter(!pushAfter);
+          }}
+        >
+          <span className="track" />
+          提交后立即推送
+        </button>
 
         {/* v0.2.1：E 区（400px）里这一行是整行宽度，长文案按单行截断（见
             `styles.css` 的 `.detail .commit-actions .hint`），气泡保住全文。
@@ -291,18 +280,18 @@ export function CommitBox(): ReactElement {
                 ? {
                     title: '提交',
                     desc: '暂存区为空，先把要提交的文件暂存起来',
-                    cmd: isSvn ? 'svn add <文件>' : 'git add <文件>',
+                    cmd: 'git add <文件>',
                   }
                 : !hasMessage
                   ? {
                       title: '提交',
                       desc: '填写提交信息后才能提交',
-                      cmd: isSvn ? 'svn commit -m "提交说明"' : 'git commit -m "提交说明"',
+                      cmd: 'git commit -m "提交说明"',
                     }
                   : {
                       title: '提交',
                       desc: '提交已暂存的文件（Ctrl + Enter）',
-                      cmd: isSvn ? 'svn commit -m "提交说明"' : 'git commit -m "提交说明"',
+                      cmd: 'git commit -m "提交说明"',
                     },
           )}
           onClick={submit}

@@ -550,9 +550,6 @@ export function Sidebar(): ReactElement {
   /** 本地分支的目录树（v0.2.2）。顺序沿用后端给的顺序，不重排。 */
   const localTree = buildRefTree(locals, { nameOf: (branch) => branch.name });
 
-  /* docs/14 §3.3 白名单 14：SVN 下只做三件事 —— ①「本地」标题改「分支」；
-     ② 不推「远端」区；③ 不推「贮藏」区。分区组件、树渲染、折叠状态、行样式全部复用。 */
-  const isSvn = repo?.vcs === 'svn';
   /** 折叠状态的作用域：仓库 + 分区。 */
   const dirScope = (section: Section): string => `${repo?.path ?? ''}:${section}`;
 
@@ -570,7 +567,7 @@ export function Sidebar(): ReactElement {
       <SectionShell
         key="local"
         section="local"
-        title={isSvn ? '分支' : '本地'}
+        title="本地"
         icon={<IconDesktop />}
         count={locals.length}
         folded={foldedOf('local', locals.length)}
@@ -578,32 +575,25 @@ export function Sidebar(): ReactElement {
           toggle('local', locals.length);
         }}
         extra={
-          /*
-           * svn 下**不给** `+`（不是禁用）：svn 的分支就是目录，建分支 = `svn copy`，
-           * 本轮明确不做。留一颗禁用的按钮等于在界面上挂一个「这里本该有功能」的承诺，
-           * 而侧栏要表达的是「这份工作副本挂在哪个目录上」这件事本身。
-           */
-          isSvn ? undefined : (
-            <button
-              className="add-btn"
-              type="button"
-              // 还没有任何提交时 `git switch -c` 无从下手：禁用并说明，别让人点了才发现
-              {...tipIcon(
-                headRev === '' ? { title: '新建分支', desc: '还没有提交，建不了分支' } : '新建分支',
-              )}
-              disabled={repo === null || headRev === ''}
-              onClick={(event) => {
-                event.stopPropagation();
-                setOverlay('newBranch');
-              }}
-            >
-              <IconPlus />
-            </button>
-          )
+          <button
+            className="add-btn"
+            type="button"
+            // 还没有任何提交时 `git switch -c` 无从下手：禁用并说明，别让人点了才发现
+            {...tipIcon(
+              headRev === '' ? { title: '新建分支', desc: '还没有提交，建不了分支' } : '新建分支',
+            )}
+            disabled={repo === null || headRev === ''}
+            onClick={(event) => {
+              event.stopPropagation();
+              setOverlay('newBranch');
+            }}
+          >
+            <IconPlus />
+          </button>
         }
       >
         {locals.length === 0 ? (
-          <div className="side-empty">{isSvn ? '没有分支' : '没有本地分支 · 点 + 建一个'}</div>
+          <div className="side-empty">没有本地分支 · 点 + 建一个</div>
         ) : (
           /*
             v0.2.2：本地分支按目录树渲染（`feat/x` 折成 `feat` 目录）。
@@ -639,45 +629,35 @@ export function Sidebar(): ReactElement {
                    * 本地行写**本地名**（`main`），远端行写**完整名**（`origin/main`），两者不撞。
                    */
                   data-branch={branch.name}
-                  /*
-                   * svn：这一行是**只读信息**（工作副本挂在哪），不是可操作的分支。
-                   * 所以不给 `role="button"` / `tabIndex` / 双击 / 右键 —— 能聚焦却按不动
-                   * 的「按钮」比一行纯文本更让人误会。
-                   */
-                  role={isSvn ? undefined : 'button'}
-                  tabIndex={isSvn ? -1 : 0}
+                  role="button"
+                  tabIndex={0}
                   {...tip({
                     title: branch.name,
                     /* 当前分支**必须说实话**：双击在 `isCurrent` 时是 early-return，
                        原来那句「双击切换」对它就是假话。上游名两种情况都留着。 */
-                    desc: isSvn
-                      ? '工作副本当前所在目录（svn 下不切换分支）'
-                      : (branch.upstream === null ? '' : `上游 ${branch.upstream} · `) +
-                        (branch.isCurrent ? '当前分支，双击不会切换' : '双击切换到这个分支'),
+                    desc:
+                      (branch.upstream === null ? '' : `上游 ${branch.upstream} · `) +
+                      (branch.isCurrent ? '当前分支，双击不会切换' : '双击切换到这个分支'),
                   })}
                   // 点击分支**不再联动历史列表**（D 区选择器保持不动），切换动作交给双击。
                   // `is-filtered` 只由 D 区选择器驱动，所以这里不再有 onClick。
-                  {...(isSvn
-                    ? {}
-                    : {
-                        onDoubleClick: () => {
-                          if (busyHere || branch.isCurrent) {
-                            return;
-                          }
-                          void checkoutBranch(branch.name);
-                        },
-                        onContextMenu: (event: ReactMouseEvent) => {
-                          openRefMenu(event, 'local', branch.name);
-                        },
-                        onKeyDown: (event: ReactKeyboardEvent) => {
-                          if (event.key === 'Enter' || event.key === ' ') {
-                            event.preventDefault();
-                            if (!busyHere && !branch.isCurrent) {
-                              void checkoutBranch(branch.name);
-                            }
-                          }
-                        },
-                      })}
+                  onDoubleClick={() => {
+                    if (busyHere || branch.isCurrent) {
+                      return;
+                    }
+                    void checkoutBranch(branch.name);
+                  }}
+                  onContextMenu={(event: ReactMouseEvent) => {
+                    openRefMenu(event, 'local', branch.name);
+                  }}
+                  onKeyDown={(event: ReactKeyboardEvent) => {
+                    if (event.key === 'Enter' || event.key === ' ') {
+                      event.preventDefault();
+                      if (!busyHere && !branch.isCurrent) {
+                        void checkoutBranch(branch.name);
+                      }
+                    }
+                  }}
                 >
                   {branch.isCurrent ? (
                     <span className="b-ico">
@@ -699,8 +679,7 @@ export function Sidebar(): ReactElement {
     );
   }
 
-  // svn 没有 remote 表：强行渲染会出「没有远程分支」的假消息空态卡（docs/14 §2）
-  if (!isSvn && remotes.length > 0) {
+  if (remotes.length > 0) {
     sections.push(
       <SectionShell
         key="remote"
@@ -784,11 +763,8 @@ export function Sidebar(): ReactElement {
         ))}
       </SectionShell>,
     );
-  } else if (!isSvn && q === '') {
+  } else if (q === '') {
     // Q-3：没有远程分支时保留标题 + 空态
-    // svn 下整段不推：这条空态说的是「没有配置 remote 或从未 fetch」，对工作副本
-    // 是**假消息**（svn 既没有 remote 也没有 fetch）。上面那个 if 已经把「有远端」
-    // 挡住，这里必须同样挡住「没有远端」这条 else 分支，否则 svn 下会漏出这张卡。
     sections.push(
       <SectionShell
         key="remote"
@@ -831,51 +807,45 @@ export function Sidebar(): ReactElement {
           toggle('tags', tags.length);
         }}
         extra={
-          /* svn 的标签恒为空（不 `svn list tags/`）：排序与 `+` 都没有对象，整组不渲染 */
-          isSvn ? undefined : (
-            <span className="side-actions">
-              {/* 0 条时随 `+` 一起灰掉、不隐藏（v0.3.2 的口径：常在的入口才有人用） */}
-              <SortButton
-                mode={tagMode}
-                what="标签"
-                disabled={tags.length === 0}
-                onOpen={(rect) => {
-                  setSortMenu({ section: 'tags', rect });
-                }}
-              />
-              <button
-                className="add-btn"
-                type="button"
-                {...tipIcon(
-                  headRev === ''
-                    ? { title: '新建标签', desc: '当前还没有提交，无处打标签' }
-                    : {
-                        title: '新建标签',
-                        desc: `在当前提交 ${headRev.slice(0, 7)} 上打一个标签`,
-                      },
-                )}
-                disabled={repo === null || headRev === ''}
-                onClick={(event) => {
-                  event.stopPropagation();
-                  setOverlay({
-                    kind: 'newTag',
-                    rev: headRev,
-                    shortHash: headRev.slice(0, 7),
-                    branch: currentBranch?.name,
-                  });
-                }}
-              >
-                <IconPlus />
-              </button>
-            </span>
-          )
+          <span className="side-actions">
+            {/* 0 条时随 `+` 一起灰掉、不隐藏（v0.3.2 的口径：常在的入口才有人用） */}
+            <SortButton
+              mode={tagMode}
+              what="标签"
+              disabled={tags.length === 0}
+              onOpen={(rect) => {
+                setSortMenu({ section: 'tags', rect });
+              }}
+            />
+            <button
+              className="add-btn"
+              type="button"
+              {...tipIcon(
+                headRev === ''
+                  ? { title: '新建标签', desc: '当前还没有提交，无处打标签' }
+                  : {
+                      title: '新建标签',
+                      desc: `在当前提交 ${headRev.slice(0, 7)} 上打一个标签`,
+                    },
+              )}
+              disabled={repo === null || headRev === ''}
+              onClick={(event) => {
+                event.stopPropagation();
+                setOverlay({
+                  kind: 'newTag',
+                  rev: headRev,
+                  shortHash: headRev.slice(0, 7),
+                  branch: currentBranch?.name,
+                });
+              }}
+            >
+              <IconPlus />
+            </button>
+          </span>
         }
       >
         {tags.length === 0 ? (
-          /* 没有 + 就没有「点 + …」：svn 下这句是空指引 */
-          <div className="side-empty">
-            {isSvn ? '没有标签' : '没有标签 · 点 + 在当前提交上打一个标签'}
-          </div>
+          <div className="side-empty">没有标签 · 点 + 在当前提交上打一个标签</div>
         ) : (
           tags.map((tag) => {
             const isFiltered = filter !== null && filter.kind === 'tag' && filter.name === tag.name;
@@ -917,8 +887,7 @@ export function Sidebar(): ReactElement {
   }
 
   // 贮藏：即使 0 条也保留标题 + `+`（Q-3）
-  // svn 没有贮藏这个概念：svn 下整段不推（否则是一条永远为 0 的空区）
-  if (!isSvn && (stashes.length > 0 || q === '')) {
+  if (stashes.length > 0 || q === '') {
     sections.push(
       <SectionShell
         key="stash"

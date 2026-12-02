@@ -59,32 +59,6 @@ export const ERR_CODES = [
    */
   'LEASE_OUTDATED',
   'GIT_FAILED',
-  /*
-   * ==================== ⑩ SVN（docs/13 §11.6，docs/14 §2） ====================
-   *
-   * 追加在 `GIT_FAILED` 之后，Git 的 26 个码一个不动。
-   * 这是本期**唯一**必须改的 Git 测试文件（`err.test.ts:40-41` 的两个数字 26 → 36）。
-   */
-  /** 未找到 svn（spawn NotFound，或 `svn --version --quiet` 退出码非 0） */
-  'SVN_MISSING',
-  /** 工作副本版本太旧（`E155036` / `svn upgrade`；样本未取得，两条任一命中即算） */
-  'SVN_WC_NEEDS_UPGRADE',
-  /** 工作副本被锁（`E155004` / `run 'svn cleanup'`） */
-  'SVN_WC_LOCKED',
-  /** 文件被他人锁在另一个工作副本（`E195022` / `E160037`） */
-  'SVN_LOCKED_BY_OTHER',
-  /** 提交时工作副本已过期（`E155011` / `E160028`）—— 停下列差异，绝不静默重试 */
-  'SVN_OUT_OF_DATE',
-  /** 冲突（`E155015` / `remains in conflict`，或 update 后回读 status 有 C） */
-  'SVN_CONFLICT',
-  /** 暂存区里有外部目录（externals）的路径 —— 本地判定，不是 stderr */
-  'SVN_EXTERNALS_BLOCKED',
-  /** `svn commit` 退 0 但 stdout 没有 `Committed revision N`（空集提交会静默成功） */
-  'SVN_NOTHING_TO_COMMIT',
-  /** 连不上服务器（`E170013` / `E175002` / `E730061` / `Unable to connect`） */
-  'SVN_UNREACHABLE',
-  /** 其余 svn 非零退出 */
-  'SVN_FAILED',
 ] as const;
 
 /** 错误码，与 `error.rs::ErrCode` 一一对应（SCREAMING_SNAKE_CASE 序列化）。 */
@@ -200,15 +174,6 @@ export interface RepoSnapshot {
   userConfigured: boolean;
   worktreeClean: boolean;
   changeCount: number;
-  /**
-   * 版本库类型（docs/14 §3.2）。缺省视为 `git` —— 老后端 / 测试夹具不带该字段。
-   *
-   * **判据一律写 `repo.vcs === 'svn'`**，不写 `repo.wc !== null`：
-   * 前者是「模式」，后者是「数据可用性」，两者不等价。
-   */
-  vcs?: VcsKind;
-  /** 工作副本信息；仅 `vcs === 'svn'` 时有值（Git 模式恒 `null`） */
-  wc?: WcInfo | null;
 }
 
 /* ============================ 分支 / 标签 ============================ */
@@ -410,13 +375,6 @@ export interface DiffPayload {
   truncated: boolean;
   oldLabel: string;
   newLabel: string;
-  /**
-   * 这份 diff 是哪一种版本库算出来的（v0.4.12）。
-   *
-   * 只影响窗口里两颗开关的**说明文案**（`git diff -w` vs `svn diff -x -w`）——
-   * 在工作副本的对比窗口里写 git 命令是假信息。老数据缺这个键一律按 git。
-   */
-  vcs?: 'git' | 'svn';
   /**
    * 这份 diff 是否按「忽略空白」（`git diff -w`）算出来的（v0.3.2）。
    *
@@ -1039,161 +997,4 @@ export interface PullBlockedInfo {
   unresolved?: number;
   /** 失效的上游名（upstreamGone），如 `origin/feat` */
   upstream?: string;
-}
-
-/* ==================== ⑩ SVN（docs/13 §11.3，docs/14 §2） ==================== */
-/*
- * 逐字段对齐 `src-tauri/src/model/models.rs` 的 ⑩ 区。
- * 每条的「证据」都指向 docs/13 §11.1 的真实样本（本机 svn 1.14.5）。
- */
-
-/** 版本库类型。 */
-export type VcsKind = 'git' | 'svn';
-
-/** `probe_svn` 返回：本机 svn 是否可用（失败即 `found:false`，同 `probe_git`）。 */
-export interface SvnProbe {
-  found: boolean;
-  /** `svn --version --quiet` 的单行输出（如 `1.14.5`）；未找到时为空串 */
-  version: string;
-  /** 可执行文件路径；本版恒为空串（svn 走 PATH） */
-  exePath: string;
-}
-
-/**
- * `probe_vcs` 返回：这个目录该按哪种仓库打开（docs/14 §3.4.1 的三步判定）。
- *
- * `vcs: 'git'` 是 `git rev-parse --show-toplevel` 成功；`'svn'` 是
- * `svn info --show-item wc-root` 成功；都失败才是 `'none'`。
- * **绝不能**靠「目录里有没有 `.git`」判 —— 那会让所有从子目录打开的 Git 用户
- * 突然打不开仓库（docs/14 §7-11）。
- */
-export interface VcsProbe {
-  vcs: 'git' | 'svn' | 'none';
-  gitRoot: string;
-  svnRoot: string;
-  alsoGit: boolean;
-  alsoSvn: boolean;
-  needsUpgrade: boolean;
-}
-
-/** 工作副本信息（`svn info --xml` + `svnversion` + `propget svn:externals -R`）。 */
-export interface WcInfo {
-  /** 打开目录的绝对路径；**不是** WC root */
-  path: string;
-  /** `<wcroot-abspath>` —— 所有 svn 命令的 cwd */
-  wcRoot: string;
-  url: string;
-  /** `^/trunk` —— 分支目录推断的唯一输入 */
-  relativeUrl: string;
-  repoRoot: string;
-  repoUuid: string;
-  /** `<entry revision>` = BASE */
-  revision: number;
-  lastChangedRev: number;
-  lastChangedAuthor: string;
-  /** ISO 8601 UTC 原样 */
-  lastChangedAt: string;
-  /** `svnversion` 原样：`7` / `3M` / `3:5M` */
-  versionRaw: string;
-  mixed: boolean;
-  /** 末尾是 `M` —— **不得**把它当版本号的一部分渲染 */
-  hasLocalMods: boolean;
-  svnVersion: string;
-  /** `trunk` / `branches/x` / `tags/y`；推断失败为 `null` */
-  branchDir: string | null;
-  externalsDirs: string[];
-}
-
-/** 仓库锁（`<repos-status><lock>`，仅 `-u` 且他人持锁时出现）。 */
-export interface SvnLockInfo {
-  owner: string;
-  comment: string;
-  created: string;
-  token: string;
-}
-
-/** 一条工作副本改动（`svn status --xml` 的 `<entry>`）。 */
-export interface SvnChange {
-  path: string;
-  item: string;
-  props: string;
-  /** `-1` = 未版本化 */
-  revision: number;
-  /** `M` / `A` / `D` / `C` / `?` / `!` */
-  status: string;
-  /** 已暂存 = 在客户端清单里（后端恒 false，由 `reconcileSvnStage` 回填） */
-  staged: boolean;
-  /** `-1` = 取不到（`!` / `D`） */
-  size: number;
-  mtimeMs: number;
-  isDir: boolean;
-  treeConflicted: boolean;
-  outOfDate: boolean;
-  lock: SvnLockInfo | null;
-  conflictCopies: string[];
-  add: number | null;
-  del: number | null;
-  binary: boolean;
-}
-
-/** `get_svn_status` 返回。 */
-export interface SvnStatusSnapshot {
-  changes: SvnChange[];
-  wcVersion: string;
-  serverRevision: number | null;
-  /** = D-2 的文件条目数（F 区「已暂存 N」与 D-3 副文案同源） */
-  pendingCount: number;
-  unversionedCount: number;
-  externalsBlocked: boolean;
-}
-
-/** 一条历史提交（`svn log --xml -v` 的 `<logentry>`）。 */
-export interface Revision {
-  revision: number;
-  author: string;
-  /** ISO 8601 UTC 原样 */
-  ts: string;
-  /** 首行给列表，全文给 E 区 */
-  msg: string;
-  files: SvnChange[];
-}
-
-/** `get_svn_log` 返回（分页游标是 `-r N:1 -l L`，不是 `--skip`）。 */
-export interface SvnLogPage {
-  revisions: Revision[];
-  totalLoaded: number;
-  hasMore: boolean;
-  oldestLoaded: number;
-}
-
-/** `get_svn_revision` 返回。 */
-export interface SvnRevisionDetail {
-  revision: Revision;
-  /** 提交信息正文（首行之后的内容） */
-  body: string;
-}
-
-/** `svn_commit` 返回。**没有 `Committed revision` 就不是成功**（退出码 0 也可能是假成功）。 */
-export interface SvnCommitResult {
-  revision: number;
-  filesCommitted: number;
-  conflicts: string[];
-}
-
-/** `svn_update` 返回。 */
-export interface SvnUpdateReport {
-  fromRevision: string;
-  toRevision: number;
-  /** 命中「At revision」→ 前端 toast「已经是最新的（rN）」 */
-  upToDate: boolean;
-  updated: number;
-  added: number;
-  deleted: number;
-  conflicted: number;
-  /** `C` 行路径；非空即提示去终端处理（本轮不接管冲突） */
-  conflicts: string[];
-  /** 逐行字母命中过的全部路径（§11.9 规则 2 用它把已暂存项移回未暂存） */
-  touched: string[];
-  currentFile: string;
-  done: number;
 }

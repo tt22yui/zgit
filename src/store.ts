@@ -20,17 +20,7 @@ import { CHG_ROOT_PATH } from './lib/chgTree';
 import { logger } from './lib/logger';
 import { opVerb } from './lib/opKind';
 import { baseName, dirName, sameRepo } from './lib/paths';
-import { resolveCloneVcs, type CloneVcs } from './lib/cloneUrl';
 import * as ipc from './lib/ipc';
-/* docs/14 §3.3 白名单 1~6：SVN 读入口只做「探测分派 + 形状转换」，
-   形状转换全在 lib/svnMap.ts（纯函数，带单测）。 */
-import {
-  svnChangeToFile,
-  svnRepoPathToWcPath,
-  svnRevisionToCommit,
-  svnToCommits,
-  svnToStatus,
-} from './lib/svnMap';
 
 import { clampToViewport } from './lib/menu';
 import { nextOverall } from './lib/progressScale';
@@ -113,7 +103,6 @@ import type {
   Stash,
   StashDetail,
   StatusSnapshot,
-  SvnStatusSnapshot,
   Theme,
   UpdateInfo,
   UpdateProgress,
@@ -527,11 +516,6 @@ export interface OnboardTask {
   /** 等待层里显示的名字：仓库名 / 文件夹名 / 克隆地址 */
   label: string;
   /**
-   * 只有 `kind === 'clone'` 有意义（v0.4.13）：SVN 走的是 `svn checkout`，
-   * 等待层要说「正在检出工作副本…」而不是「正在克隆仓库…」。
-   */
-  vcs?: 'git' | 'svn';
-  /**
    * 开始这次操作时 `repo` 还是 null —— 等待由**冷启动那层**（`booting`）负责，
    * `App` 不再另开一层。
    *
@@ -733,21 +717,6 @@ export interface AppStore {
   /* ------------------------------ 数据片 ------------------------------ */
   repo: RepoSnapshot | null;
   branches: BranchSet;
-  /** SVN 客户端影子暂存清单（工作副本相对路径）。**M1 只放内存，重启即清空** ——
-   *  落盘（`prefs.svnStage`）留到下一轮，这里不假装持久化。 */
-  svnStage: string[];
-  /**
-   * 最近一次 `get_svn_status` 的**原始快照**（未折 `svnStage`）。
-   *
-   * 存在的唯一理由：`svnStage` 是客户端概念，改它（暂存 / 取消暂存）不跑任何 svn 命令，
-   * 所以没有新的后端快照可用 —— 要靠这份 raw 重跑纯函数 `svnToStatus(raw, svnStage)`
-   * 才能把「两框归属 + `stagedCount` / `unstagedCount`」一次算全。
-   *
-   * ⚠️ **计算路径只有一条**：`status` 的 svn 侧一律由 `svnToStatus` 产出
-   * （`refreshSvnStatus` 拿到新 raw 时算一次，`recalcSvnStage` 改清单时再算一次）。
-   * 任何「在现有 `status.changes` 上重贴 `staged` 标记」的写法都是第二条路径，别再写。
-   */
-  svnRawStatus: SvnStatusSnapshot | null;
   log: Commit[];
   status: StatusSnapshot | null;
   stashList: Stash[];
@@ -1087,44 +1056,6 @@ export interface AppStore {
   applyLog: (page: { commits: Commit[]; totalLoaded: number; hasMore: boolean }, append: boolean) => void;
   applyStatus: (snapshot: StatusSnapshot) => void;
 
-  /* ===== SVN 只读动作（docs/14 §4 M0）===== */
-  /**
-   * SVN：每个工作副本**本次会话**最后一次 `svn update` 成功的时间（ISO）。
-   *
-   * 只给工具栏「更新」按钮的第二行用（v0.4.11：原来的 `r102` 没人看得懂）。
-   * 不落盘：svn 没有 `FETCH_HEAD` 那样的锚点，硬编一个时间比不显示更糟 ——
-   * 「尚未更新」是实话，用户刚点过一次就会变成「刚刚」。
-   */
-  svnUpdatedAt: Record<string, string>;
-  /** 打开 SVN 工作副本（`openRepo` 探测到 svn 后转到这里）。 */
-  openSvnWc: (path: string) => Promise<AppError | null>;
-  /** 重读工作区状态（svn 版 `refreshStatus`）。 */
-  refreshSvnStatus: (forceFull?: boolean) => Promise<void>;
-  /** 重读历史第一页（svn 版 `reloadLog`）。 */
-  reloadSvnLog: (options?: { q?: string | null }) => Promise<void>;
-  /** 追加下一页历史（svn 版 `loadMore`）。 */
-  loadSvnMore: () => Promise<void>;
-/** 选中一条 revision（svn 版 `selectCommit`：hash 形如 `r7`）。 */
-  selectSvnRevision: (hash: string | null) => Promise<void>;
-  /** 影子清单：暂存 / 取消暂存 / 全部（**只改集合，不跑任何 svn 命令**）。 */
-  /** 用影子清单重算 `status`（把 `svnStage` 折进两框的唯一入口）。 */
-  recalcSvnStage: () => void;
-  stageSvn: (path: string) => void;
-  unstageSvn: (path: string) => void;
-  stageAllSvn: () => void;
-  unstageAllSvn: () => void;
-  /** 更新工作副本（svn 版 `syncPull`）。 */
-  svnUpdate: () => Promise<'ok' | 'fail' | 'skip'>;
-  /** 提交（svn 版 `commitChanges`，B 区与 D-3 共用这一个）。 */
-  commitSvn: (message: string) => Promise<'ok' | 'fail' | 'skip'>;
-  /** 单文件 diff（svn 版 `openFileDiff`，M0 恒走应用内浮层）。 */
-  openSvnFileDiff: (input: {
-    path: string;
-    status: FileStatus;
-    source: string;
-    object: string | null;
-    contextLabel: string;
-  }) => Promise<void>;
   applyStashList: (list: Stash[]) => void;
 
   selectCommit: (hash: string | null) => Promise<void>;
@@ -1509,14 +1440,11 @@ export interface AppStore {
   /**
    * `mergeNonEmpty = true` 时允许克隆进非空目录（合并式，同名保留本地）。
    * 默认 `false`：目标非空会返回 `TARGET_NOT_EMPTY`，由调用方决定要不要问用户。
-   *
-   * `vcs`（v0.4.13）：`auto` 按地址 scheme 判（`svn://` / `svn+ssh://` → SVN，其余 Git）；
-   * 用户显式选了 Git / SVN 就照办 —— **http(s) 地址两边都长得一样**，只能让用户选。
    */
   cloneRepo: (
     url: string,
     parentDir: string,
-    options?: { mergeNonEmpty?: boolean; vcs?: CloneVcs },
+    options?: { mergeNonEmpty?: boolean },
   ) => Promise<AppError | null>;
   /**
    * 用外部程序打开。
@@ -2232,42 +2160,12 @@ export const useAppStore = create<AppStore>()((set, get) => {
   };
 
   /**
-   * SVN 的刷新编排（docs/14 §3.3 白名单 2）。
-   *
-   * 与 git 版的差别只有一处：**没有 probe / full 的分级意义**。
-   * `svn status --xml` 一次就够（本地只读 30s 档），`full` 只是多读一页历史 ——
-   * 那边 git 要省的是 `status -uall` 的 8~9 倍开销，svn 没有这个问题。
-   */
-  const runSvnRefresh = async (key: string, level: 'probe' | 'full'): Promise<void> => {
-    const epoch = get().activeEpoch;
-    const alive = (): boolean => get().activeEpoch === epoch && sameRepo(get().activeTab, key);
-    try {
-      await get().refreshSvnStatus(false);
-      if (level === 'full') {
-        await get().reloadSvnLog();
-      }
-    } finally {
-      // 两个 loading 都必须落下来：只清一个会让另一栏的 spinner 永久转圈
-      if (alive()) {
-        set({ statusLoading: false, logLoading: false });
-      }
-    }
-  };
-
-  /**
    * `refreshTab` 的主体（去重逻辑在外面，这里只跑一次完整流程）。
    *
    * 两条路径的成本差一个数量级：`git status -uall` 实测是本机 `git log -n 2000` 的
    * 8~9 倍（760ms vs 84ms）。所以切标签只 probe（1 个进程），首次打开 / 手动刷新才 full。
    */
   const runRefresh = async (key: string, level: 'probe' | 'full'): Promise<void> => {
-    /*
-     * docs/14 §7-2 的唯一硬要求：**守卫是函数体第一条语句**。
-     * 写在中间 / 末尾都会让 svn 标签页仍然跑一遍 git 命令（刷新变慢且报错）。
-     */
-    if (get().repo !== null && get().repo?.vcs === 'svn') {
-      return runSvnRefresh(key, level);
-    }
     const epoch = get().activeEpoch;
     const alive = (): boolean => get().activeEpoch === epoch && sameRepo(get().activeTab, key);
 
@@ -3123,14 +3021,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
       },
     });
     try {
-      /*
-       * v0.4.11：这里原来是 `ipc.openRepo(key)` —— **只认 git**。于是会话恢复时
-       * 每个 svn 标签都会以「不是 Git 仓库」失败，`loadLazyTab` 顺手把它从
-       * `openTabs` 里删掉：表现就是「重启后 svn 的顶部标签全没了」。
-       * 改成和 `openRepo` 同一条分派：先 `probe_vcs`，工作副本走 `open_svn_wc`。
-       */
-      const probe = await ipc.probeVcs(key).catch(() => null);
-      const snapshot = probe?.vcs === 'svn' ? await ipc.openSvnWc(key) : await ipc.openRepo(key);
+      const snapshot = await ipc.openRepo(key);
       set({ repoError: null, lastPickPath: null });
       await addTab(snapshot);
       set({ repoLoading: false });
@@ -3352,11 +3243,6 @@ export const useAppStore = create<AppStore>()((set, get) => {
     log: [],
     status: null,
     stashList: [],
-    // SVN 影子暂存清单（M1 只放内存：重启清空，落盘 `prefs.svnStage` 留到下一轮）
-    svnStage: [],
-    svnUpdatedAt: {},
-    // 原始 svn status 快照（`recalcSvnStage` 重跑 `svnToStatus` 的唯一输入）
-    svnRawStatus: null,
     remoteTags: null,
     remoteTagsAt: 0,
     hasMore: false,
@@ -3459,291 +3345,6 @@ export const useAppStore = create<AppStore>()((set, get) => {
 
     /* ============================== 打开仓库 ============================== */
 
-    /* ============================== SVN 只读（docs/14 M0）============================== */
-
-    /**
-     * 打开 SVN 工作副本。
-     *
-     * 流程与 `openRepo` 同构（加载态 → IPC → 分支数据 → `addTab` → 最近列表），
-     * 但**单独一份**而不是复用 `openRepo`：docs/14 §5.1 要求 Git 路径 0 删除行，
-     * 把 svn 塞进 `openRepo` 里必然要改那一行 `snapshot = await ipc.openRepo(path)`。
-     * 20 行 wrapper 的重复是这笔账的代价，换来「Git 打开流程逐字不变」。
-     */
-    openSvnWc: async (path: string) => {
-      const state = get();
-      const existing = state.openTabs.find((tab) => sameRepo(tab, path));
-      if (existing !== undefined) {
-        get().switchTab(existing);
-        return null;
-      }
-
-      const viaBoot = get().repo === null;
-      set({
-        logLoading: true,
-        statusLoading: true,
-        repoLoading: true,
-        onboard: { kind: 'open', label: baseName(path), ...(viaBoot ? { viaBoot: true as const } : {}) },
-      });
-
-      try {
-        let snapshot: RepoSnapshot;
-        try {
-          snapshot = await ipc.openSvnWc(path);
-        } catch (e) {
-          const error = asAppError(e);
-          set({
-            logLoading: false,
-            statusLoading: false,
-            repoLoading: false,
-            repoError: error,
-            lastPickPath: null,
-          });
-          return error;
-        }
-
-        set({ repoError: null, lastPickPath: null, logLoading: false, statusLoading: false, repoLoading: false });
-        await addTab(snapshot);
-
-        /*
-         * 分支 / 标签：**不做**（产品口径 2026-12-01，只做更新、提交、看历史）。
-         * 后端连 `get_svn_refs` 命令都删了，不是为了省那 5~16s 的 `svn list`。
-         *
-         * 侧栏「分支」区照旧渲染（元素保留），但只填**一条**当前分支：
-         * `WcInfo.branchDir` 有就用（`trunk` / `branches/x`），没有就用 WC 目录名 ——
-         * 与 `svnToRepo` 的兜底同一口径，避免侧栏空着像坏了。这一条的 `commitHash`
-         * 是 `r<BASE>`，只用于显示，不代表「另一个分支可以被点」。
-         */
-        {
-          const branchName = snapshot.currentBranch;
-          set({
-            branches: {
-              local:
-                branchName === ''
-                  ? []
-                  : [
-                      {
-                        name: branchName,
-                        isRemote: false,
-                        commitHash: snapshot.headHash,
-                        upstream: null,
-                        ahead: 0,
-                        behind: 0,
-                        isCurrent: true,
-                      },
-                    ],
-              remote: [],
-              tags: [],
-            },
-            // svn 没有贮藏：Sidebar 在 svn 下整段不推，这里给空数组兜住别的读点
-            stashList: [],
-          });
-        }
-
-        try {
-          const recent = await ipc.listRecentRepos();
-          set({ recentRepos: recent });
-        } catch {
-          /* 最近列表失败不影响主流程 */
-        }
-
-        /*
-         * docs/14 §7-12：打开路径 ≠ 所选路径时给**一次**轻量 toast（不弹窗、不阻断、
-         * 不写 `lastPickPath`）。**只在 svn 模式给** —— Git 侧今天就是静默的，
-         * 加提示会改变 Git 用户的可见行为（那一侧的「零变化」优先）。
-         */
-        if (!sameRepo(snapshot.path, path)) {
-          get().pushToast('info', `已打开工作副本根：${snapshot.path}`);
-        }
-        return null;
-      } finally {
-        set({ onboard: null });
-      }
-    },
-
-    /** 重读工作区状态（svn 版 `refreshStatus`）。 */
-    refreshSvnStatus: async (forceFull = false) => {
-      const { repo } = get();
-      if (repo === null) {
-        return;
-      }
-      const target = repo.path;
-      set({ statusLoading: true });
-      try {
-        // `forceFull` 只影响「要不要带上服务器那一跳」：svn 的 status 本身没有 fast/full 两档，
-        // 这里把它解释成 `-u`（联网取 `<against revision>`），与 git 侧的 `forceFull` 语义最近。
-        const raw = await ipc.getSvnStatus(target, forceFull);
-        /*
-         * 规则 ①（docs/13 §11.9）：刷新时把「已不在 changes 里」的路径从清单剔除 ——
-         * 外部工具还原 / 提交之后，清单不能留着幽灵项。这是三条收敛规则里最便宜的一条。
-         */
-        const alive = new Set(raw.changes.map((change) => change.path));
-        const pruned = get().svnStage.filter((path) => alive.has(path));
-        /*
-         * raw 与清单**一起落**：`recalcSvnStage`（改清单时重算）只认这份 raw。
-         * 两者的写必须同一次 `set` —— 分两次的话中间那一帧「新 raw + 旧清单」会被
-         * 下游订阅者读到（两框瞬间错位），而 store 的 set 是同步通知的。
-         */
-        set({ svnRawStatus: raw, svnStage: pruned });
-        if (!sameRepo(get().activeTab, target)) {
-          return;
-        }
-        // 唯一计算路径：`svnToStatus(raw, 影子清单)`
-        get().applyStatus(svnToStatus(raw, pruned));
-        bumpPreview();
-      } catch (e) {
-        if (!sameRepo(get().activeTab, target)) {
-          return;
-        }
-        set({ statusLoading: false });
-        get().pushToast('error', '读取工作区状态失败', errorText(asAppError(e)));
-      } finally {
-        if (sameRepo(get().activeTab, target)) {
-          set({ statusLoading: false });
-        }
-      }
-    },
-
-    /** 重读历史第一页（svn 版 `reloadLog`）。 */
-    reloadSvnLog: async (options) => {
-      const state = get();
-      if (state.repo === null) {
-        return;
-      }
-      const target = state.repo.path;
-      const q = options?.q !== undefined ? options.q : state.q.trim() === '' ? null : state.q.trim();
-      set({ logLoading: true });
-      try {
-        // 页大小沿用 git 侧的同一档：svn 没有 --skip，第一页就是 0 + limit
-        const page = await ipc.getSvnLog(target, 0, 200, q);
-        if (!sameRepo(get().activeTab, target)) {
-          return;
-        }
-        get().applyLog(svnToCommits(page), false);
-      } catch (e) {
-        if (!sameRepo(get().activeTab, target)) {
-          return;
-        }
-        get().pushToast('error', '读取提交历史失败', errorText(asAppError(e)));
-      } finally {
-        if (sameRepo(get().activeTab, target)) {
-          set({ logLoading: false });
-        }
-      }
-    },
-
-    /** 追加下一页历史（svn 版 `loadMore`）。 */
-    loadSvnMore: async () => {
-      const state = get();
-      if (state.repo === null || state.moreLoading || !state.hasMore) {
-        return;
-      }
-      const target = state.repo.path;
-      const q = state.q.trim() === '' ? null : state.q.trim();
-      // 游标 = 已经加载的行数（svn 没有 --skip，只能在服务端多取一段再丢弃前 N 条）
-      const skip = state.log.length;
-      set({ moreLoading: true });
-      try {
-        const page = await ipc.getSvnLog(target, skip, 200, q);
-        if (!sameRepo(get().activeTab, target)) {
-          return;
-        }
-        get().applyLog(svnToCommits(page), true);
-      } catch (e) {
-        if (!sameRepo(get().activeTab, target)) {
-          return;
-        }
-        get().pushToast('error', '加载更多提交失败', errorText(asAppError(e)));
-      } finally {
-        if (sameRepo(get().activeTab, target)) {
-          set({ moreLoading: false });
-        }
-      }
-    },
-
-    /**
-     * 选中一条 revision（svn 版 `selectCommit`）。
-     *
-     * `hash` 形如 `r7`（`svnToCommits` 就是这么造的）。取详情走 `get_svn_revision`
-     * —— 这条命令 M0 就注册了，之前前端零调用点，历史详情因此是个半成品
-     * （QA M0 报告 #4 的旁证）。
-     *
-     * 文件行要的是**工作副本相对路径**，而 `<paths>` 给的是仓库绝对路径
-     * （`/trunk/docs/readme.md`），所以用分支目录前缀剥一层（`svnRepoPathToWcPath`）。
-     */
-    selectSvnRevision: async (hash) => {
-      const { repo } = get();
-      if (repo === null) {
-        return;
-      }
-      const target = repo.path;
-      set({ commit: hash, stash: null, activeFile: null, commitDetail: null });
-      if (hash === null) {
-        return;
-      }
-      const rev = Number(hash.replace(/^r/, ''));
-      if (!Number.isFinite(rev) || rev <= 0) {
-        return;
-      }
-      set({ detailLoading: true });
-      try {
-        const detail = await ipc.getSvnRevision(target, rev);
-        // 用户可能已经切到别的提交 / 别的仓库，丢弃过期响应
-        if (get().commit !== hash || !sameRepo(get().activeTab, target)) {
-          return;
-        }
-        const branchDir = repo.wc?.branchDir ?? null;
-        const files = detail.revision.files
-          .filter((file) => !file.isDir)
-          .map((file) =>
-            svnChangeToFile({
-              ...file,
-              path: svnRepoPathToWcPath(file.path, branchDir),
-            }),
-          );
-        set({
-          commitDetail: { commit: svnRevisionToCommit(detail.revision), files, body: detail.body },
-          detailLoading: false,
-        });
-      } catch (e) {
-        if (!sameRepo(get().activeTab, target)) {
-          return;
-        }
-        set({ detailLoading: false });
-        get().pushToast('error', '读取提交详情失败', errorText(asAppError(e)));
-      }
-    },
-
-    /**
-     * 单文件 diff（svn 版 `openFileDiff`）。
-     *
-     * v0.4.12：后端**真的开独立窗口**了（与 git 同一条 `diff_window::open_resolved`）。
-     * 所以这里与 git 分支一样只处理两件事：`windowOpened: false`（建窗失败）→ 浮层兜底；
-     * 成功时什么都不做 —— 窗口自己会去注册表拉标签。
-     * 别再在这里主动 `set({ diffFloat })`，否则同一份 diff 会被显示两遍。
-     */
-    openSvnFileDiff: async (input) => {
-      const { repo } = get();
-      if (repo === null) {
-        return;
-      }
-      try {
-        const result = await ipc.svnDiff({
-          repoPath: repo.path,
-          path: input.path,
-          status: input.status,
-          source: input.source as never,
-          object: input.object,
-          contextLabel: input.contextLabel,
-        });
-        // 后端 M0 不开独立窗口：走**既有的**「窗口开不起来 → 应用内浮层」分支
-        if (!result.windowOpened) {
-          set({ diffFloat: result.payload });
-        }
-      } catch (e) {
-        get().pushToast('error', `打开 ${input.path} 的比对失败`, errorText(asAppError(e)));
-      }
-    },
-
     openRepo: async (path: string) => {
       // 允许在写操作进行中打开/切换仓库：后端 `open_repo` 不拿写锁，跨仓库串味由每个
       // await 之后的 `sameRepo(activeTab, target)` 守卫兜住；忙碌指示按 `busy.path` 隔离。
@@ -3771,42 +3372,6 @@ export const useAppStore = create<AppStore>()((set, get) => {
         repoLoading: true,
         onboard: { kind: 'open', label: baseName(path), ...(viaBoot ? { viaBoot: true as const } : {}) },
       });
-      /*
-       * docs/14 §3.4 / §3.4.1：**探测结果即开关**，分派必须发生在 `open_repo` 之前
-       * （`open_repo` 第一行是 `ensure_git`，在那里加分支会把「没装 git」与
-       * 「这是不是 svn 工作副本」耦进同一个命令）。
-       *
-       * 位置定在「等待层已经立起来之后、真正发 IPC 之前」：
-       * 上半段那三行 `set({ …logLoading, onboard… })` 必须在**发起那一刻同步生效**，
-       * 不能被一次 `await` 推迟一帧（`store.onboard.test.ts` 钉着这条）。
-       *
-       * `probe_vcs` 本身永不返回错误；这里仍套一层 catch，是为了「命令没注册」
-       * （老后端 / 单测夹具）时也能安静地按 git 继续走。
-       */
-      const vcsProbe = await ipc.probeVcs(path).catch(() => null);
-      /*
-       * `?.` 不是防御性编程，是**测试 / teardown 场景的真实分支**（与 `runRefresh`
-       * 里 `probe === undefined` 那条同一口径）：单测把 `invoke` mock 成没有返回值的
-       * `vi.fn()`，`probe_vcs` 于是兑现成 `undefined`；生产里 IPC 失败是 throw（走 catch）。
-       * 不判就会在 `vcsProbe.vcs` 上抛 TypeError，把无关用例带红。
-       */
-      if (vcsProbe?.vcs === 'svn') {
-        /*
-         * 1.6 及更早格式的工作副本：`svn info` 会以 `E155036` 非零退出，探测仍能认出
-         * 「这是 svn」（`needsUpgrade`），但**任何 svn 命令都会失败**，必须先
-         * `svn upgrade` 转换。以前这个字段是死开关（赋值点在 `out.ok()` 分支里，
-         * 而需要升级的副本恰恰是失败的），现在至少有话说，用户不会只看到「不是仓库」。
-         */
-        if (vcsProbe.needsUpgrade) {
-          get().pushToast(
-            'warn',
-            '工作副本需要升级',
-            '这是 svn 1.6 或更早格式，先在终端跑 `svn upgrade` 再打开',
-          );
-          return null;
-        }
-        return get().openSvnWc(path);
-      }
       try {
         let snapshot: RepoSnapshot;
         try {
@@ -4429,10 +3994,6 @@ export const useAppStore = create<AppStore>()((set, get) => {
         return;
       }
       const target = state.repo.path;
-      // docs/14 §3.3 白名单 4：分页游标语义不同（-r N:1 -l L vs --skip），走独立动作
-      if (state.repo.vcs === 'svn') {
-        return get().reloadSvnLog({ q: options?.q ?? null });
-      }
       const rev = options?.rev !== undefined ? options.rev : currentRev(state);
       const q = options?.q !== undefined ? options.q : state.q.trim() === '' ? null : state.q.trim();
       const fileScope = state.fileScope;
@@ -4528,9 +4089,6 @@ export const useAppStore = create<AppStore>()((set, get) => {
         return;
       }
       const target = state.repo.path;
-      if (state.repo.vcs === 'svn') {
-        return get().loadSvnMore();
-      }
       const rev = currentRev(state);
       const q = state.q.trim() === '' ? null : state.q.trim();
       /*
@@ -4599,14 +4157,6 @@ export const useAppStore = create<AppStore>()((set, get) => {
       if (state.repo === null) {
         return;
       }
-      /*
-       * SVN：`get_svn_log` 只收 skip/limit/query，没有「按路径过滤」这回事。
-       * 前端若只写 `fileScope`，范围条会宣称「碰过这个文件的提交」而列表是整条历史 ——
-       * 那是假筛选。入口已在 `DetailFileContextMenu` 里按 vcs 收掉，这里再兜一层。
-       */
-      if (state.repo.vcs === 'svn') {
-        return;
-      }
       const normalized = path.replace(/^[\\/]+/, '');
       if (normalized === '') {
         return;
@@ -4636,10 +4186,6 @@ export const useAppStore = create<AppStore>()((set, get) => {
         return;
       }
       const target = repo.path;
-      // docs/14 §3.3 白名单 3：svn 走 get_svn_status（形状由 svnMap 折成 StatusSnapshot）
-      if (repo.vcs === 'svn') {
-        return get().refreshSvnStatus(forceFull);
-      }
       set({ statusLoading: true });
       try {
         const snapshot = await ipc.getStatus(target, forceFull ? true : null);
@@ -4904,10 +4450,6 @@ export const useAppStore = create<AppStore>()((set, get) => {
         return;
       }
       const target = repo.path;
-      // docs/14 §3.3 白名单 10 的另一半：svn 的历史行不能去打 `commit_detail`（git 命令）
-      if (repo.vcs === 'svn') {
-        return get().selectSvnRevision(hash);
-      }
       set({ commit: hash, stash: null, activeFile: null, commitDetail: null });
       if (hash === null) {
         return;
@@ -4957,13 +4499,6 @@ export const useAppStore = create<AppStore>()((set, get) => {
     refreshOpState: async () => {
       const { repo } = get();
       if (repo === null) {
-        set({ opState: null });
-        return;
-      }
-      // docs/14 §7-8：svn 没有「中间态」这个概念（没有 merge/rebase 停在半路），
-      // 这一处收口同时覆盖 `applyRepo` 尾部那次 `get_op_state` 探测，
-      // 省掉 svn 模式下每次刷新的一次失败 IPC + 一次 git 子进程。
-      if (repo.vcs === 'svn') {
         set({ opState: null });
         return;
       }
@@ -5253,179 +4788,6 @@ export const useAppStore = create<AppStore>()((set, get) => {
       set({ prefs: prefsNext });
     },
 
-    /* ============================== SVN 影子暂存清单（M1） ============================== */
-    /*
-     * 契约（docs/13 §16.3 / §11.8）：暂存是**客户端**概念，svn 没有 index。
-     * 所以这四个动作只改 `svnStage` 集合，然后重算 `status` 的 `staged` 标记 ——
-     * **一条 svn 命令都不跑**。`ChangeList` 一行不用改（它只读 `change.staged`）。
-     *
-     * 持久化：M1 **只放内存**，重启即清空（落盘 `prefs.svnStage` 留到下一轮）。
-     * 这不是 TODO 占位 —— 是真的按「先能提交」这条最小闭环做的取舍。
-     */
-    stageSvn: (path) => {
-      const current = get().svnStage;
-      if (current.includes(path)) {
-        return;
-      }
-      set({ svnStage: [...current, path] });
-      get().recalcSvnStage();
-    },
-
-    unstageSvn: (path) => {
-      set({ svnStage: get().svnStage.filter((item) => item !== path) });
-      get().recalcSvnStage();
-    },
-
-    stageAllSvn: () => {
-      const changes = get().status?.changes ?? [];
-      // 只暂存「能暂存」的：冲突（U）与 missing 先不给（M1 不做冲突接管）
-      const paths = changes.filter((change) => !change.staged && change.status !== 'U').map((change) => change.path);
-      const merged = [...get().svnStage];
-      for (const path of paths) {
-        if (!merged.includes(path)) merged.push(path);
-      }
-      set({ svnStage: merged });
-      get().recalcSvnStage();
-    },
-
-    unstageAllSvn: () => {
-      set({ svnStage: [] });
-      get().recalcSvnStage();
-    },
-
-    /**
-     * 改影子清单之后重算 `status`。
-     *
-     * **唯一一条计算路径**：拿 `svnRawStatus` 重跑纯函数 `svnToStatus(raw, svnStage)`，
-     * 与 `refreshSvnStatus` 拿到新快照时走的是同一个函数、同一份输入形状。
-     *
-     * 为什么不能「在现有 `status.changes` 上重贴 `staged` 标记」：那样一来
-     * `changes[].staged` 由 A 算法决定、而 `stagedCount` / `unstagedCount`（F 区
-     * `countsLabel` 读的就是这两个数）由 B 决定，两套并存迟早对不上 ——
-     * 实际表现就是「暂存了文件，底部还写已暂存 0」。所以这里一行就地改写都没有。
-     *
-     * raw 为空（还没刷过状态）时直接返回：没有 raw 就没有可信的分框输入，
-     * 硬算只会造出一份没有出处的 `status`。
-     */
-    recalcSvnStage: () => {
-      const { svnRawStatus, svnStage } = get();
-      if (svnRawStatus === null) {
-        return;
-      }
-      get().applyStatus(svnToStatus(svnRawStatus, svnStage));
-    },
-
-    /** 更新（svn 版 `syncPull`）：冲突只提示、不接管。 */
-    svnUpdate: async () => {
-      const { repo, busy } = get();
-      if (repo === null || busy !== null) {
-        return 'skip' as const;
-      }
-      const target = repo.path;
-      set({ busy: { kind: 'pull', label: '更新中…', path: target } });
-      try {
-        const report = await ipc.svnUpdate(target);
-        /*
-         * 规则 2（docs/13 §11.9）：更新改动过的已暂存路径**移回未暂存**。
-         * 判据是 `touched`，不是 4 个计数 —— 计数判不出「哪几个」。
-         */
-        const touched = new Set(report.touched);
-        const movedOut = get().svnStage.filter((path) => touched.has(path));
-        if (movedOut.length > 0) {
-          set({ svnStage: get().svnStage.filter((path) => !touched.has(path)) });
-        }
-        await get().refreshSvnStatus(false);
-        await get().reloadSvnLog();
-        /*
-         * `repo.wc.revision` 也要跟上 —— status / log 都不是它。
-         *
-         * 那颗「rN」是 `.wc.revision`（`svnToRepo` 把它照到 `headHash`），更新完不重读
-         * 概览的话，工作副本已经到 r128 了，界面上还挂着 r120，直到用户手动刷新。
-         * 用 `open_svn_wc` 重读（它只跑一条 `svn info`，不新增命令）；失败不影响本次结果 ——
-         * status / log 已经单独重拉过了。
-         */
-        try {
-          const snapshot = await ipc.openSvnWc(target);
-          if (sameRepo(get().activeTab, target)) {
-            get().applyRepo(snapshot);
-          }
-        } catch {
-          /* 概览刷新失败不改变「更新成功」这个事实 */
-        }
-        set({ svnUpdatedAt: { ...get().svnUpdatedAt, [target]: new Date().toISOString() } });
-        get().pushToast(
-          report.upToDate ? 'info' : 'ok',
-          report.upToDate ? `已经是最新的（r${report.toRevision}）` : `更新完成（r${report.toRevision}）`,
-          report.upToDate ? undefined : `更新 ${report.updated} · 新增 ${report.added} · 删除 ${report.deleted}`,
-        );
-        if (movedOut.length > 0) {
-          get().pushToast('info', `${movedOut.length} 个已暂存文件被更新改动，已移回「未暂存」`);
-        }
-        if (report.conflicted > 0) {
-          // M1 不接管冲突（下一轮做三选）：只提示去外部工具处理，并在列表里标出来
-          get().pushToast(
-            'warn',
-            `有 ${report.conflicted} 个文件冲突`,
-            '请在终端或 TortoiseSVN 里解决；冲突文件已在变更列表中标出',
-          );
-        }
-        return 'ok' as const;
-      } catch (e) {
-        get().pushToast('error', '更新失败', errorText(asAppError(e)));
-        return 'fail' as const;
-      } finally {
-        set({ busy: null });
-      }
-    },
-
-    /** 提交（svn 版 `commitChanges`；B 区与 D-3 共用）。成功判据在后端（要看到 Committed revision）。 */
-    commitSvn: async (message) => {
-      const { repo, busy, svnStage } = get();
-      if (repo === null || busy !== null) {
-        return 'skip' as const;
-      }
-      if (svnStage.length === 0 || message.trim() === '') {
-        return 'skip' as const;
-      }
-      const target = repo.path;
-      const files = [...svnStage];
-      set({ busy: { kind: 'commit', label: '提交中…', path: target } });
-      try {
-        const result = await ipc.svnCommit(target, files, message.trim());
-        // 成功：只移除本次提交的那批（规则 5），清空信息，重读状态与历史
-        set({ svnStage: get().svnStage.filter((path) => !files.includes(path)), msg: '' });
-        await get().refreshSvnStatus(false);
-        await get().reloadSvnLog();
-        /*
-         * 概览里的「rN」= `wc.revision`（`svnToRepo` 照到 `headHash`）。
-         * 提交只把**提交过的那些文件**的 BASE 推到新版本，WC 根目录自己的 revision
-         * 可能不动 —— 所以这里重读一次，拿的是后端按工作副本算出来的真实值，
-         * 而不是前端自己 `revision + 1`（那会在「并发提交后被 update 合并」时算错）。
-         * 失败不影响提交结果：status / log 已经单独重拉过。
-         */
-        try {
-          const snapshot = await ipc.openSvnWc(target);
-          if (sameRepo(get().activeTab, target)) {
-            get().applyRepo(snapshot);
-          }
-        } catch {
-          /* 概览刷新失败不改变「提交成功」这个事实 */
-        }
-        get().pushToast('ok', `提交成功（r${result.revision}）`);
-        return 'ok' as const;
-      } catch (e) {
-        /*
-         * 失败**保留**暂存清单与提交信息（out-of-date / 锁 / 冲突都可能只是要用户先更新），
-         * 且**不重试** —— 一次点击最多一次 `svn commit`（docs/14 D-3）。
-         */
-        get().pushToast('error', '提交失败', errorText(asAppError(e)));
-        // 抛给调用方：`commitChanges` 的 `CommitOutcome` 需要 AppError（B 区与 D-3 共用）
-        throw asAppError(e);
-      } finally {
-        set({ busy: null });
-      }
-    },
-
     /* ============================== S-29 暂存区 ============================== */
     /*
      * 契约：`stage_file / unstage_file / stage_all / unstage_all` 都**直接返回最新 StatusSnapshot**，
@@ -5435,11 +4797,6 @@ export const useAppStore = create<AppStore>()((set, get) => {
     stageFile: async (change) => {
       const { repo, pendingStage } = get();
       if (repo === null || pendingStage !== null) {
-        return;
-      }
-      // SVN：改影子清单，不跑命令（docs/14 §3.3 白名单 7）
-      if (repo.vcs === 'svn') {
-        get().stageSvn(change.path);
         return;
       }
       if (bgBlocked()) {
@@ -5466,11 +4823,6 @@ export const useAppStore = create<AppStore>()((set, get) => {
       if (repo === null || pendingStage !== null) {
         return;
       }
-      // SVN：改影子清单，不跑命令（docs/14 §3.3 白名单 7）
-      if (repo.vcs === 'svn') {
-        get().unstageSvn(change.path);
-        return;
-      }
       if (bgBlocked()) {
         return;
       }
@@ -5493,11 +4845,6 @@ export const useAppStore = create<AppStore>()((set, get) => {
     stageAllFiles: async () => {
       const { repo, pendingStage } = get();
       if (repo === null || pendingStage !== null) {
-        return;
-      }
-      // SVN：改影子清单，不跑命令
-      if (repo.vcs === 'svn') {
-        get().stageAllSvn();
         return;
       }
       if (bgBlocked()) {
@@ -5524,11 +4871,6 @@ export const useAppStore = create<AppStore>()((set, get) => {
     unstageAllFiles: async () => {
       const { repo, pendingStage } = get();
       if (repo === null || pendingStage !== null) {
-        return;
-      }
-      // SVN：改影子清单，不跑命令
-      if (repo.vcs === 'svn') {
-        get().unstageAllSvn();
         return;
       }
       if (bgBlocked()) {
@@ -5922,26 +5264,6 @@ export const useAppStore = create<AppStore>()((set, get) => {
         return { result: 'skip' } as const;
       }
       const target = repo.path;
-      // SVN：提交只发影子清单里的路径（B 区与 D-3 共用这一个入口）
-      if (repo.vcs === 'svn') {
-        const files = get().svnStage.length;
-        /*
-         * 必须按 `commitSvn` 的返回值分派，**不能 `await` 完就当成功**：
-         * 它在「忙碌 / 影子清单为空 / 信息为空」时返回 `'skip'`（不抛错），
-         * 只有真出错才抛。无视返回值的话，D-3 会把一次「什么都没发生」的点击
-         * 当成提交成功收尾（清输入框、播成功动效），正是 D-3 最不该有的假成功。
-         */
-        try {
-          const outcome = await get().commitSvn(state.msg);
-          if (outcome === 'skip') {
-            return { result: 'skip' } as const;
-          }
-          // `hash` 用 BASE（提交成功后 status/log 会立刻重读，这里只是给调用方一个非空串）
-          return { result: 'ok', hash: get().repo?.headHash ?? '', files } as const;
-        } catch (e) {
-          return { result: 'fail', error: asAppError(e) } as const;
-        }
-      }
       const staged = (state.status?.changes ?? []).filter((change) => change.staged);
       const message = state.msg.trim();
 
@@ -6070,10 +5392,6 @@ export const useAppStore = create<AppStore>()((set, get) => {
         return 'skip' as const;
       }
       const target = repo.path;
-      // SVN：拉取 = `svn update`（svn 没有 remote 表，下面的 NoRemote 判据对它不成立）
-      if (repo.vcs === 'svn') {
-        return get().svnUpdate();
-      }
       if (!repo.hasRemote) {
         get().pushToast('warn', '这个仓库没有配置远程地址', '拉取、推送都需要先添加 remote');
         return 'skip' as const;
@@ -6612,18 +5930,6 @@ export const useAppStore = create<AppStore>()((set, get) => {
       if (target === null) {
         return;
       }
-      /*
-       * SVN：`push_context` 是 git 专有探测（upstream / ahead / behind / 推送计划），
-       * 对工作副本只会起一个 git 子进程然后回「不是 Git 仓库」，异常被下面的 catch
-       * 吞成一行 warn —— 界面上看不出任何异常，日志里每次切标签都多一条。
-       *
-       * 直接 return 是**不写** `pushCtxPath`：`pushCtxHere` 的判据是
-       * `sameRepo(pushCtxPath, repo.path)`，留着旧仓库的 path 自然对不上，
-       * 于是 svn 标签页拿到的永远是 `null`（Toolbar 在 svn 下也不读它）。
-       */
-      if (get().repo?.vcs === 'svn') {
-        return;
-      }
       // 同一个仓库已经在飞 → 复用；**别的**仓库在飞 → 另起一条（它的回写会被 sameRepo 挡掉）
       if (pushCtxInFlight !== null && sameRepo(pushCtxInFlight.path, target)) {
         return pushCtxInFlight.promise;
@@ -6819,15 +6125,6 @@ export const useAppStore = create<AppStore>()((set, get) => {
     checkout: async (name) => {
       const { repo, busy } = get();
       if (repo === null || busy !== null) {
-        return;
-      }
-      /*
-       * docs/14 §3.3 白名单 10：svn 下点分支行**直接 return** —— 不 toast、不报错
-       * （「点分支行不响应」由这里实现，侧栏不写拦截）。
-       * 少了这条，点分支行会去打 `checkout_branch`（git 命令），用户在 svn 标签页里
-       * 收到「这个文件夹不是 Git 仓库」。
-       */
-      if (repo.vcs === 'svn') {
         return;
       }
       if (bgBlocked()) {
@@ -7873,17 +7170,12 @@ export const useAppStore = create<AppStore>()((set, get) => {
        * （全屏等待层）。等待层会盖住克隆弹窗，但**弹窗保持挂载** —— 失败时那条红字
        * 与「仍然克隆」按钮还得落在原处（`TARGET_NOT_EMPTY` / 认证失败 / 其它错误）。
        */
-      const vcs = resolveCloneVcs(url, options?.vcs ?? 'auto');
-      const verb = vcs === 'svn' ? '检出' : '克隆';
       set({
-        busy: { kind: 'clone', label: `${verb}中…`, path: '' },
-        onboard: { kind: 'clone', label: url, vcs },
+        busy: { kind: 'clone', label: '克隆中…', path: '' },
+        onboard: { kind: 'clone', label: url },
       });
       try {
-        const snapshot =
-          vcs === 'svn'
-            ? await ipc.cloneSvn(url, parentDir, options?.mergeNonEmpty ?? false)
-            : await ipc.cloneRepo(url, parentDir, options?.mergeNonEmpty ?? false);
+        const snapshot = await ipc.cloneRepo(url, parentDir, options?.mergeNonEmpty ?? false);
         // 先释放写锁：`activate` 里的 `refreshActiveTab` 在 `busy !== null` 时会直接返回，
         // 否则新标签建出来是空的（列表要等下一次手动刷新才有数据）。
         set({ busy: null });
@@ -7894,7 +7186,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
         } catch {
           /* 最近列表失败不影响主流程 */
         }
-        get().pushToast('ok', `已${verb} ${snapshot.name}`, snapshot.path);
+        get().pushToast('ok', `已克隆 ${snapshot.name}`, snapshot.path);
         return null;
       } catch (e) {
         const error = asAppError(e);
@@ -8032,16 +7324,6 @@ export const useAppStore = create<AppStore>()((set, get) => {
       const { repo } = get();
       if (repo === null) {
         return;
-      }
-      // docs/14 §3.3 白名单 5：svn 走 svn_diff（形状复用，M0 恒走应用内浮层）
-      if (repo.vcs === 'svn') {
-        return get().openSvnFileDiff({
-          path: input.path,
-          status: input.status,
-          source: input.source as unknown as string,
-          object: input.object,
-          contextLabel: input.contextLabel,
-        });
       }
       try {
         const result = await ipc.openDiffWindow({

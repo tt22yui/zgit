@@ -97,12 +97,15 @@ describe('CloneModal · 三条校验文案（逐字）', () => {
     expect(screen.getByText('请填写仓库地址')).toBeInTheDocument();
   });
 
-  it('前缀非法 → 「地址要以 http:// 、https:// 、ssh:// 或 git@ 开头」', async () => {
+  it('前缀非法 → 报出四个合法前缀', async () => {
     render(<CloneModal />);
     await userEvent.type(document.getElementById('cloneUrl') as HTMLElement, 'ftp://x/y.git');
     await userEvent.click(screen.getByRole('button', { name: '开始克隆' }));
+    // 前缀清单是契约；后面那句补充说明（不支持工作副本）可以再改
     expect(
-      screen.getByText('地址要以 http:// 、https:// 、ssh:// 或 git@ 开头'),
+      screen.getByText((text) =>
+        text.startsWith('地址要以 http:// 、https:// 、ssh:// 或 git@ 开头'),
+      ),
     ).toBeInTheDocument();
   });
 

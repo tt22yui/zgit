@@ -130,14 +130,6 @@ interface HistoryRowProps {
   offDelay: number;
   /** 这一行是不是「刚落到这儿」的 HEAD（900ms 瞬态）：播两下内描边脉冲 */
   landing: boolean;
-  /**
-   * 是否画泳道 SVG（v0.4.11）。
-   *
-   * svn 不带分支线（提交没有 parents，全挤在 lane 0），画出来就是一条竖线 —— 没有信息量，
-   * 只是白占 66px。关掉后**格子还在**（`--graph-w: 0px`），栅格列数不变：
-   * 少一个格子会让后面的列整体左移，表头与行体就错位了。
-   */
-  lanes: boolean;
   onPick: (hash: string) => void;
   /** 右键：把这一行设为选中并弹出提交菜单（位置用视口坐标） */
   onContext: (hash: string, x: number, y: number) => void;
@@ -164,7 +156,6 @@ export const HistoryRow = memo(function HistoryRow({
   isHead,
   offDelay,
   landing,
-  lanes,
   onPick,
   onContext,
 }: HistoryRowProps): ReactElement {
@@ -269,10 +260,8 @@ export const HistoryRow = memo(function HistoryRow({
     >
       <div className="g">
         {/* 泳道只是视觉编码，信息由行内文字承载 → 对读屏隐藏。
-            svn 不画（`lanes=false`）：格子留着，宽度由 `--graph-w: 0px` 收到 0。
             ⚠️ 不能省掉这个 `div`：栅格是五列模板，少一个格子后面的列会整体左移。 */}
-        {lanes ? (
-          <svg
+        <svg
           width={geometry.width}
           height={geometry.height}
           viewBox={`0 0 ${geometry.width} ${geometry.height}`}
@@ -337,7 +326,6 @@ export const HistoryRow = memo(function HistoryRow({
             />
           )}
         </svg>
-        ) : null}
       </div>
       <div className="m">
         {/*
@@ -514,15 +502,6 @@ export function HistoryList(): ReactElement {
    * 单测没抓到，是因为 mock 的 `headHash` 抄了完整 hash，与后端形状不一致）。
    */
   const repo = useAppStore((state) => state.repo);
-
-  /**
-   * SVN 模式：**不画泳道**（v0.4.11）。
-   *
-   * svn 的提交没有 parents（`svnRevisionToCommit` 一律给空数组），`computeGraph` 算出来
-   * 永远是「一条 lane 0 竖线」—— 没有分叉可读，只是白占 66px 宽和每行一个 SVG。
-   * 列宽靠 `--graph-w: 0px` 收到 0、SVG 不渲染；**格子本身留着**，五列栅格不动。
-   */
-  const isSvn = repo?.vcs === 'svn';
 
   const chipsByHash = useMemo(() => buildRefChips(branches), [branches]);
   const rows = useMemo(() => computeGraph(log), [log]);
@@ -739,17 +718,9 @@ export function HistoryList(): ReactElement {
   const onContext = useCallback(
     (hash: string, x: number, y: number): void => {
       void selectCommit(hash);
-      /*
-       * svn：右键菜单里 11 项（建分支 / 回滚 / 重置 / 检出 / 拣选 / 合并 / 变基…）
-       * 全是 git 语义，svn 分支就是目录、历史也不改写 —— 整块不弹。
-       * 选中照旧（right-click 仍会把详情面板切到这条 revision），只是没有可点的项。
-       */
-      if (isSvn) {
-        return;
-      }
       setMenu({ kind: 'commitCtx', x, y, hash });
     },
-    [selectCommit, setMenu, isSvn],
+    [selectCommit, setMenu],
   );
 
   /** 滚动位置的 rAF 句柄（同帧内多次 scroll 只写一次）。 */
@@ -937,11 +908,7 @@ export function HistoryList(): ReactElement {
     ...(cols.time === undefined ? {} : { ['--c-time' as string]: `${cols.time}px` }),
     ...(cols.desc === undefined ? {} : { ['--c-desc' as string]: `${cols.desc}px` }),
     // 泳道列宽：没设过就不写，走 CSS 兜底 66px（双击复位 = 删掉该字段）
-    ...(isSvn
-      ? { ['--graph-w' as string]: '0px' }
-      : cols.graph === undefined
-        ? {}
-        : { ['--graph-w' as string]: `${cols.graph}px` }),
+    ...(cols.graph === undefined ? {} : { ['--graph-w' as string]: `${cols.graph}px` }),
   };
 
   /**
@@ -978,7 +945,6 @@ export function HistoryList(): ReactElement {
      */
     offDelay: offDelayOf(index),
     landing: landHash !== null && row.commit.hash === landHash,
-    lanes: !isSvn,
     onPick,
     onContext,
   });
@@ -1013,21 +979,18 @@ export function HistoryList(): ReactElement {
       <div className="hist-scroll" ref={bindScroll} onScroll={onScroll}>
         <div className="hist-head" ref={headRef}>
           <div className="h-graph">
-            {/* svn 下这一列宽 0、无内容 → 拖拽把手也不渲染（0 宽的把手抓不到，只会误导） */}
-            {isSvn ? null : (
-              <span
-                className={`col-res ${resize.dragging === 'graph' ? 'is-drag' : ''}`}
-                data-col="graph"
-                {...tip({ title: '拖动调整泳道宽度', desc: '双击恢复默认' })}
-                onPointerDown={(event) => {
-                  event.preventDefault();
-                  resize.onPointerDown('graph', event);
-                }}
-                onDoubleClick={() => {
-                  resize.onDoubleClick('graph');
-                }}
-              />
-            )}
+            <span
+              className={`col-res ${resize.dragging === 'graph' ? 'is-drag' : ''}`}
+              data-col="graph"
+              {...tip({ title: '拖动调整泳道宽度', desc: '双击恢复默认' })}
+              onPointerDown={(event) => {
+                event.preventDefault();
+                resize.onPointerDown('graph', event);
+              }}
+              onDoubleClick={() => {
+                resize.onDoubleClick('graph');
+              }}
+            />
           </div>
           <div className="h-desc">
             提交信息
@@ -1075,12 +1038,11 @@ export function HistoryList(): ReactElement {
             />
           </div>
           <div className="h-hash">
-            {/* svn 这一列显示的是 `r123`（svnRevisionToCommit 的 hash），叫「版本」才对 */}
-            {isSvn ? '版本' : '哈希'}
+            哈希
             <span
               className={`col-res ${resize.dragging === 'hash' ? 'is-drag' : ''}`}
               data-col="hash"
-              {...tip({ title: `拖动调整「${isSvn ? '版本' : '哈希'}」列宽度`, desc: '双击恢复默认' })}
+              {...tip({ title: '拖动调整「哈希」列宽度', desc: '双击恢复默认' })}
               onPointerDown={(event) => {
                 event.preventDefault();
                 resize.onPointerDown('hash', event);

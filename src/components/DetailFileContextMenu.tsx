@@ -46,12 +46,6 @@ export function DetailFileContextMenu({
 }: DetailFileContextMenuProps): ReactElement {
   const openInShell = useAppStore((state) => state.openInShell);
   const viewFileHistory = useAppStore((state) => state.viewFileHistory);
-  /*
-   * svn：`svn log` 没有「只看某个路径」的前端分页接口（后端 `get_svn_log` 只收
-   * skip/limit/query），点了范围条会说「碰过这个文件的提交」而列表其实没过滤 ——
-   * 与其给一个假的筛选，不如这一项整颗不渲染，只留「打开目录 / 打开文件」。
-   */
-  const isSvn = useAppStore((state) => state.repo?.vcs) === 'svn';
 
   /*
    * 顺序即优先级：「打开目录」是标定位（用户在找这个文件），
@@ -67,21 +61,17 @@ export function DetailFileContextMenu({
    * 计划正文里没有这份菜单的落点，属于「本来就合规」，不用凑一组出来。
    */
   const items: MenuItem[] = [
-    ...(isSvn
-      ? []
-      : [
-          {
-            key: 'file-history',
-            /*
-             * 「查看历史」（2026-11-30）：原「查看该文件的历史」标题太长、和下面两项不在
-             * 一个语感上。菜单所在的位置已经说明对象是这个文件（右键的是文件行），
-             * 功能说明放 `title`，菜单项统一成「动词 + 对象」。
-             */
-            label: '查看历史',
-            // 入口的语义是「只看这个文件的提交」—— 说清它会换掉列表内容，别让人以为只是高亮
-            title: `只看 ${path} 的提交历史`,
-          } as MenuItem,
-        ]),
+    {
+      key: 'file-history',
+      /*
+       * 「查看历史」（2026-11-30）：原「查看该文件的历史」标题太长、和下面两项不在
+       * 一个语感上。菜单所在的位置已经说明对象是这个文件（右键的是文件行），
+       * 功能说明放 `title`，菜单项统一成「动词 + 对象」。
+       */
+      label: '查看历史',
+      // 入口的语义是「只看这个文件的提交」—— 说清它会换掉列表内容，别让人以为只是高亮
+      title: `只看 ${path} 的提交历史`,
+    } as MenuItem,
     {
       key: 'reveal',
       label: '打开目录',

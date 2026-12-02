@@ -194,20 +194,13 @@ describe('最近项目 · 点击', () => {
     fireEvent.click(document.querySelectorAll('.fr-recent-row')[1] as HTMLElement);
 
     /*
-     * 打开流程的契约在 docs/14 §3.4.1 变了：**先探测再打开**。
-     *
-     * 所以这里钉两条，而不是只钉 `open_repo`：
-     * ① 第一条 IPC 必须是 `probe_vcs` 且带对路径 —— 谁把探测挪到后面，这条会立刻红；
-     * ② 探测结果不是 svn 时仍走原来的 `open_repo`，路径一字不差。
-     *
-     * `waitFor` 是必须的（不是为了让测试通过）：`openRepo` 多了一次 `await probeVcs`，
-     * `open_repo` 因此在**之后**的微任务里才发出。原来那条同步断言之所以成立，
-     * 靠的正是「open_repo 是函数体里第一个 await」——顺序一变，同步断言就必然读不到。
+     * `waitFor` 是必须的（不是为了让测试通过）：`openRepo` 内部还有几次 `await`，
+     * `open_repo` 在微任务里才发出，同步断言读不到。
      */
     await waitFor(() => {
       expect(invoke).toHaveBeenCalledWith('open_repo', { path: 'D:/work/project-0' });
     });
-    expect(invoke).toHaveBeenNthCalledWith(1, 'probe_vcs', { path: 'D:/work/project-0' });
+    expect(invoke).toHaveBeenNthCalledWith(1, 'open_repo', { path: 'D:/work/project-0' });
     /*
      * 断言到「标签真的建出来了」为止，而不只是「发了那条 IPC」——
      * 这样这条用例同时守住 mock 的形状：`open_repo` 返回 `undefined` 时

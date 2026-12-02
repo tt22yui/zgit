@@ -72,7 +72,6 @@ export function RepoTabs(): ReactElement {
   const openTabs = useAppStore((state) => state.openTabs);
   const activeTab = useAppStore((state) => state.activeTab);
   const tabMeta = useAppStore((state) => state.tabMeta);
-  const perRepo = useAppStore((state) => state.perRepo);
   const groups = useAppStore((state) => state.groups);
   const repo = useAppStore((state) => state.repo);
   const overlay = useAppStore((state) => state.overlay);
@@ -387,13 +386,6 @@ export function RepoTabs(): ReactElement {
     const name = alias ?? fallbackName;
     const pin = meta?.pin ?? null;
     const zone: TabZone = zoneOf(path, tabMeta, groups);
-    /*
-     * 版本库类型（v0.4.11）：标签条里 git 与 svn 混排，光看目录名分不出谁是谁。
-     * 激活标签以 `repo.vcs` 为准，其余标签读各自的数据片；**未加载的标签没有数据**
-     * （`perRepo[path]` 还没有快照）→ 不打标，等它加载完自然出现，不猜。
-     */
-    const vcs = (on ? repo?.vcs : perRepo[path]?.data.repo?.vcs) ?? null;
-    const isSvnTab = vcs === 'svn';
 
     // 色条只在「分组区里的非固定标签」上出现（color 由 zoneOf 给出，0..5 循环复用）
     const color = zone.kind === 'group' ? zone.color : null;
@@ -419,7 +411,6 @@ export function RepoTabs(): ReactElement {
         data-tab={path}
         data-loaded={loaded ? '1' : '0'}
         data-pinned={pin !== null ? '1' : '0'}
-        data-vcs={isSvnTab ? 'svn' : undefined}
         data-zone={zone.kind}
         data-color={color === null ? undefined : String(color)}
         data-group={zone.kind === 'group' ? zone.name : undefined}
@@ -478,12 +469,6 @@ export function RepoTabs(): ReactElement {
         }}
       >
         {pin !== null ? <IconPin className="rt-pin" /> : null}
-        {isSvnTab ? (
-          /* 只有一个字母（v0.4.11）：三个字母在小标签上抢名字的宽度，语义靠气泡补 */
-          <span className="rt-vcs" {...tip('SVN 工作副本')}>
-            S
-          </span>
-        ) : null}
         <span className="rt-name">{name}</span>
         {loading ? <span className="rt-veil" aria-hidden="true" /> : null}
         {showsCloseButton(openTabs.length, pin) ? (

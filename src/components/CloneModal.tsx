@@ -26,14 +26,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type ReactElement } fr
 
 import { pickFolder } from '../lib/folder';
 import { errorDetail, errorText } from '../lib/err';
-import {
-  isSvnScheme,
-  remoteAllowed,
-  remoteHint,
-  resolveCloneVcs,
-  vcsLabel,
-  type CloneVcs,
-} from '../lib/cloneUrl';
+import { remoteAllowed, remoteHint } from '../lib/cloneUrl';
 import { PLATFORM, type Platform } from '../lib/platform';
 import { useAppStore, type ClonePrefill } from '../store';
 import { IconWarn } from './Icons';
@@ -123,11 +116,6 @@ export function CloneModal({ prefill }: { prefill?: ClonePrefill } = {}): ReactE
       parentDirOf(useAppStore.getState().recentRepos[0]?.path ?? ''),
   );
   const [url, setUrl] = useState(() => prefill?.url ?? '');
-  /**
-   * 版本库类型（v0.4.13）：默认「自动」，按地址 scheme 判（`svn://` / `svn+ssh://` → SVN）。
-   * `http(s)://` 的地址两边都常见，自动模式一律按 Git —— 想检出 svn 就手动选 SVN。
-   */
-  const [kind, setKind] = useState<CloneVcs>('auto');
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   /** 目标目录非空 → 停下来问一次，而不是直接失败（`TARGET_NOT_EMPTY` 不是终态） */
@@ -140,9 +128,6 @@ export function CloneModal({ prefill }: { prefill?: ClonePrefill } = {}): ReactE
 
   const name = repoNameFromUrl(url);
   const target = cloneTargetPath(dir, name);
-  /** 这一单实际走哪条命令（自动模式下由地址决定，显式选择优先）。 */
-  const vcs = resolveCloneVcs(url, kind);
-  const verb = vcs === 'svn' ? '检出' : '克隆';
 
   /**
    * `mergeNonEmpty = true` 时走合并式克隆（目标目录已确认非空）。
@@ -160,8 +145,8 @@ export function CloneModal({ prefill }: { prefill?: ClonePrefill } = {}): ReactE
       setError('请填写仓库地址');
       return;
     }
-    if (!remoteAllowed(remote, vcs)) {
-      setError(remoteHint(vcs));
+    if (!remoteAllowed(remote)) {
+      setError(remoteHint());
       return;
     }
     if (parent === '') {
@@ -174,7 +159,7 @@ export function CloneModal({ prefill }: { prefill?: ClonePrefill } = {}): ReactE
     }
     setError('');
     setSubmitting(true);
-    const failure = await cloneRepo(remote, parent, { mergeNonEmpty, vcs: kind });
+    const failure = await cloneRepo(remote, parent, { mergeNonEmpty });
     setSubmitting(false);
     if (failure === null) {
       setOverlay(null);
@@ -241,44 +226,9 @@ export function CloneModal({ prefill }: { prefill?: ClonePrefill } = {}): ReactE
     <div className="modal modal-clone" data-region="clone">
       <div className="modal-h">
         克隆仓库
-        <span className="sub">从远端复制一份到本机（Git 克隆 / SVN 检出），完事直接打开</span>
+        <span className="sub">从远端复制一份到本机，完事直接打开</span>
       </div>
       <div className="modal-b">
-        {/* 类型放在地址上面：它决定下面那行校验规则与等价命令，先选再填更顺 */}
-        <div className="field">
-          <span className="field-k">类型</span>
-          <div className="clone-kind" role="group" aria-label="版本库类型">
-            {(
-              [
-                ['auto', '自动'],
-                ['git', 'Git'],
-                ['svn', 'SVN'],
-              ] as const
-            ).map(([value, label]) => (
-              <button
-                key={value}
-                className={kind === value ? 'is-on' : ''}
-                type="button"
-                aria-pressed={kind === value}
-                onClick={() => {
-                  setKind(value);
-                  setError('');
-                  setNonEmpty(false);
-                }}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-          <div className="clone-kind-hint">
-            {kind === 'auto'
-              ? isSvnScheme(url)
-                ? '已按地址识别为 SVN（svn checkout）'
-                : '按 Git 处理；http(s) 的 SVN 地址请手动选「SVN」'
-              : `${vcsLabel(vcs)}：${vcs === 'svn' ? 'svn checkout' : 'git clone'} 到该目录`}
-          </div>
-        </div>
-
         <label className="field">
           <span className="field-k">仓库地址</span>
           <input
@@ -286,11 +236,7 @@ export function CloneModal({ prefill }: { prefill?: ClonePrefill } = {}): ReactE
             id="cloneUrl"
             type="text"
             value={url}
-            placeholder={
-              vcs === 'svn'
-                ? 'https://svn.example.com/repo/trunk'
-                : 'https://github.com/user/repo.git'
-            }
+            placeholder="https://github.com/user/repo.git"
             autoComplete="off"
             spellCheck={false}
             onChange={(event) => {
@@ -347,7 +293,7 @@ export function CloneModal({ prefill }: { prefill?: ClonePrefill } = {}): ReactE
             <IconWarn />
             <span className="modal-note-body">
               <b>目标目录不是空的。</b>
-              {vcsLabel(vcs)} 不允许{verb}到非空目录，但 泽吉 可以先拉到临时目录再合并进来：
+              Git 不允许克隆到非空目录，但 泽吉 可以先拉到临时目录再合并进来：
               同名文件<b>保留你本地的版本</b>（之后会显示为「已修改」），其余补进来。
             </span>
           </div>
@@ -376,7 +322,7 @@ export function CloneModal({ prefill }: { prefill?: ClonePrefill } = {}): ReactE
                 void submit(true);
               }}
             >
-              {submitting || busy?.kind === 'clone' ? '合并中…' : `仍然${verb}`}
+              {submitting || busy?.kind === 'clone' ? '合并中…' : '仍然克隆'}
             </button>
           </>
         ) : (
@@ -399,7 +345,7 @@ export function CloneModal({ prefill }: { prefill?: ClonePrefill } = {}): ReactE
                 void submit();
               }}
             >
-              {submitting || busy?.kind === 'clone' ? `${verb}中…` : `开始${verb}`}
+              {submitting || busy?.kind === 'clone' ? '克隆中…' : '开始克隆'}
             </button>
           </>
         )}

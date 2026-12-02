@@ -154,7 +154,7 @@ export function FirstRunScreen({ error }: { error: AppError | null }): ReactElem
      */
     const body =
       error.code === 'NOT_A_REPO'
-        ? '这个目录里既没有 .git，也没有 .svn。要在它上面开始 Git 仓库，用下面的『新建仓库（git init）』。'
+        ? '这个目录里没有 .git。要在它上面开始 Git 仓库，用下面的『新建仓库（git init）』。'
         : errorText(error);
     /*
      * 正文不许是标题的复读。`GIT_FAILED` / `TIMEOUT` / `BUSY` 这些档位的正文是后端来的
@@ -184,7 +184,7 @@ export function FirstRunScreen({ error }: { error: AppError | null }): ReactElem
          */}
         {shown.length === 0 ? (
           <p className="first-run-d">
-            分支、历史、工作区全部读本机的 <code>git.exe</code>（SVN 工作副本走 <code>svn.exe</code>）：
+            分支、历史、工作区全部读本机的 <code>git.exe</code>：
             没有账号，没有云端索引，换台电脑这里就是空的。
           </p>
         ) : (
@@ -274,7 +274,7 @@ export function FirstRunScreen({ error }: { error: AppError | null }): ReactElem
             </span>
             <span className="first-run-copy">
               <span className="first-run-ct">打开仓库文件夹…</span>
-              <span className="first-run-cd">磁盘上已经有 .git 或 .svn，直接读它</span>
+              <span className="first-run-cd">磁盘上已经有 .git，直接读它</span>
             </span>
           </button>
 

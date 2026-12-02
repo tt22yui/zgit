@@ -142,13 +142,6 @@ export function DetailPanel(): ReactElement {
   const menu = useAppStore((state) => state.menu);
   const setMenu = useAppStore((state) => state.setMenu);
   const busyHere = isBusyFor(busy, activeTab);
-  const repo = useAppStore((state) => state.repo);
-  /**
-   * SVN 详情（v0.4.13）：提交详情里有三行是 git 独占语义，工作副本上恒为空或恒为假话 ——
-   * 「分支」（svn 不列 refs）、「状态」（没有 upstream，永远算成「无上游」）、
-   * 「父提交」（svn revision 没有 parents，每条都会被说成「初始提交」）。整行不渲染。
-   */
-  const isSvn = repo?.vcs === 'svn';
 
   /**
    * 「分支」行（v0.3.2）：指向**这条提交**的分支 / 远程分支 / 标签。
@@ -404,7 +397,7 @@ export function DetailPanel(): ReactElement {
               已选中 {selCount} 个文件 · 合计 {sumStat(selectedFiles)}
             </div>
             <div className="d-empty-hint">
-              {isSvn ? '右键可批量暂存这批文件' : '右键可放弃 / 贮藏 / 暂存 / 忽略这批文件'}
+              {'右键可放弃 / 贮藏 / 暂存 / 忽略这批文件'}
             </div>
           </>
         )}
@@ -486,104 +479,88 @@ export function DetailPanel(): ReactElement {
         {/* 正文按用户写的原样换行排（`pre-wrap`），空正文不占位也不留空段落 */}
         {body === '' ? null : <div className="d-body">{body}</div>}
         <div className="d-meta">
-          <span className="k">{isSvn ? '版本' : '提交'}</span>
+          <span className="k">提交</span>
           <span className="v mono" {...tip(commit.hash)}>
             {commit.hash}
           </span>
-          {/* v0.3.2：分支行 —— 指向这条提交的分支 / 远程分支 / 标签（chip 与历史行同一套）。
-              svn 不列 refs，这一行恒为「（无）」，整行不渲染（见上面 `isSvn`） */}
-          {isSvn ? null : (
-            <>
-              <span className="k">分支</span>
-              <span className="v is-chips" data-commit-branches={chips.length}>
-                {chips.length === 0 ? (
-                  <span className="v-none" {...tip({ title: '没有分支或标签指向这条提交', desc: '比如历史中段的提交' })}>
-                    （无）
-                  </span>
-                ) : (
-                  chips.map((chip) => (
-                    <span
-                      key={`${chip.kind}:${chip.name}`}
-                      className={`ref ${chip.kind}`}
-                      {...tip(
-                        chip.kind === 'tag'
-                          ? `标签 ${chip.name}`
-                          : chip.kind === 'remote'
-                            ? `远程分支 ${chip.name}`
-                            : chip.kind === 'head'
-                              ? `当前分支 ${chip.name}`
-                              : `分支 ${chip.name}`,
-                      )}
-                    >
-                      {chip.label}
-                    </span>
-                  ))
-                )}
+          {/* v0.3.2：分支行 —— 指向这条提交的分支 / 远程分支 / 标签（chip 与历史行同一套）。 */}
+          <span className="k">分支</span>
+          <span className="v is-chips" data-commit-branches={chips.length}>
+            {chips.length === 0 ? (
+              <span className="v-none" {...tip({ title: '没有分支或标签指向这条提交', desc: '比如历史中段的提交' })}>
+                （无）
               </span>
-            </>
-          )}
+            ) : (
+              chips.map((chip) => (
+                <span
+                  key={`${chip.kind}:${chip.name}`}
+                  className={`ref ${chip.kind}`}
+                  {...tip(
+                    chip.kind === 'tag'
+                      ? `标签 ${chip.name}`
+                      : chip.kind === 'remote'
+                        ? `远程分支 ${chip.name}`
+                        : chip.kind === 'head'
+                          ? `当前分支 ${chip.name}`
+                          : `分支 ${chip.name}`,
+                  )}
+                >
+                  {chip.label}
+                </span>
+              ))
+            )}
+          </span>
           <span className="k">作者</span>
           <span className="v">{commit.author}</span>
           <span className="k">时间</span>
           <span className="v">{fullTime(commit.ts)}</span>
-          {/* svn 没有 upstream，「状态」这一格恒落在 `none`（=「无上游」）；整行不渲染 */}
-          {isSvn ? null : (
-            <>
-              <span className="k">状态</span>
-              <span className="v" data-push-state={pushState}>
-                {pushState === 'orphaned' ? (
-                  <span
-                    className="d-push is-orphaned"
-                    {...tip({
-                      title: '已不在任何分支上',
-                      desc: '重置把它从分支上摘了下来，没被推送过，本地只剩 reflog（默认 30 天后会被 git 清理）。右键「重置…到此版本」可以把它放回分支',
-                      cmd: 'git reflog',
-                    })}
-                  >
-                    已丢弃
-                  </span>
-                ) : pushState === 'unpushed' ? (
-                  <span className="d-push is-unpushed" {...tip('已提交，还没推送到上游')}>
-                    未推送
-                  </span>
-                ) : pushState === 'pushed' ? (
-                  <span className="d-push" {...tip('这条提交已在上游里')}>
-                    已推送
-                  </span>
-                ) : (
-                  <span className="d-push is-none" {...tip('当前分支没有上游，无从判断是否已推送')}>
-                    无上游
-                  </span>
-                )}
+          <span className="k">状态</span>
+          <span className="v" data-push-state={pushState}>
+            {pushState === 'orphaned' ? (
+              <span
+                className="d-push is-orphaned"
+                {...tip({
+                  title: '已不在任何分支上',
+                  desc: '重置把它从分支上摘了下来，没被推送过，本地只剩 reflog（默认 30 天后会被 git 清理）。右键「重置…到此版本」可以把它放回分支',
+                  cmd: 'git reflog',
+                })}
+              >
+                已丢弃
               </span>
-            </>
-          )}
-          {/* svn revision 没有 parents（`svnRevisionToCommit` 恒给空数组），
-              「（初始提交）」对每条修订都是假话 —— 整行不渲染 */}
-          {isSvn ? null : (
-            <>
-              <span className="k">父提交</span>
-              <span className="v">
-                {commit.parents.length === 0 ? (
-                  <span style={{ color: 'var(--text-3)' }}>（初始提交）</span>
-                ) : (
-                  commit.parents.map((parent) => (
-                    <button
-                      key={parent}
-                      className="parent-link"
-                      type="button"
-                      {...tip({ title: '查看父提交', desc: parent })}
-                      onClick={() => {
-                        void selectCommit(parent);
-                      }}
-                    >
-                      {parent}
-                    </button>
-                  ))
-                )}
+            ) : pushState === 'unpushed' ? (
+              <span className="d-push is-unpushed" {...tip('已提交，还没推送到上游')}>
+                未推送
               </span>
-            </>
-          )}
+            ) : pushState === 'pushed' ? (
+              <span className="d-push" {...tip('这条提交已在上游里')}>
+                已推送
+              </span>
+            ) : (
+              <span className="d-push is-none" {...tip('当前分支没有上游，无从判断是否已推送')}>
+                无上游
+              </span>
+            )}
+          </span>
+          <span className="k">父提交</span>
+          <span className="v">
+            {commit.parents.length === 0 ? (
+              <span style={{ color: 'var(--text-3)' }}>（初始提交）</span>
+            ) : (
+              commit.parents.map((parent) => (
+                <button
+                  key={parent}
+                  className="parent-link"
+                  type="button"
+                  {...tip({ title: '查看父提交', desc: parent })}
+                  onClick={() => {
+                    void selectCommit(parent);
+                  }}
+                >
+                  {parent}
+                </button>
+              ))
+            )}
+          </span>
         </div>
       </div>
 

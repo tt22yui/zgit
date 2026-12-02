@@ -37,10 +37,9 @@ const VALID_ACTION_KINDS: readonly ErrorActionKind[] = [
 ];
 
 describe('ERROR_INFO · 全部错误码全覆盖（P0-13）', () => {
-  it('ERR_CODES 恰好 36 个且无重复', () => {
-    // docs/14 §2：本期为 SVN 追加 10 个码（26 → 36），这是唯一允许改的两行数字
-    expect(ERR_CODES).toHaveLength(36);
-    expect(new Set(ERR_CODES).size).toBe(36);
+  it('ERR_CODES 恰好 26 个且无重复', () => {
+    expect(ERR_CODES).toHaveLength(26);
+    expect(new Set(ERR_CODES).size).toBe(26);
   });
 
   it('ERROR_INFO 的键集合与 ERR_CODES 完全一致（不多不少）', () => {

@@ -254,9 +254,7 @@ export default function App(): ReactElement {
           <SplashScreen
             stage={
               shownOnboard?.kind === 'clone'
-                ? shownOnboard.vcs === 'svn'
-                  ? 'checkingOut'
-                  : 'cloning'
+                ? 'cloning'
                 : shownOnboard?.kind === 'init'
                   ? 'initializing'
                   : 'loading'

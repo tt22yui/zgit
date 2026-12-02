@@ -96,8 +96,7 @@ describe('store · onboard（新增项目的等待层）', () => {
     const pending = useAppStore.getState().cloneRepo(url, 'D:/tmp');
 
     // 放行前：等待层的数据已经在位（`label` 是地址 —— 等待层要把它显示出来）
-    // `vcs` 决定等待层说「克隆」还是「检出」（v0.4.13）
-    expect(useAppStore.getState().onboard).toEqual({ kind: 'clone', label: url, vcs: 'git' });
+    expect(useAppStore.getState().onboard).toEqual({ kind: 'clone', label: url });
     // 与 `busy` 并存：前者管互斥，后者管画面
     expect(useAppStore.getState().busy?.kind).toBe('clone');
 

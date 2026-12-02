@@ -416,7 +416,6 @@ export function SettingsModal({ initialSection }: { initialSection?: Section } =
           </Row>
           <div className="set-note">
             这是「变更」视图提交框里那个开关的默认值；每个仓库勾过的状态在切标签时会各自记住。
-            只对 Git 仓库生效 —— SVN 没有「推送」这个动作，工作副本里那颗开关不渲染。
           </div>
         </>
       );
@@ -551,10 +550,9 @@ export function SettingsModal({ initialSection }: { initialSection?: Section } =
       const keyEmpty = keyDraft.trim() === '';
       return (
         <>
-          {/* 这一分组只服务于 Git：svn 不读 git 配置，认证走 svn 自己的服务端账号 / 缓存 */}
+          {/* 这一分组是「应用能不能用」的前置条件：Git 安装位置与 SSH 认证 */}
           <div className="set-note" style={{ margin: '0 0 14px' }}>
-            这一页是 <b>Git 专用</b>配置。SVN 工作副本不读它们 —— 提交署名来自服务端账号，
-            认证由 svn 自己管理。
+            这一页配置本机 Git 的安装位置与 SSH 认证。
           </div>
           {/*
            * v0.3.9（计划第 9 条）：Git 安装目录。

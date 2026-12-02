@@ -50,13 +50,6 @@ import type {
   UpdateAllReport,
   UpdateInfo,
   UpdateProgress,
-  SvnProbe,
-  SvnStatusSnapshot,
-  SvnLogPage,
-  SvnRevisionDetail,
-  SvnCommitResult,
-  SvnUpdateReport,
-  VcsProbe,
 } from './types';
 
 /**
@@ -880,20 +873,6 @@ export function cloneRepo(
   return call<RepoSnapshot>('clone_repo', { url, parentDir, mergeNonEmpty });
 }
 
-/**
- * `clone_svn` —— 检出工作副本（`svn checkout`）。
- *
- * 与 `clone_repo` 同一套参数与错误契约（`TARGET_NOT_EMPTY` / `ALREADY_REPO`），
- * 只是不走 git、也不需要本机装 git。
- */
-export function cloneSvn(
-  url: string,
-  parentDir: string,
-  mergeNonEmpty = false,
-): Promise<RepoSnapshot> {
-  return call<RepoSnapshot>('clone_svn', { url, parentDir, mergeNonEmpty });
-}
-
 /* ==================== 38~41：自动更新 ==================== */
 // 清单与载荷放在 GitHub Releases 上，Rust 侧直接发 HTTP；
 // 前端只负责触发和展示。**绝不在后台自动下载安装** —— 用户点了才动。
@@ -1030,71 +1009,4 @@ export function abortOp(path: string): Promise<OpState> {
 /** #71 `skip_op` —— `--skip`（仅变基 / 拣选 / 反转）。 */
 export function skipOp(path: string): Promise<OpState> {
   return call<OpState>('skip_op', { path });
-}
-
-/* ==================== SVN（只覆盖：打开 / 刷新 / 更新 / 提交 / 历史） ==================== */
-/*
- * 共 9 条：probe_svn / probe_vcs / open_svn_wc / get_svn_status / get_svn_log /
- * get_svn_revision / svn_diff / svn_update / svn_commit。
- *
- * **没有分支 / 标签 / revert / resolve / cleanup / upgrade / add** —— svn 下只做三件事：
- * 更新、提交、看历史（产品口径 2026-12-01）。后端也没注册这些命令，
- * 所以「封装一个不存在的命令」不是遗留 TODO，而是明确不做。
- */
-
-/** #106 `probe_svn` —— 本机 svn 是否可用（失败即 `found:false`，不抛错）。 */
-export function probeSvn(): Promise<SvnProbe> {
-  return call<SvnProbe>('probe_svn');
-}
-
-/**
- * #107 `probe_vcs` —— 三步判定（git → svn → none）。
- *
- * 后端**永不返回错误**；这里保留 `call` 的归一化只是为了「命令没注册」时还能落到
- * `GIT_FAILED`，调用方（`store.openRepo`）会把它当「按 git 处理」继续走。
- */
-export function probeVcs(path: string): Promise<VcsProbe> {
-  return call<VcsProbe>('probe_vcs', { path });
-}
-
-/** #108 `open_svn_wc` —— 打开工作副本（`vcs:'svn'` + `wc`）。 */
-export function openSvnWc(path: string): Promise<RepoSnapshot> {
-  return call<RepoSnapshot>('open_svn_wc', { path });
-}
-
-/** #109 `get_svn_status` —— 工作区状态；`withServer` 时带 `-u`（联网）。 */
-export function getSvnStatus(path: string, withServer = false): Promise<SvnStatusSnapshot> {
-  return call<SvnStatusSnapshot>('get_svn_status', { path, withServer });
-}
-
-/** #110 `get_svn_log` —— 一页历史（游标是 `-r HEAD:1 -l (skip+limit)`）。 */
-export function getSvnLog(
-  path: string,
-  skip = 0,
-  limit = 200,
-  query: string | null = null,
-): Promise<SvnLogPage> {
-  return call<SvnLogPage>('get_svn_log', { path, skip, limit, query });
-}
-
-/** #111 `get_svn_revision` —— 单条 revision 详情。 */
-export function getSvnRevision(path: string, rev: number): Promise<SvnRevisionDetail> {
-  return call<SvnRevisionDetail>('get_svn_revision', { path, rev });
-}
-
-/** #112 `svn_diff` —— 单文件 diff（复用既有 `DiffWindowRequest` / `DiffWindowResult`）。 */
-export function svnDiff(request: DiffWindowRequest): Promise<DiffWindowResult> {
-  return call<DiffWindowResult>('svn_diff', { request });
-}
-
-/* ==================== SVN 写操作（只有更新与提交） ==================== */
-
-/** #114 `svn_update` —— 更新工作副本；冲突只报计数与路径，不接管。 */
-export function svnUpdate(path: string): Promise<SvnUpdateReport> {
-  return call<SvnUpdateReport>('svn_update', { path });
-}
-
-/** #115 `svn_commit` —— 只提交 `files`（= 影子清单里的已暂存路径）。 */
-export function svnCommit(path: string, files: string[], message: string): Promise<SvnCommitResult> {
-  return call<SvnCommitResult>('svn_commit', { path, files, message });
 }

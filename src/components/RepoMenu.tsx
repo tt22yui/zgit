@@ -105,7 +105,7 @@ export function RepoMenu({ anchor }: RepoMenuProps): ReactElement {
         <IconFolder />
         <span className="mi-main">
           打开仓库文件夹…
-          <span className="mi-sub">选一个已有的 Git 仓库或 SVN 工作副本；都没有会提示在此处初始化</span>
+          <span className="mi-sub">选一个已有的 Git 仓库；都没有会提示在此处初始化</span>
         </span>
       </button>
       <button className="menu-item" type="button" onClick={() => void pickAndInitRepo()}>

@@ -5124,15 +5124,6 @@ body.is-col-resizing { cursor: col-resize; user-select: none; }
 .tool-split > .btn.tool-2l:hover:not(:disabled) { background: transparent; }
 
 /*
- * SVN 模式（docs/14 §1 / §2）：两颗 caret 整颗不渲染后，主按钮右侧不再有兄弟节点，
- * 上面那条 `border-radius: var(--r-lg) 0 0 var(--r-lg)` 会让右边变成直角。
- * 只有这一条能修，所以它必须整条带 `[data-vcs="svn"]` 前置限定符 ——
- * Git 模式的选择器与声明一个字节都不动（`Toolbar.dropdownTight.css.test.ts` 守着
- * 「`.tool-split` 不许写 border / box-shadow」，本规则只碰 border-radius）。
- */
-.tool-split[data-vcs="svn"] > .btn.tool-2l { border-radius: var(--r-lg); }
-
-/*
  * v0.3.18：「关联远端」态（`needsLink`）。
  *
  * 只换文字颜色，**不动底色**。原型里那块 `--accent-weak` 底色已经被裁决不用：
@@ -6162,31 +6153,6 @@ body.is-col-resizing { cursor: col-resize; user-select: none; }
 /* 浅色底要更低的色量才不脏：同一条对比度线的另一半 */
 [data-theme="light"] .rt-grp .rt, [data-theme="warm"] .rt-grp .rt { background: color-mix(in srgb, var(--gc) 16%, transparent); }
 [data-theme="light"] .rt-grp .rt:hover, [data-theme="warm"] .rt-grp .rt:hover { background: color-mix(in srgb, var(--gc) 24%, transparent); }
-
-/* ---------- SVN 标签标识（v0.4.11） ----------
-   标签条里 git 与 svn 混排，只看目录名分不出哪个是工作副本。给 svn 标签一枚 3 字母小章：
-   弱描边 + `--text-3`，不抢名字的主次；选中态抬到 `--text-2`。
-   为什么不做成彩色 / 图标：标签的彩色与底色已经被「分组连块」（`.rt-grp`）和脏点占用，
-   再加一种颜色，用户就得记第三个色号规则。文字章是零歧义的那一档。 */
-.rt-vcs {
-  flex: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  /* 单字母章（v0.4.11）：定宽 14px 的方块，比 `padding: 0 4px` 更稳 —— 字母换成别的也不会偏 */
-  width: 14px;
-  height: 14px;
-  border: 1px solid var(--border);
-  border-radius: 3px;
-  color: var(--text-3);
-  font-size: 10px;
-  font-weight: 600;
-  line-height: 1;
-  letter-spacing: 0.04em;
-  /* 名字被压缩时先挤名字，别挤这枚章（它是识别用的，不能被省略号吃掉） */
-  white-space: nowrap;
-}
-.rt.is-on .rt-vcs { color: var(--text-2); }
 
 /* 图钉（固定标签，PIN-01）：12px，随标签色走 */
 .rt-pin {
@@ -7312,31 +7278,6 @@ body.is-col-resizing { cursor: col-resize; user-select: none; }
    现在：输入框与按钮同行、回显独占一行、分隔符由 JS 按平台算好（见 CloneModal）。
    宽度单开 480：地址与路径都是长等宽串，420 下必然只看得见一截。 */
 .modal-clone { width: 480px; }
-/* 仓库类型（自动 / Git / SVN）：三段小按钮。选中态与输入框聚焦同一套信号
-   （accent 边框 + 弱底），不然三个灰按钮看不出当前走哪条命令。 */
-.clone-kind { display: flex; gap: 6px; }
-.clone-kind button {
-  height: 28px;
-  padding: 0 14px;
-  border-radius: var(--r);
-  border: 1px solid var(--border-strong);
-  background: var(--bg-input);
-  color: var(--text-2);
-  font-size: var(--fs-sm);
-  cursor: pointer;
-}
-.clone-kind button:hover { color: var(--text); }
-.clone-kind button.is-on {
-  border-color: var(--accent);
-  background: var(--accent-weak);
-  color: var(--text);
-}
-.clone-kind-hint {
-  margin-top: 6px;
-  font-size: var(--fs-sm);
-  line-height: 1.5;
-  color: var(--text-3);
-}
 .modal-b .field { display: block; margin-bottom: 10px; }
 .modal-b .field:last-of-type { margin-bottom: 2px; }
 .field-k {

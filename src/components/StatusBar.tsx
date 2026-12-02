@@ -39,8 +39,6 @@ export function StatusBar(): ReactElement {
   const pushToast = useAppStore((state) => state.pushToast);
 
   const current = branches.local.find((branch) => branch.isCurrent) ?? branches.local[0] ?? null;
-  /* SVN 模式不画 ↑↓（见下面渲染处）：svn 没有 upstream，这两个数是恒 0 的噪声 */
-  const isSvn = repo?.vcs === 'svn';
   const ahead = current?.ahead ?? 0;
   const behind = current?.behind ?? 0;
   const detached = repo?.detached ?? false;
@@ -147,17 +145,8 @@ export function StatusBar(): ReactElement {
         <IconBranch className="branch-ico" />
         <b>{detached ? 'HEAD（游离）' : current?.name ?? '—'}</b>
       </span>
-      {/*
-       * docs/14 §3.3 白名单（本版新增第 7 个文件）：SVN 没有 upstream 概念，
-       * `Branch.ahead/behind` 在 svn 数据里恒 0 —— 渲染出来就是两个没有意义的
-       * 「↑ 0 ↓ 0」。这里只在 svn 模式下不渲染这两个 span，**Git 分支逐字不变**。
-       */}
-      {isSvn ? null : (
-        <>
-          <span className="sb-item">↑ {ahead}</span>
-          <span className="sb-item">↓ {behind}</span>
-        </>
-      )}
+      <span className="sb-item">↑ {ahead}</span>
+      <span className="sb-item">↓ {behind}</span>
       <span className={`sb-item ${clean ? 'ok' : 'warn'}`}>{clean ? '工作区干净' : countsLabel(status)}</span>
 
       {/*
@@ -323,16 +312,8 @@ export function StatusBar(): ReactElement {
         <span className="sb-path" {...tip(repo?.path ?? '')}>
           {repo?.path ?? ''}
         </span>
-        {/*
-         * svn 下不报编码 / 行尾：这两格是写死的 UTF-8 / LF，工作副本的编码与行尾
-         * 由 `svn:eol-style` / 文件本身决定，写死就是在替版本库撒谎。
-         */}
-        {isSvn ? null : (
-          <>
-            <span>UTF-8</span>
-            <span>LF</span>
-          </>
-        )}
+        <span>UTF-8</span>
+        <span>LF</span>
         {/* 首次加载时别报「0 个提交」：数字还没到就下结论，和列表的空态是同一类假消息 */}
         <span>{log.length === 0 && logLoading ? '读取中…' : `${log.length} 个提交`}</span>
         {/* 版本号：点一下检查更新；查到新版后变成高亮的「更新 vX.Y.Z」 */}

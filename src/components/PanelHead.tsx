@@ -20,7 +20,6 @@ import { IconSearch } from './Icons';
 
 export function PanelHead(): ReactElement {
   const view = useAppStore((state) => state.view);
-  const repo = useAppStore((state) => state.repo);
   const status = useAppStore((state) => state.status);
   const log = useAppStore((state) => state.log);
   const q = useAppStore((state) => state.q);
@@ -47,11 +46,9 @@ export function PanelHead(): ReactElement {
   return (
     <div className="panel-head">
       {/*
-        D-02④：变更视图不渲染选择框，也不占位。
-        v0.4.11：svn 也不渲染 —— 它只显示「工作副本挂着的那个目录」，没有别的分支可筛
-        （后端连 get_svn_refs 都删了），留一个只有一项的下拉框等于骗人。
+        D-02④：变更视图不渲染选择框，也不占位 —— 分支筛选只在提交历史里有意义。
       */}
-      {view === 'history' && repo?.vcs !== 'svn' ? <BranchFilter /> : null}
+      {view === 'history' ? <BranchFilter /> : null}
 
       <span className="panel-lead">{lead}</span>
 
