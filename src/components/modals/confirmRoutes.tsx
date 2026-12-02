@@ -36,6 +36,16 @@ export function DiscardConfirmModal({ files }: { files: string[] }): ReactElemen
  * 确认后才下载。安装是「起替换器 + 本进程退出」，数据目录跟着 exe 走，
  * 所以 exe 原地替换后数据和最近仓库列表都还在。
  *
+ * **这里是 `installUpdate()` 全应用唯一调用点 —— 也就是更新这件事唯一的「起点」。**
+ * 口径是「触发必须手动，触发之后全自动」：用户按下这颗「下载并重启」之后，下载 →
+ * sha256 校验 → 原地替换 exe → 重启一气做完，中途不再确认、也不再弹「是否继续」，
+ * 所以这张弹窗是**唯一**需要用户点头的地方，别在它之后再加一道。
+ *
+ * 需要守住的只有起点：探测（Rust 启动 30 秒后）与手动「检查更新」都只负责把结论写进
+ * `store.updateInfo`，再由标题栏红点 / 状态栏「更新 vX」/ 设置 → 关于把用户引到这里。
+ * **任何时候都不许在 mount / 定时器 / 事件回调里调 `installUpdate()`**：它会让程序
+ * 在用户不知情时重启，手上没提交的编辑直接丢 —— 「更新」永远是用户按下这颗键才发生。
+ *
  * 进度由顶层 `useUpdateProgress` 订阅 `update:progress` 写进 store，这里只读。
  */
 export function UpdateConfirmModal({ info }: { info: UpdateInfo }): ReactElement {

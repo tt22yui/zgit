@@ -6,6 +6,9 @@
  * v0.4：末尾的版本号从写死改成 `app_version`，并兼任**自动更新入口** ——
  * 点一下查一次；查到新版本后它自己变成「更新 vX.Y.Z」，再点一次走确认弹窗。
  * 放这里是因为状态栏常驻，比藏进「设置 → 关于」更容易被发现。
+ *
+ * 更新状态**不在这里订阅**：`update-available` 由顶层 `useUpdateWatch` 收进
+ * `store.updateInfo`，标题栏红点、本组件、设置 → 关于读的是同一份（见 `store.ts`）。
  */
 import { useEffect, useState, type ReactElement } from 'react';
 
@@ -14,7 +17,6 @@ import * as ipc from '../lib/ipc';
 import { opVerb } from '../lib/opKind';
 import { countsLabel, isClean } from '../lib/paths';
 import { pad2, parseTime } from '../lib/time';
-import type { UpdateInfo } from '../lib/types';
 import { sameRepo, useAppStore } from '../store';
 import { IconBranch } from './Icons';
 import { tip } from './Tooltip';
@@ -99,14 +101,13 @@ export function StatusBar(): ReactElement {
   }, []);
 
   /**
-   * 更新状态。
-   *
-   * 探测由 Rust 在启动 30 秒后做一次并推过来；这里只订阅，不主动多查一遍
+   * 更新状态。探测由 Rust 在启动 30 秒后做一次并推过来，结论存在 store 里
+   * （顶层 `useUpdateWatch` 写的）；这里只读，不主动多查一遍
    * ——两次探测会白等一次网络往返。
    */
-  const [update, setUpdate] = useState<UpdateInfo | null>(null);
+  const update = useAppStore((state) => state.updateInfo);
+  const setUpdateInfo = useAppStore((state) => state.setUpdateInfo);
   const [checking, setChecking] = useState(false);
-  useEffect(() => ipc.onUpdateAvailable(setUpdate), []);
 
   const checkOrUpdate = async (): Promise<void> => {
     if (checking) {
@@ -121,9 +122,11 @@ export function StatusBar(): ReactElement {
     try {
       const info = await ipc.checkUpdate();
       if (info !== null) {
-        setUpdate(info);
+        setUpdateInfo(info);
         pushToast('info', `发现新版本 v${info.version}`, '点击状态栏右下角的「更新」即可下载');
       } else {
+        // 已是最新：必须清空 —— 探测那次留下的旧结论会让标题栏红点一直挂着
+        setUpdateInfo(null);
         pushToast('ok', '已是最新版本', version === '' ? undefined : `当前 v${version}`);
       }
     } catch (err) {

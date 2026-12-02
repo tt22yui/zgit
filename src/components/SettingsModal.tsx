@@ -15,7 +15,6 @@ import * as ipc from '../lib/ipc';
 import { PLATFORM } from '../lib/platform';
 import { defaultPathOf, toolList } from '../lib/tools';
 import type { LogLevel } from '../lib/types';
-import type { UpdateInfo } from '../lib/types';
 import { useAppStore, type SettingsSection } from '../store';
 import { AccountSettings } from './AccountSettings';
 import { IconClose } from './Icons';
@@ -204,13 +203,17 @@ export function SettingsModal({ initialSection }: { initialSection?: Section } =
    * 自动更新（v0.4）。
    *
    * 版本号来自 Rust 的 `app_version`（编译期 `CARGO_PKG_VERSION`）；
-   * 「关于」页是用户主动找版本的地方，所以这里也放一个检查入口，
-   * 和状态栏那个是同一套命令，各自持有一份状态不冲突。
+   * 「关于」页是用户主动找版本的地方，所以这里也放一个检查入口。
+   *
+   * 更新结论不在这里订阅，读的是 `store.updateInfo` —— 顶层 `useUpdateWatch` 是
+   * 唯一订阅方，标题栏红点与状态栏的「更新 vX」读的是同一份，手动检查的结果
+   * 也就能立刻反映到红点上（以前两处各存一份局部 state，各自为政）。
    */
   /** 日志级别（Rust 侧 `prefs.json`）：正式版默认 `off`，用户开了才落盘 */
   const [logLevel, setLogLevelState] = useState<LogLevel>('off');
   const [version, setVersion] = useState('');
-  const [update, setUpdate] = useState<UpdateInfo | null>(null);
+  const update = useAppStore((state) => state.updateInfo);
+  const setUpdateInfo = useAppStore((state) => state.setUpdateInfo);
   const [checking, setChecking] = useState(false);
 
   useEffect(() => {
@@ -241,8 +244,6 @@ export function SettingsModal({ initialSection }: { initialSection?: Section } =
     };
   }, []);
 
-  useEffect(() => ipc.onUpdateAvailable(setUpdate), []);
-
   const checkUpdate = async (): Promise<void> => {
     if (checking) {
       return;
@@ -256,9 +257,11 @@ export function SettingsModal({ initialSection }: { initialSection?: Section } =
     try {
       const info = await ipc.checkUpdate();
       if (info !== null) {
-        setUpdate(info);
+        setUpdateInfo(info);
         pushToast('info', `发现新版本 v${info.version}`, '点「下载并重启」即可更新');
       } else {
+        // 已是最新：必须清空 —— 探测那次留下的旧结论会让标题栏红点一直挂着
+        setUpdateInfo(null);
         pushToast('ok', '已是最新版本', version === '' ? undefined : `当前 v${version}`);
       }
     } catch (err) {

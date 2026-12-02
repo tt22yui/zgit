@@ -676,6 +676,18 @@ export interface AppStore {
    */
   updateProgress: UpdateProgress | null;
   /**
+   * 探测 / 手动检查出来的「有新版本」结论，`null` = 还没发现新版本。
+   *
+   * 这是**唯一**的结果存放处，三处界面共用：标题栏设置键的红点、状态栏的
+   * 「更新 vX」、设置 → 关于的「更新到 vX」。以前状态栏与设置弹窗各自订阅
+   * `update-available` 并各存一份局部 state，于是「红点」这个第三处消费者
+   * 必然要再订阅一遍 —— 三份状态，手动检查出来的结论也传不到标题栏。
+   *
+   * 写入方只有两个：顶层 `useUpdateWatch`（Rust 启动 30 秒后的探测）与
+   * 两处手动「检查更新」（后者返回 `null` 时必须清空，否则旧结论会一直挂着红点）。
+   */
+  updateInfo: UpdateInfo | null;
+  /**
    * 「正在把某个仓库打开」——`repo === null` 期间用它区分两件事：
    * 真的没有仓库（该显示「没有仓库」页），还是正在加载（该显示加载动画）。
    *
@@ -1176,6 +1188,8 @@ export interface AppStore {
   /** v0.3：改一项偏好（立即生效 + 立即写盘） */
   /** 写入 / 清空更新进度（事件订阅方与安装流程共用） */
   setUpdateProgress: (progress: UpdateProgress | null) => void;
+  /** 写入 / 清空「有新版本」结论（探测、手动检查、标题栏红点共用这一份） */
+  setUpdateInfo: (info: UpdateInfo | null) => void;
 
   setPref: <K extends keyof UiPrefs>(key: K, value: UiPrefs[K]) => void;
   /** v0.3：全部回默认 + toast */
@@ -3322,6 +3336,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
     sessionRestored: false,
     dataDir: null,
     updateProgress: null,
+    updateInfo: null,
     repoLoading: false,
     onboard: null,
 
@@ -5135,6 +5150,10 @@ export const useAppStore = create<AppStore>()((set, get) => {
 
     setUpdateProgress: (progress) => {
       set({ updateProgress: progress });
+    },
+
+    setUpdateInfo: (info) => {
+      set({ updateInfo: info });
     },
 
     setPref: (key, value) => {

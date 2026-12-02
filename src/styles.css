@@ -693,6 +693,8 @@ input, textarea {
   display: grid;
   place-items: center;
   color: var(--text-2);
+  /* `.icon-dot` 的定位基准（设置键右上角那颗「有新版本」提示点用） */
+  position: relative;
 }
 .icon-btn:hover { background: var(--bg-hover); color: var(--text); }
 /*
@@ -708,6 +710,34 @@ input, textarea {
   transition: transform var(--dur-fast) var(--ease);
 }
 .icon-btn:active svg { transform: scale(0.9); }
+
+/*
+ * 纯图标按钮右上角的「有新版本」提示点。
+ *
+ * 为什么是 6px 的实心点而不是角标数字：它挂在常驻的标题栏上，只承担一件事
+ * ——「设置里有一件事你现在该去看」。版本号要让用户知道的话，展开设置在「关于」里
+ * 写得清清楚楚，在这里塞文字只会把 44px 的标题栏挤变形。
+ *
+ * 配色复用 `--del`：调色板里唯一的红就是它（语义是「删除 / 冲突」），而「未读提示」
+ * 要的恰好是同一个信号。**不为它新增第四个红色令牌**：多一个色令牌就多一条要跟着
+ * 三套主题复算对比度的约束，而这里没有「比 `--del` 更红 / 更暗」的需求。
+ * 实测 `--del` 压 `--bg-sub`（标题栏底色）在三套主题下分别约 6.2 / 5.4 / 4.9，
+ * 都过非文本 3:1。
+ *
+ * `box-shadow` 那一圈是「挖边」：点压在 16px 的齿轮图标右上角，没有这圈底色
+ * 就会和图标笔画糊成一块。用标题栏实际底色（`.titlebar` 的 `--bg-sub`）而不是
+ * 白色描边 —— 三套主题下底色都不一样，白圈在深色主题上会变成明显的一环。
+ */
+.icon-dot {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--del);
+  box-shadow: 0 0 0 2px var(--bg-sub);
+}
 
 [data-theme="dark"] .icon-sun { display: none; }
 [data-theme="light"] .icon-moon, [data-theme="warm"] .icon-moon { display: none; }
