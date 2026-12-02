@@ -37,6 +37,52 @@ The left column is the UI region code; see [UI map](#ui-map) below.
 after every successful git operation, or on `F5`), history rewriting beyond pull/push (`rebase -i`,
 `cherry-pick`, …), auto-update on anything other than Windows.
 
+## Principles: local-only, no data collection, no accounts
+
+The table above is *what it does today*; this section is *what will not change*. Features can be
+added — these three will not. If you're planning a PR, treat this as the review bar.
+
+**1. Local-only.** No server, no cloud storage, no "sign in to sync". There is exactly one place
+for data: `data/` next to the executable (`prefs.json`, `logs/`, the WebView2 cache). Copy the
+folder and you've migrated everything; delete it and you've wiped everything. Every feature works
+offline. Besides git's own commands, only "check for updates" makes a network request (a GET for
+`latest.json` on GitHub Releases, carrying no identifier) — and only when you click it.
+
+**2. No data collection.** No telemetry, no crash reporting, no usage stats, no device
+fingerprinting, no silent heartbeats. Logs stay in the local `data/logs/` (size-capped, rotated)
+and are never uploaded.
+
+The only sensitive thing is your access token, and **ZGit never persists one itself**: writes go
+to whatever credential helper your system already has configured (GCM / manager / store), while
+`prefs.json` keeps only metadata — `host`, `username`, timestamps, status. "Disconnect" asks the
+helper to erase it. This metadata will become encrypted-at-rest later, but no matter how it
+changes, the token will never be routed through cloud sync.
+
+**3. No account sync.** No account system, no settings sync, no multi-device roaming, no team
+collaboration panel. Moving machines means copying `data/`; if you don't want to sync, just keep
+them separate.
+
+### PRs that will be declined
+
+Not because they're bad, but because they point the wrong way:
+
+- third-party analytics / tracking / crash platforms (including "it only reports the version");
+- anything requiring login, an account, or cloud-stored configuration; anything that uploads
+  repository contents, diffs or commit history to an external service (cloud AI code analysis,
+  hosting, collaboration, review);
+- UI hard-wired to one hosting provider (GitHub / Gitee / …) — we only talk to the `git` binary;
+- capabilities that need a background daemon, a system service, or a browser extension to work.
+
+### PRs that are welcome
+
+- more accurate porcelain parsing, better diff / conflict UX, more purely local git capabilities;
+- performance (10k+ commits, huge diffs), keyboard operation, accessibility;
+- cross-platform details (Linux, macOS), robustness of packaging and the update path;
+- docs, tests, and bug fixes with clear reproduction steps.
+
+In one line: anything that makes editing code on **a machine with no network and no login** go
+more smoothly is welcome.
+
 ## Download and install
 
 Grab the latest build from [Releases](https://github.com/tt22yui/zgit/releases/latest):
