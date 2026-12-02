@@ -8,6 +8,10 @@ A lightweight Git desktop client: it squeezes **browse history → edit → stag
 into a single screen. Every bit of data comes from your real repository, and every write operation
 really runs `git.exe` — no terminal required.
 
+> **It does one thing: put a better UI on top of Git.** No new semantics, no replacement for `git`,
+> no taking over your repository — every button runs an ordinary `git` command, so anything you can
+> do here, you can do in a terminal.
+
 Tauri 2 (Rust) + React 19 + TypeScript. Windows is the primary target; macOS ships a universal dmg.
 
 > This is the English entry point. The authoritative documentation (including all of `ai/`,
@@ -37,18 +41,25 @@ The left column is the UI region code; see [UI map](#ui-map) below.
 after every successful git operation, or on `F5`), history rewriting beyond pull/push (`rebase -i`,
 `cherry-pick`, …), auto-update on anything other than Windows.
 
-## Principles: local-only, no data collection, no accounts
+## Principles: a layer on Git — local-only, no data collection, no accounts
 
 The table above is *what it does today*; this section is *what will not change*. Features can be
-added — these three will not. If you're planning a PR, treat this as the review bar.
+added — these four will not. If you're planning a PR, treat this as the review bar.
 
-**1. Local-only.** No server, no cloud storage, no "sign in to sync". There is exactly one place
+**1. A layer on Git, nothing more.** The target reader is someone who already knows git and just
+doesn't want a terminal — not someone trying to avoid git. So: no new semantics, no replacement
+`git` implementation, no taking over your repository; no deep coupling to one hosting provider, and
+no hosting, CI, issues or code review — those belong to someone else. Before adding a feature, ask:
+**does this make an existing `git` command nicer to use?** Being faithful to the CLI and useful to
+people who know it matters more than having more features.
+
+**2. Local-only.** No server, no cloud storage, no "sign in to sync". There is exactly one place
 for data: `data/` next to the executable (`prefs.json`, `logs/`, the WebView2 cache). Copy the
 folder and you've migrated everything; delete it and you've wiped everything. Every feature works
 offline. Besides git's own commands, only "check for updates" makes a network request (a GET for
 `latest.json` on GitHub Releases, carrying no identifier) — and only when you click it.
 
-**2. No data collection.** No telemetry, no crash reporting, no usage stats, no device
+**3. No data collection.** No telemetry, no crash reporting, no usage stats, no device
 fingerprinting, no silent heartbeats. Logs stay in the local `data/logs/` (size-capped, rotated)
 and are never uploaded.
 
@@ -58,7 +69,7 @@ to whatever credential helper your system already has configured (GCM / manager 
 helper to erase it. This metadata will become encrypted-at-rest later, but no matter how it
 changes, the token will never be routed through cloud sync.
 
-**3. No account sync.** No account system, no settings sync, no multi-device roaming, no team
+**4. No account sync.** No account system, no settings sync, no multi-device roaming, no team
 collaboration panel. Moving machines means copying `data/`; if you don't want to sync, just keep
 them separate.
 
@@ -71,6 +82,8 @@ Not because they're bad, but because they point the wrong way:
   repository contents, diffs or commit history to an external service (cloud AI code analysis,
   hosting, collaboration, review);
 - UI hard-wired to one hosting provider (GitHub / Gitee / …) — we only talk to the `git` binary;
+- new semantics that `git` itself doesn't have — if the terminal can't reproduce it, it doesn't
+  belong in the UI;
 - capabilities that need a background daemon, a system service, or a browser extension to work.
 
 ### PRs that are welcome
