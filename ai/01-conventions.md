@@ -25,7 +25,7 @@ Rust 在 `src-tauri/`，脚本在 `scripts/`，AI 经验库在 `ai/`。
 `src-tauri/src/init/mod.rs`（由 `Cargo.toml` 的 `[lib] path` 指定，`[lib] name` 仍是 `zgit_lib`）。
 `init/` 是装配套（`mod.rs` 门面 + `app.rs` Builder），与五个包**平级**：
 `infra/`（能力层）、`system/`（机器与用户环境）、`model/`（前后端共享 DTO + 全局状态）、
-`git/`（git 读写本体，含 `parse/`）、`commands/`（95 条 IPC 命令）。
+`git/`（git 读写本体，含 `parse/`）、`commands/`（104 条 IPC 命令）。
 **新增后端模块禁止往 `src-tauri/src/` 根放 `.rs`**，必须落到 `src-tauri/src/<包>/`，
 再在该包的 `mod.rs` 里加 `pub mod <名字>;`；只有需要 `crate::<名字>` 短路径时才在
 `init/mod.rs` 补一条 `pub use <包>::<名字>;`（新代码优先写全路径，详见 `init/mod.rs` 文件头）。

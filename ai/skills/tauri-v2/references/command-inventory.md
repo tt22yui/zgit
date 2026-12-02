@@ -1,4 +1,4 @@
-# ZGit IPC 命令清单（实有 95 条 / 下表收录 51 条）
+# ZGit IPC 命令清单（实有 104 条 / 下表收录 51 条）
 
 来源：`src-tauri/src/init/app.rs` 的 `generate_handler![]`（命令体在 `src-tauri/src/commands/`）。**新增命令前先在这里找一遍**，
 `git log` 里最常见的重复劳动就是「又加了一条其实已经有的命令」。

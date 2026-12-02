@@ -1,5 +1,5 @@
 /**
- * ZGit · IPC 层：后端 113 条命令的类型化 `invoke` 封装 + 统一错误归一化
+ * ZGit · IPC 层：后端 104 条命令的类型化 `invoke` 封装 + 统一错误归一化
  *
  * 约定（架构文档 §A3）：
  * - 每条函数与 `src-tauri/src/init/app.rs` 里 `generate_handler![]` 注册的命令同名（snake_case）；

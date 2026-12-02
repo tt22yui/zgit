@@ -13,7 +13,7 @@ description: "ZGit 的 Tauri 2 前后端约定（本项目专用，不是通用�
 | 我要做什么 | 看这里 |
 |---|---|
 | 加一条 IPC 命令 | 命令体 `src-tauri/src/commands/<域>.rs`，注册 `src-tauri/src/init/app.rs` 的 `generate_handler![]`，前端封装 `src/lib/ipc.ts` |
-| 查已有命令有哪些 | `references/command-inventory.md`（95 条，按域分组） |
+| 查已有命令有哪些 | `references/command-inventory.md`（104 条，按域分组） |
 | 加错误码 | `src-tauri/src/infra/error.rs::ErrCode` + `src/lib/types.ts::ErrCode`（必须同改） |
 | 权限被拒 / ACL 报错 | `src-tauri/capabilities/default.json` |
 | 数据/偏好存哪 | `src-tauri/src/infra/paths.rs`（跟着 exe 走的 `data/`） |
