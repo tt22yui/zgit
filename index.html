@@ -19,6 +19,9 @@
    * v0.3 起主题唯一权威是 localStorage['zgit.prefs.v1']（见 src/lib/prefs.ts）：
    * 这里只解析主题三态里的具体色，`auto` 时跟随系统；解析结果再镜像到 zgit.theme，
    * 让后续启动（以及 data-theme 的其它读取方）不必重复解析。
+   *
+   * 本段内容一旦修改，必须同步重算 src-tauri/tauri.conf.json 里 csp 的 script-src sha256：
+   * hash 不匹配时本段会被 CSP 拦掉，首帧 data-theme 写不进去，浅色 / 暖沙用户会首屏错色或闪一下。
    */
   (function () {
     try {

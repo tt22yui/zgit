@@ -24,20 +24,46 @@
 
 ## 安全基线的当前取舍
 
-### `csp: null`（内容安全策略暂未启用）
+### CSP 白名单（已启用）
 
-`src-tauri/tauri.conf.json` 里 `app.security.csp` 目前是 `null`，这是**当前有意为之**，不是遗漏：
+`src-tauri/tauri.conf.json` 里 `app.security.csp` 是一条**显式白名单**，不是 `null`：
+
+- `default-src 'self'`；
+- `script-src 'self'` + `index.html` 首帧内联脚本的 `sha256`（见下面「三处实现细节」第 1 条）；
+- `style-src 'self' 'unsafe-inline'`；
+- `img-src 'self' data:`；
+- `font-src 'self' data:`；
+- `connect-src 'self' ipc: http://ipc.localhost` —— 两条缺一不可：macOS 与 Windows 的 IPC 源不同，
+  少一条就是白屏；
+- `object-src 'none'`、`base-uri 'self'`、`frame-ancestors 'none'`。
+
+之所以能收得这么窄，是因为应用本身只有这一种加载形态：
 
 - 应用窗口只加载随包分发的本地资源（`frontendDist: ../dist`，单页 `index.html`），
   运行期不加载任何远程页面、远程脚本或远程字体；
 - 所有网络访问都在 **Rust 侧**完成（`git` 子进程 + `ureq` 拉更新清单），不经过 WebView 的加载链路；
   外部链接一律交系统浏览器打开，不在 WebView 内导航；
-- 因此在现有形态下，收紧 CSP 带来的收益低于误伤本地资源（内联样式、`data:` 图标、动态 SVG）
-  导致界面挂掉的风险。
+- `style-src` 保留 `'unsafe-inline'` 是必要的而不是图省事：`index.html` 里有一段内联 `<style>`
+  （首帧底色），组件也用内联 `style` 属性；`img-src` 放开 `data:` 是给图片预览用的（预览走 `data:` URL）。
 
-**后续计划**：等界面里动态生成的样式与图标全部收敛成静态或 `nonce` 形式后，
-再给 `csp` 上一条白名单（`default-src 'self'`，`img-src 'self' data:`，禁用 `object-src`），
-届时会在 Release Notes 里说明。在此之前，若你发现任何「WebView 能加载到远程内容」的路径，按上面的渠道上报。
+三处实现细节：
+
+1. **`script-src` 用 sha256 钉死首帧脚本。** `index.html` 里那段防闪白的 `<script>` 是内联的，
+   CSP 靠它的 `sha256`（base64，按两个标签之间的逐字节原文计算，**含首尾换行**）放行。
+   **改那段脚本 = 必须同步重算 `csp` 里的 hash**：hash 对不上时脚本会被拦掉，
+   首帧的 `data-theme` 写不进去（窗口仍会由 `revealWindow()` 显示出来，只是浅色 / 暖沙用户会首屏错色或闪一下）。
+2. **换行符必须固定。** hash 是按字节算的，所以仓库用 `.gitattributes` 把 `index.html` 固定为
+   `eol=lf`：在 `core.autocrlf=true` 的机器上，一旦 checkout 出 CRLF，同一个文件就会算出不同的
+   hash，脚本同样被拦。
+3. **`devCsp` 是开发模式专用的放宽版。** `app.security.devCsp` 只在 `npm run tauri dev` 时生效，
+   生产构建走的是 `csp`。开发模式要连 Vite HMR 的 `ws://127.0.0.1:2607`、
+   `@vitejs/plugin-react` 还会注入一段内联的 refresh 脚本，所以那一份把 `script-src` 放宽到
+   `'unsafe-inline' 'unsafe-eval'`、`img-src` 多一个 `blob:`；**生产 `csp` 的 `script-src` 不含任何
+   `unsafe-*`，整条也不含 `ws:`**（`style-src` 里那个 `'unsafe-inline'` 是内联样式的必要项，见上文，
+   不属于放宽）—— 这几条由 `src/security.csp.test.ts` 守着（同一份测试还校验 dev 端口在
+   `vite.config.ts` / `build.devUrl` / `devCsp` 三处一致，改端口漏一处就会红）。
+
+若你发现任何「WebView 能加载到远程内容」的路径，按上面的渠道上报。
 
 ### 其他已知边界
 

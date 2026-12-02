@@ -254,7 +254,7 @@ reads `releases/latest/download/latest.json` to check for updates, so **pushing 
 |---|---|
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | Requirements, common commands, commit conventions, PR bar |
 | [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) | Code of conduct (condensed Contributor Covenant 2.1); reporting only via GitHub |
-| [`SECURITY.md`](SECURITY.md) | Security policy: private vulnerability reporting, the current `csp: null` trade-off |
+| [`SECURITY.md`](SECURITY.md) | Security policy: private vulnerability reporting, the CSP allowlist |
 | [`CHANGELOG.md`](CHANGELOG.md) | Per-version changelog; full details for each entry are in GitHub Releases |
 
 ## License

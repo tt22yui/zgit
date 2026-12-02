@@ -1,0 +1,4 @@
+# index.html 的首帧内联脚本被 CSP 用 sha256 钉死；换行符一变 hash 就变。
+# Windows 上 core.autocrlf=true 的克隆会把 LF 转成 CRLF，导致脚本被拦，
+# 所以这里把该文件固定为 LF（其他文件不设规则，避免影响既有检出）。
+index.html text eol=lf

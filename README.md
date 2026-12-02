@@ -225,7 +225,7 @@ git tag -a vX.Y.Z -m "vX.Y.Z · 一句话标题"
 |---|---|
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | 环境、常用命令、提交约定、PR 门槛 |
 | [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md) | 行为准则（Contributor Covenant 2.1 要点版）；上报只走 GitHub |
-| [`SECURITY.md`](SECURITY.md) | 安全策略：漏洞私下上报渠道、`csp: null` 的当前取舍 |
+| [`SECURITY.md`](SECURITY.md) | 安全策略：漏洞私下上报渠道、CSP 白名单 |
 | [`CHANGELOG.md`](CHANGELOG.md) | 版本级更新日志；每条对应的完整内容见 GitHub Releases |
 
 ## 许可

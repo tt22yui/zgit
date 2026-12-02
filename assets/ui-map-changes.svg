@@ -245,7 +245,7 @@
 
   <rect x="624" y="262" width="322" height="12" fill="#4ec9a0" opacity="0.16"/>
   <text x="632" y="271" font-size="8" fill="#949dab">6</text>
-  <text x="650" y="271" font-size="8" fill="#4ec9a0" font-family="Cascadia Code, Consolas, monospace">+ **SW 支持已停零**（2026-11-16 决定不做）</text>
+  <text x="650" y="271" font-size="8" fill="#4ec9a0" font-family="Cascadia Code, Consolas, monospace">+ **SW 支持已停零**</text>
   <text x="632" y="287" font-size="8" fill="#949dab">7</text>
   <text x="650" y="287" font-size="8" fill="#b3bac6" font-family="Cascadia Code, Consolas, monospace">- 文末是 2 件与本清单无关但显著的决定。</text>
   <text x="632" y="303" font-size="8" fill="#949dab">8</text>
