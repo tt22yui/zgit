@@ -200,14 +200,13 @@ export function SettingsModal({ initialSection }: { initialSection?: Section } =
   };
 
   /**
-   * 自动更新（v0.4）。
+   * 自动更新（v0.4，v1.1.5 收窄为纯手动）。
    *
    * 版本号来自 Rust 的 `app_version`（编译期 `CARGO_PKG_VERSION`）；
-   * 「关于」页是用户主动找版本的地方，所以这里也放一个检查入口。
+   * 更新入口只剩这里：状态栏版本号改成纯展示、标题栏红点移除、启动也不再探测，
+   * 用户不主动打开「关于」就完全不会被催更。
    *
-   * 更新结论不在这里订阅，读的是 `store.updateInfo` —— 顶层 `useUpdateWatch` 是
-   * 唯一订阅方，标题栏红点与状态栏的「更新 vX」读的是同一份，手动检查的结果
-   * 也就能立刻反映到红点上（以前两处各存一份局部 state，各自为政）。
+   * 结论仍存在 `store.updateInfo`（下载进度弹窗等共用），但写入方只有本组件的「检查更新」。
    */
   /** 日志级别（Rust 侧 `prefs.json`）：正式版默认 `off`，用户开了才落盘 */
   const [logLevel, setLogLevelState] = useState<LogLevel>('off');
@@ -260,7 +259,7 @@ export function SettingsModal({ initialSection }: { initialSection?: Section } =
         setUpdateInfo(info);
         pushToast('info', `发现新版本 v${info.version}`, '点「下载并重启」即可更新');
       } else {
-        // 已是最新：必须清空 —— 探测那次留下的旧结论会让标题栏红点一直挂着
+        // 已是最新：必须清空 —— 旧结论会让按钮一直停在「更新到 vX」
         setUpdateInfo(null);
         pushToast('ok', '已是最新版本', version === '' ? undefined : `当前 v${version}`);
       }

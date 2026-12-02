@@ -3,16 +3,14 @@
  *
  * R-4：detached HEAD 用警示色标出（`.sb-item.warn`）。
  *
- * v0.4：末尾的版本号从写死改成 `app_version`，并兼任**自动更新入口** ——
- * 点一下查一次；查到新版本后它自己变成「更新 vX.Y.Z」，再点一次走确认弹窗。
- * 放这里是因为状态栏常驻，比藏进「设置 → 关于」更容易被发现。
+ * v0.4：末尾的版本号从写死改成 `app_version`。
  *
- * 更新状态**不在这里订阅**：`update-available` 由顶层 `useUpdateWatch` 收进
- * `store.updateInfo`，标题栏红点、本组件、设置 → 关于读的是同一份（见 `store.ts`）。
+ * v1.1.5：版本号**只做展示，不再是更新入口** —— 点它没有任何动作，也不显示「有新版本」。
+ * 更新改成纯手动：只有用户自己打开「设置 → 关于」才会查（`SettingsModal`），
+ * 启动时也不再自动探测，避免右下角常驻一个催更新的东西。
  */
 import { useEffect, useState, type ReactElement } from 'react';
 
-import { AppError, errorText } from '../lib/err';
 import * as ipc from '../lib/ipc';
 import { opVerb } from '../lib/opKind';
 import { countsLabel, isClean } from '../lib/paths';
@@ -98,44 +96,10 @@ export function StatusBar(): ReactElement {
     };
   }, []);
 
-  /**
-   * 更新状态。探测由 Rust 在启动 30 秒后做一次并推过来，结论存在 store 里
-   * （顶层 `useUpdateWatch` 写的）；这里只读，不主动多查一遍
-   * ——两次探测会白等一次网络往返。
+  /*
+   * 版本号只是展示。更新不再从这里发起 —— 状态栏常驻，任何点击/提示都会变成打扰，
+   * 所以入口只留在「设置 → 关于」里，由用户主动去找。
    */
-  const update = useAppStore((state) => state.updateInfo);
-  const setUpdateInfo = useAppStore((state) => state.setUpdateInfo);
-  const [checking, setChecking] = useState(false);
-
-  const checkOrUpdate = async (): Promise<void> => {
-    if (checking) {
-      return;
-    }
-    // 已经有新版本：这一步只负责弹确认，下载在确认弹窗里做
-    if (update !== null) {
-      setOverlay({ kind: 'confirmUpdate', info: update });
-      return;
-    }
-    setChecking(true);
-    try {
-      const info = await ipc.checkUpdate();
-      if (info !== null) {
-        setUpdateInfo(info);
-        pushToast('info', `发现新版本 v${info.version}`, '点击状态栏右下角的「更新」即可下载');
-      } else {
-        // 已是最新：必须清空 —— 探测那次留下的旧结论会让标题栏红点一直挂着
-        setUpdateInfo(null);
-        pushToast('ok', '已是最新版本', version === '' ? undefined : `当前 v${version}`);
-      }
-    } catch (err) {
-      // 网络不通 / 还没发过版：只能提示，不能当成程序故障
-      const text = err instanceof AppError ? errorText(err) : String(err);
-      pushToast('warn', '检查更新失败', text);
-    } finally {
-      setChecking(false);
-    }
-  };
-
   return (
     <footer className="statusbar" data-region="F">
       <span
@@ -316,39 +280,10 @@ export function StatusBar(): ReactElement {
         <span>LF</span>
         {/* 首次加载时别报「0 个提交」：数字还没到就下结论，和列表的空态是同一类假消息 */}
         <span>{log.length === 0 && logLoading ? '读取中…' : `${log.length} 个提交`}</span>
-        {/* 版本号：点一下检查更新；查到新版后变成高亮的「更新 vX.Y.Z」 */}
-        <button
-          className={`sb-ver ${update === null ? '' : 'has-update'}`}
-          type="button"
-          tabIndex={-1}
-          disabled={checking}
-          {...tip(
-            update === null
-              ? { title: '检查更新', desc: '从 GitHub Releases 取最新版本' }
-              : { title: `发现新版本 v${update.version}`, desc: '从 GitHub Releases 下载并重启' },
-          )}
-          onClick={() => {
-            void checkOrUpdate();
-          }}
-        >
-          {update === null ? (
-            checking ? '检查中…' : `泽吉 v${version || '—'}`
-          ) : (
-            <>
-              <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
-                <path
-                  d="M6 1v7M3.2 5.4L6 8.2l2.8-2.8M1.5 10.5h9"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.3"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </svg>
-              更新 v{update.version}
-            </>
-          )}
-        </button>
+        {/* 版本号：纯展示，不可点、不提示更新 */}
+        <span className="sb-ver" {...tip(version === '' ? '' : `当前版本 v${version}`)}>
+          泽吉 v{version || '—'}
+        </span>
       </span>
     </footer>
   );

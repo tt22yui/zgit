@@ -828,7 +828,7 @@ export interface TabsSession {
 /* ==================== 自动更新 ==================== */
 
 /**
- * 更新清单里给用户看的那部分（`check_update` 的返回值 / `update-available` 事件载荷）。
+ * 更新清单里给用户看的那部分（`check_update` 的返回值）。
  *
  * 后端**不返回路径**：共享目录的位置是本机部署细节，界面用不上；
  * 载荷文件名与 `sha256` 也留在 Rust 侧（`#[serde(skip_serializing)]`），前端拿不到。

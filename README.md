@@ -89,7 +89,8 @@ CI、issue、代码评审——那些是别人的事。判断一个功能该不�
 | Windows 10/11 x64 | `zgit-v<ver>-win64.zip` | 解压到任意目录，双击 `zgit.exe`。不要放进 `Program Files`——`data/` 跟着 exe 走，目录只读会存不住偏好 |
 | macOS（Intel + Apple Silicon） | `zgit-v<ver>-mac-universal.dmg` | 拖进 `/Applications`。**当前未签名、未公证**，首次打开会被 Gatekeeper 拦，见下方「macOS 未签名怎么办」 |
 
-Windows 版内置更新：点 F 区版本号检查，按 `latest.json` 校验 sha256 后就地替换 exe（目录不变）。
+Windows 版内置更新：在「设置 → 关于」里点检查，按 `latest.json` 校验 sha256 后就地替换 exe（目录不变）。
+启动时**不会**自动查更新，状态栏的版本号只是展示，不打扰。
 macOS 没有自动更新，换版本重下一次 dmg。
 
 ### macOS 未签名怎么办

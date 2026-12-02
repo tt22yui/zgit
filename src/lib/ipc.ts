@@ -891,7 +891,7 @@ export function appVersion(): Promise<string> {
  * #39 `check_update` —— 立即查一次。返回 `null` 表示已经是最新版本。
  *
  * 网络不通 / 仓库还没发过带清单的版本时**抛错**（调用方决定是静默还是提示）；
- * 启动 30 秒后的自动探测走的是 `onUpdateAvailable` 事件，不走这里。
+ * 只有用户主动打开「设置 → 关于」才会调这里，启动时不再自动探测。
  */
 export function checkUpdate(): Promise<UpdateInfo | null> {
   return call<UpdateInfo | null>('check_update');
@@ -939,7 +939,11 @@ export function quitApp(): Promise<void> {
 }
 
 /**
- * 订阅「发现新版本」（Rust 在启动 30 秒后探测一次，只探不发）。
+ * 订阅「发现新版本」事件（`update-available`）。
+ *
+ * v1.1.5 起 Rust 侧不再发这个事件（启动探测已移除），当前**没有调用方**；
+ * 保留它是为了让「以后要不要做后台提示」这个决定只改一处，不用重新接一遍监听逻辑。
+ * 真接回来之前，这里收到的事件只可能来自手动调试。
  *
  * 非 Tauri 环境（浏览器预览 / jsdom）返回空函数；`listen` 在组件卸载前
  * 才 resolve 的竞态也一并处理掉（否则监听器会泄漏）。

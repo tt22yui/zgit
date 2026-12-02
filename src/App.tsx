@@ -39,7 +39,6 @@ import { useWindowDrag } from './hooks/useWindowDrag';
 import { useWindowMaxAttr } from './hooks/useWindowMaxAttr';
 import { useSystemTheme } from './hooks/useSystemTheme';
 import { useUpdateProgress } from './hooks/useUpdateProgress';
-import { useUpdateWatch } from './hooks/useUpdateWatch';
 import { useGitProgress } from './hooks/useGitProgress';
 import { useTaskbarProgress } from './hooks/useTaskbarProgress';
 import { baseName } from './lib/paths';
@@ -99,8 +98,7 @@ export default function App(): ReactElement {
   useCrossWindowPrefs();
   // 更新下载进度：挂在顶层，避免确认弹窗关闭后漏掉最后几条事件
   useUpdateProgress();
-  // 「有新版本」事件也只在此订阅一次：状态栏与设置弹窗随时可能都关着，挂顶层才不会漏
-  useUpdateWatch();
+  // 「有新版本」不再有后台探测与事件，更新只在「设置 → 关于」里手动查
   // pull / push 的实时进度：后端边跑边 emit，按钮自己承载（不再有独立的进度条）
   useGitProgress();
   // 同一份进度再画一份到任务栏 / Dock 图标上（窗口最小化时只剩它可见）

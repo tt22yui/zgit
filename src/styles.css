@@ -3276,29 +3276,16 @@ input, textarea {
 .statusbar .warn { color: var(--warn); }
 
 /* 版本号 / 更新入口：平时是一段「像文字」的按钮，发现新版本才亮起来 */
+/* 版本号：纯展示（v1.1.5 起不再是更新入口，所以没有 hover / 光标 / 高亮态） */
 .statusbar .sb-ver {
   display: inline-flex;
   align-items: center;
   gap: 4px;
   padding: 0 4px;
   height: 18px;
-  border: 0;
-  border-radius: 4px;
-  background: transparent;
   color: inherit;
   font: inherit;
-  cursor: pointer;
 }
-.statusbar .sb-ver:hover:not(:disabled) { background: var(--bg-hover); color: var(--text-2); }
-/* 禁用态三通道（sloplint 39a）：墨色 + 透明度 + 光标，别只靠一个透明度 */
-.statusbar .sb-ver:disabled { color: var(--text-3); cursor: default; opacity: 0.7; }
-.statusbar .sb-ver.has-update {
-  padding: 0 7px;
-  background: var(--accent-fill);
-  color: var(--ink-inverse);
-  font-weight: 600;
-}
-.statusbar .sb-ver.has-update:hover { filter: brightness(1.08); background: var(--accent-fill); color: var(--ink-inverse); }
 
 /*
  * 后台更新其他分支（v0.3.1）。

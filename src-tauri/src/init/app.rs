@@ -325,17 +325,14 @@ pub fn run() {
             // **只清新包，不删 `.old.exe`** —— 那是用户的回滚保险，详见 `update::cleanup_leftovers`。
             update::cleanup_leftovers();
 
-            // 自动更新探测：等 30 秒，避开首屏的 `git` 探测与仓库加载抢 CPU/网络；
-            // 全程在后台线程里，拿不到清单（断网 / 还没发过带清单的版本）就当没更新，绝不弹框。
-            let updater = app.handle().clone();
-            std::thread::spawn(move || {
-                use tauri::Emitter;
-                std::thread::sleep(std::time::Duration::from_secs(30));
-                let current = env!("CARGO_PKG_VERSION").to_string();
-                if let Some(Ok(Some(info))) = update::check_with_timeout(current) {
-                    let _ = updater.emit("update-available", info);
-                }
-            });
+            /*
+             * 启动时**不再自动探测新版本**。
+             *
+             * 以前这里会等 30 秒、后台查一次 GitHub 清单并 emit `update-available`，
+             * 由状态栏 / 标题栏红点提示。v1.1.5 起更新改成纯手动（只在「设置 → 关于」里查），
+             * 没有消费者的事件只剩一次白跑的网络请求，还会让常驻的标题栏长期挂一颗红点。
+             * `check_update` / `install_update` 两条命令保留，设置页仍然能用。
+             */
 
             Ok(())
         })

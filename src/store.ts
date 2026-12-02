@@ -248,7 +248,7 @@ export type Overlay =
    * v0.4：自动更新的确认弹窗。
    *
    * 更新会**重启程序**（未提交的编辑、未保存的输入都会丢），所以必须有一步确认，
-   * 不能点了就下载。`info` 来自 `check_update` / `update-available`。
+   * 不能点了就下载。`info` 来自「设置 → 关于」里的 `check_update`。
    */
   | { kind: 'confirmUpdate'; info: UpdateInfo }
   /**
@@ -660,15 +660,11 @@ export interface AppStore {
    */
   updateProgress: UpdateProgress | null;
   /**
-   * 探测 / 手动检查出来的「有新版本」结论，`null` = 还没发现新版本。
+   * 手动检查出来的「有新版本」结论，`null` = 还没发现新版本。
    *
-   * 这是**唯一**的结果存放处，三处界面共用：标题栏设置键的红点、状态栏的
-   * 「更新 vX」、设置 → 关于的「更新到 vX」。以前状态栏与设置弹窗各自订阅
-   * `update-available` 并各存一份局部 state，于是「红点」这个第三处消费者
-   * 必然要再订阅一遍 —— 三份状态，手动检查出来的结论也传不到标题栏。
-   *
-   * 写入方只有两个：顶层 `useUpdateWatch`（Rust 启动 30 秒后的探测）与
-   * 两处手动「检查更新」（后者返回 `null` 时必须清空，否则旧结论会一直挂着红点）。
+   * v1.1.5 起唯一的消费者是「设置 → 关于」：状态栏版本号改成纯展示、标题栏红点移除、
+   * 启动时也不再自动探测。所以这里只会被设置页的「检查更新」写入（返回 `null`
+   * 时必须清空，否则旧结论会一直留着）。
    */
   updateInfo: UpdateInfo | null;
   /**
@@ -1119,7 +1115,7 @@ export interface AppStore {
   /** v0.3：改一项偏好（立即生效 + 立即写盘） */
   /** 写入 / 清空更新进度（事件订阅方与安装流程共用） */
   setUpdateProgress: (progress: UpdateProgress | null) => void;
-  /** 写入 / 清空「有新版本」结论（探测、手动检查、标题栏红点共用这一份） */
+  /** 写入 / 清空「有新版本」结论（只有设置 → 关于的「检查更新」会写） */
   setUpdateInfo: (info: UpdateInfo | null) => void;
 
   setPref: <K extends keyof UiPrefs>(key: K, value: UiPrefs[K]) => void;

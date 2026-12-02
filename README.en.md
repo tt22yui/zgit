@@ -105,8 +105,9 @@ Grab the latest build from [Releases](https://github.com/tt22yui/zgit/releases/l
 | Windows 10/11 x64 | `zgit-v<ver>-win64.zip` | Unzip anywhere and run `zgit.exe`. Do **not** put it in `Program Files` — `data/` lives next to the exe, and a read-only directory cannot persist preferences |
 | macOS (Intel + Apple Silicon) | `zgit-v<ver>-mac-universal.dmg` | Drag into `/Applications`. **Currently unsigned and not notarized**, so Gatekeeper blocks the first launch — see "macOS unsigned build" below |
 
-The Windows build updates itself: click the version number in region F, it verifies sha256 against
-`latest.json` and replaces the exe in place (same directory). macOS has no auto-update; download a new dmg instead.
+The Windows build updates itself: open **Settings → About** and click check — it verifies sha256 against
+`latest.json` and replaces the exe in place (same directory). It never checks on startup, and the version
+number in the status bar is display-only. macOS has no auto-update; download a new dmg instead.
 
 ### macOS unsigned build
 

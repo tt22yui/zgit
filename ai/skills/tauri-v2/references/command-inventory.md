@@ -68,7 +68,7 @@
 | 事件名 | 方向 | 载荷 | 前端订阅 |
 |---|---|---|---|
 | `diff:open` | 主窗口 → `diff` 窗口 | `{ tabId }` | `DiffWindow` 收到后重拉标签并切换 |
-| `update-available` | Rust → 主窗口 | `UpdateInfo` | `onUpdateAvailable()`（状态栏「有新版本」） |
+| `update-available` | Rust → 主窗口 | `UpdateInfo` | `onUpdateAvailable()`（**v1.1.5 起 Rust 不再发送**：启动探测已移除，无订阅方，留着备用） |
 | `update:progress` | Rust → 主窗口 | `UpdateProgress`（`phase`/`copied`/`total`） | `onUpdateProgress()`（安装弹窗的进度条，每 256KB 一条，末条 `verify`） |
 | `git:progress` | Rust → 主窗口 | `GitProgressEvent`（`path`/`kind`/`phase`/`percent`/`detail`） | hook `useGitProgress`（按钮承载 pull/push 进度） |
 

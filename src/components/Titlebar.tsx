@@ -41,14 +41,10 @@ export function Titlebar(): ReactElement {
   const overlay = useAppStore((state) => state.overlay);
   const setOverlay = useAppStore((state) => state.setOverlay);
   /*
-   * 有新版本时设置键上挂一颗红点。结论来自 store 里那一份（探测 / 手动检查都写它，
-   * 见 `store.updateInfo`）—— 标题栏是常驻的，用户不必先去开设置弹窗才知道该更新。
-   *
-   * 只做提示，不做任何后续动作：红点把用户引到设置 → 关于里的「更新到 vX」，
-   * 而更新这件事唯一的**起点**是确认弹窗里那一下点击（`confirmRoutes.tsx`）——
-   * 按下之后下载 / 校验 / 替换 / 重启才整条自动跑完。
+   * v1.1.5：这里**不再**为「有新版本」挂红点。
+   * 标题栏常驻，一颗红点等于长期催更；更新改成纯手动，入口只在「设置 → 关于」，
+   * 用户不主动去看就完全无感。
    */
-  const updateInfo = useAppStore((state) => state.updateInfo);
   const dragRegion = useDragRegion();
   const settingsOpen = typeof overlay === 'object' && overlay !== null && overlay.kind === 'settings';
 
@@ -86,23 +82,16 @@ export function Titlebar(): ReactElement {
         id="settingsBtn"
         aria-haspopup="dialog"
         aria-expanded={settingsOpen}
-        /*
-         * 主描述始终是「设置」（气泡主行不变），有新版本时只把说明行换掉；
-         * 红点本身是纯装饰（`aria-hidden`），读屏听不到它 —— 所以可访问名
-         * 必须在有更新时补出「有新版本 vX」，否则这条提示对读屏用户完全不存在。
-         */
+        /* 设置入口：只有「设置」这一种语义，不承载任何更新提示 */
         {...tipIcon(
-          updateInfo === null
-            ? { title: '设置', desc: '主题 / 列表 / 提交 / 工具 / 快捷键' }
-            : { title: '设置', desc: `有新版本 v${updateInfo.version}，在「关于」里更新` },
-          updateInfo === null ? '设置' : `设置（有新版本 v${updateInfo.version}）`,
+          { title: '设置', desc: '主题 / 列表 / 提交 / 工具 / 快捷键' },
+          '设置',
         )}
         onClick={() => {
           setOverlay(settingsOpen ? null : { kind: 'settings' });
         }}
       >
         <IconSettings />
-        {updateInfo === null ? null : <span className="icon-dot" aria-hidden="true" />}
       </button>
 
       <WindowControls />
