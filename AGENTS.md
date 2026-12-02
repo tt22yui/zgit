@@ -14,7 +14,7 @@ Tauri 2 · IPC · capabilities · 多窗口 → `ai/skills/tauri-v2/SKILL.md`（
 
 ## 三条最高危红线（其余都是「读错就做错」，只有这三条是「忘了就出事」）
 
-1. **发布 = 定版，不是打包/上传/推送**：升版本号（默认 patch +1）→ 只提交五个版本文件 → 打 annotated tag `vX.Y.Z`。
+1. **发布 = 定版，不是打包/上传/推送**：升版本号（默认 patch +1）→ 只提交五个版本文件 + `CHANGELOG.md` → 打 annotated tag `vX.Y.Z`。
    用户没说「推送」就**不推送**。详见 `ai/01-conventions.md`「发布」。
 2. **只提交本次涉及的文件，禁止 `git add -A` / `git add .`**。
 3. **暂存区有未提交内容先停下提醒**，列明细让用户决定，绝不把别的改动卷进版本提交。

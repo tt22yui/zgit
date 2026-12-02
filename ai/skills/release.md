@@ -1,6 +1,6 @@
 ---
 name: release
-description: "ZGit 的发布流程（定版）：升版本号（默认 patch +1）、只提交五个版本文件、打 annotated tag vX.Y.Z，默认不推送。触发场景：发布 / 发版 / 出个版本 / release / 升版本号 / 定版。"
+description: "ZGit 的发布流程（定版）：升版本号（默认 patch +1）、只提交五个版本文件与 CHANGELOG.md、打 annotated tag vX.Y.Z，默认不推送。触发场景：发布 / 发版 / 出个版本 / release / 升版本号 / 定版。"
 ---
 
 # ZGit · 发布（定版）
@@ -14,7 +14,9 @@ description: "ZGit 的发布流程（定版）：升版本号（默认 patch +1�
 
 - 版本脚本：`python scripts/bump_version.py`（`--dry-run` / `--part minor` / `--to 0.2.5`）
 - 五个版本文件：`package.json`、`package-lock.json`（顶层与 `packages[""]` 两处）、
-  `src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`、`src-tauri/Cargo.lock`（`zgit` 那一条）
+  `src-tauri/tauri.conf.json`、`src-tauri/Cargo.toml`、`src-tauri/Cargo.lock`（`zgit` 那一条）；
+  外加 `CHANGELOG.md`：把「## 未发布」改成 `## vX.Y.Z — 一句话标题` + 日期，**必须在 tag 之前提交**
+- 自检发布说明：`node scripts/release-notes.mjs --tag vX.Y.Z --stdout`（Release 正文就取这一段）
 - tag 用 annotated，名 `vX.Y.Z`，message「`vX.Y.Z` · 一句话标题」；**默认只提交不推送**
 
 ## 边界

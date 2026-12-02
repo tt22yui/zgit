@@ -57,6 +57,10 @@ prototype/
 __pycache__/
 *.pyc
 
+# 发布说明中间产物：CI 由 scripts/release-notes.mjs 生成、交给 action-gh-release
+# 当 Release 正文（body_path）。每次发版都会重写，不入库
+.release-notes.md
+
 # ── 编辑器与系统 ─────────────────────────────────────
 
 .vscode/

@@ -102,13 +102,33 @@ python scripts/bump_version.py --dry-run    # 只报告
 ```
 
 脚本只做字段级替换，不重排不格式化，`[dependencies]` 里的 `version` 不会被误改。
-跑完 `git diff --stat` 确认**只有这五个文件变了**，且 `Cargo.lock` / `package-lock.json`
+跑完 `git diff --stat` 确认**只有这五个版本文件（外加 CHANGELOG.md）变了**，且 `Cargo.lock` / `package-lock.json`
 的 diff 只有本包那几行。
 
-**2 · 只提交版本文件**
+**1.5 · 落 CHANGELOG 版本段**
+
+平时新条目写在 `CHANGELOG.md` 的「## 未发布」下；发版时把它改成版本标题 + 日期：
+
+```markdown
+## vX.Y.Z — 一句话标题
+
+2026-12-02
+
+- …（原有条目原样保留）
+```
+
+**必须在 tag 之前提交**：Release 正文由 `scripts/release-notes.mjs` 从 CHANGELOG 抽本版本段生成
+（`release.yml` 里是 `body_path`，不再用 `generate_release_notes`）。tag 指向的 CHANGELOG 没这一段，
+Release 正文就只剩「本版未记条目」+ compare 链接。推送前自检：
 
 ```bash
-git add package.json package-lock.json src-tauri/tauri.conf.json src-tauri/Cargo.toml src-tauri/Cargo.lock
+node scripts/release-notes.mjs --tag vX.Y.Z --stdout
+```
+
+**2 · 只提交版本文件与 CHANGELOG**
+
+```bash
+git add package.json package-lock.json src-tauri/tauri.conf.json src-tauri/Cargo.toml src-tauri/Cargo.lock CHANGELOG.md
 git commit -m "chore(release): vX.Y.Z"
 ```
 
@@ -126,7 +146,7 @@ git tag --points-at HEAD                # 自检：tag 确实在 HEAD 上
 **4 · 报告**
 
 ```text
-版本号：0.2.2 → 0.2.3（4 个文件）
+版本号：0.2.2 → 0.2.3（5 个版本文件 + CHANGELOG.md）
 提交：b92f123 chore(release): v0.2.3
 tag：v0.2.3（annotated，指向 b92f123）
 未推送。要推就：

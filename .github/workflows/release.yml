@@ -75,11 +75,17 @@ jobs:
             src-tauri/target/release/zgit-v*-win64.exe
             src-tauri/target/release/latest.json
 
+      # Release 正文来自 CHANGELOG.md 的本版本段，不用 `generate_release_notes`：
+      # 那套只收录**通过 PR 合并**的提交，本仓库是直接往 main 推（0 个 PR），
+      # 自动生成的结果只剩一行 Full Changelog，看上去像没有发布日志（v1.1.4 就是这样）。
+      - name: Generate release notes
+        run: node scripts/release-notes.mjs --tag ${{ github.ref_name }} --out .release-notes.md
+
       - name: Attach to GitHub Release
         uses: softprops/action-gh-release@v3
         with:
           draft: false
-          generate_release_notes: true
+          body_path: .release-notes.md
           files: |
             src-tauri/target/release/zgit-v*-win64.zip
             src-tauri/target/release/zgit-v*-win64.exe
@@ -136,10 +142,15 @@ jobs:
           if-no-files-found: error
           path: src-tauri/target/universal-apple-darwin/release/zgit-v*-mac-*.dmg
 
+      # 两个 job 都要写 body_path：action-gh-release 更新已有 Release 时会把 body
+      # 设成自己算出来的值，谁后到谁生效 —— 只给一个 job 设，另一个后到就会把正文清空。
+      - name: Generate release notes
+        run: node scripts/release-notes.mjs --tag ${{ github.ref_name }} --out .release-notes.md
+
       - name: Attach to GitHub Release
         uses: softprops/action-gh-release@v3
         with:
           draft: false
-          generate_release_notes: true
+          body_path: .release-notes.md
           files: |
             src-tauri/target/universal-apple-darwin/release/zgit-v*-mac-*.dmg
