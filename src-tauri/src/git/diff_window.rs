@@ -47,14 +47,13 @@ pub fn open(
 ) -> Result<DiffWindowResult, AppError> {
     // 1) 先构造数据：数据失败（如路径不存在）直接报错，不占标签位
     let payload = diff::build_payload(req, DIFF_WINDOW_LABEL)?;
-    Ok(open_resolved(app, state, req, payload, crate::models::Vcs::Git))
+    Ok(open_resolved(app, state, req, payload))
 }
 
 /// 「数据已经算好」之后的开窗流程（v0.4.12 从 `open` 里拆出来）。
 ///
-/// 拆的理由：svn 的 diff 文本必须由 `svn::diff` 产出（`Index:` 头、二进制判定都不一样），
-/// 但**开窗、去重、事件通知、建窗失败降级**这四件事两边一字不差 —— 复制一份必然漂移。
-/// 于是 git 侧保持 `open`（先算再开），svn 侧自己算完调这里。
+/// 拆的理由：开窗、去重、事件通知、建窗失败降级这四件事与「diff 文本怎么算出来」
+/// 是两回事，分开之后调用方可以先算再开（数据失败就不占标签位）。
 ///
 /// 返回 `window_opened=false` 表示建窗失败（前端走应用内浮层），**不是**错误。
 pub fn open_resolved(
@@ -62,19 +61,18 @@ pub fn open_resolved(
     state: &AppState,
     req: &DiffWindowRequest,
     payload: DiffPayload,
-    vcs: crate::models::Vcs,
 ) -> DiffWindowResult {
     /*
      * 2) 去重 + 登记，**一次锁里做完**。
      *
      * v0.4.12：这里原来是「find_duplicate → 再 insert」两次拿锁。双击文件会连发两条
-     * `svn_diff` / `open_diff_window`，两条都可能在空档里 miss 去重、各插一个标签 ——
+     * `open_diff_window`，两条都可能在空档里 miss 去重、各插一个标签 ——
      * 同一个文件两个 tab，关掉一个后端仍认为「还有标签」不关窗，用户看到的是
      * 「点了 × 没反应」。改成原子的 `insert_unique`。
      */
     let (tab_id, payload, created) = {
         let mut registry = state.diff_registry();
-        registry.insert_unique(payload, req.clone(), vcs)
+        registry.insert_unique(payload, req.clone())
     };
 
     // 3) 窗口已存在 → 只发事件 + 提到前台（**不新建窗口**）
@@ -260,15 +258,8 @@ where
     };
     mutate(&mut req);
 
-    /*
-     * 按标签自己的取数方式重算（v0.4.12）：svn 工作副本上跑 `git diff -w` 必然失败，
-     * 以前窗口里只有 git 标签时这条分支不存在，接了 svn 就必须分派。
-     */
-    let vcs = state.diff_registry().vcs_of(tab_id).unwrap_or(crate::models::Vcs::Git);
-    let payload = match vcs {
-        crate::models::Vcs::Svn => crate::svn::diff::payload(&req)?,
-        crate::models::Vcs::Git => diff::build_payload(&req, DIFF_WINDOW_LABEL)?,
-    };
+    // 按请求重算一份新的 diff（锁已在上面释放，这里跑的是几百毫秒级的 git）。
+    let payload = diff::build_payload(&req, DIFF_WINDOW_LABEL)?;
     let mut registry = state.diff_registry();
     registry
         .replace_payload(tab_id, &payload)

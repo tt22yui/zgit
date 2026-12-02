@@ -75,8 +75,6 @@ pub fn build_payload(req: &DiffWindowRequest, label: &str) -> Result<DiffPayload
         full_context: req.full_context,
         old_label: format!("a/{}", req.path),
         new_label: format!("b/{}", req.path),
-        // git 侧的 payload 只可能由 git 算出来；svn 侧自己写 `Vcs::Svn`
-        vcs: crate::models::Vcs::Git,
     };
     if status == "A" {
         payload.old_label = "/dev/null".to_string();

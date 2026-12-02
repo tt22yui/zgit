@@ -138,10 +138,6 @@ pub fn snapshot(path: &str, with_status: bool, git_version: &str) -> Result<Repo
         user_configured: remote.user_configured,
         worktree_clean: true,
         change_count: 0,
-        // docs/14 §2：`RepoSnapshot` 加 `vcs` / `wc` 后，本构造点由编译器强制补两行。
-        // Git 侧永远是这两个值 —— 这是全仓唯一一处 `vcs: Vcs::Git` 的字面量。
-        vcs: crate::models::Vcs::Git,
-        wc: None,
     };
 
     if let Some(status_snapshot) = status_snapshot {

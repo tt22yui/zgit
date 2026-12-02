@@ -5,7 +5,7 @@
 //! src/
 //! ├── main.rs        bin 入口（只有 6 行）
 //! ├── init/          装配套：本文件（crate 根）+ app.rs（Builder / run）
-//! ├── commands/      95 条 IPC 命令
+//! ├── commands/      104 条 IPC 命令
 //! ├── infra/ system/ model/ git/   四个领域包
 //! ```
 //!
@@ -24,7 +24,7 @@
 //! - `system/` 机器与用户环境（偏好文件 / 起外部程序 / 自更新 / 凭据 / 私钥 / git 路径）
 //! - `model/`  前后端共享 DTO 与全局状态
 //! - `git/`    git 领域本体（读 + 写，含 `parse/`）
-//! - `commands/` 装配套：95 条 `#[tauri::command]`
+//! - `commands/` 装配套：104 条 `#[tauri::command]`
 //!
 //! 新增模块的正确姿势（**不要再往 `src/` 根放 `.rs`**）：
 //! ① 文件落到目标包，例如 `src/git/bisect.rs`；
@@ -35,8 +35,8 @@
 //!
 //! 最后一行 `pub use app::run;` 是 `main.rs` 里 `zgit_lib::run()` 的唯一入口，**不要改它的名字**。
 //!
-//! 命令总数不在这里写死（写过一次「41 条」，后来涨到 95 条也没人回来改）——
-//! 以 `commands/*.rs` 里 `#[tauri::command]` 的实数与 `app.rs` 注册表条目数为准（当前 **95 条**）；
+//! 命令总数不在这里写死（写过一次「41 条」，后来涨到 104 条也没人回来改）——
+//! 以 `commands/*.rs` 里 `#[tauri::command]` 的实数与 `app.rs` 注册表条目数为准（当前 **104 条**）；
 //! 前端 `src/lib/ipc.ts` 必须逐条对应。
 //!
 //! 设计约定（沿用）：
@@ -60,8 +60,6 @@ mod infra;
 mod model;
 #[path = "../system/mod.rs"]
 mod system;
-#[path = "../svn/mod.rs"]
-mod svn;
 
 // ---------------------------------------------------------------------------
 // 能力层（`infra/`）：不含业务动词，只提供可复用的能力。

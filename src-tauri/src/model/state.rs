@@ -103,11 +103,6 @@ pub struct DiffTab {
     /// 只按 `(path, source, object)` 去重会让第二个仓库的 diff 复用到第一个的标签，
     /// 看到的是别人的内容。加进键里之后同名文件各占一个标签。
     pub repo_path: String,
-    /// 这条 diff 的取数方式：git 走 `diff::build_payload`，svn 走 `svn::diff::diff`。
-    ///
-    /// 只有「切忽略空白 / 切全文件」的重算需要它 —— 前端点一次开关，后端要知道
-    /// 该用哪条命令重算，不能一律 `git diff -w`（在工作副本上必然失败）。
-    pub vcs: crate::models::Vcs,
     /// 去重键第三段（已归一化：空串存成 `None`）
     pub object: Option<String>,
     /// 真正送给前端的比对数据（`payload.tab_id` 与 `payload.label` 由注册表填好）
@@ -161,7 +156,6 @@ impl DiffRegistry {
         &mut self,
         mut payload: DiffPayload,
         request: DiffWindowRequest,
-        vcs: crate::models::Vcs,
     ) -> String {
         let tab_id = format!("tab-{}", self.next_id.max(1));
         self.next_id = self.next_id.saturating_add(1);
@@ -169,19 +163,14 @@ impl DiffRegistry {
         payload.label = DIFF_WINDOW_LABEL.to_string();
         let object = normalize_object(request.object.as_deref()).map(str::to_string);
         let repo_path = repo_key(&request.repo_path);
-        self.tabs.push(DiffTab { tab_id: tab_id.clone(), repo_path, vcs, object, payload, request });
+        self.tabs.push(DiffTab { tab_id: tab_id.clone(), repo_path, object, payload, request });
         tab_id
-    }
-
-    /// 某个标签的取数方式（重算时要按它分派）。
-    pub fn vcs_of(&self, tab_id: &str) -> Option<crate::models::Vcs> {
-        self.tabs.iter().find(|tab| tab.tab_id == tab_id).map(|tab| tab.vcs)
     }
 
     /// 去重 + 追加，**在同一个锁里完成**（v0.4.12）。
     ///
     /// 为什么不能「先 `find_duplicate` 再 `insert`」：两次调用各拿一次锁，中间那段空档
-    /// 足够让另一次打开插进来 —— 双击文件会发两条 `svn_diff`/`open_diff_window`，
+    /// 足够让另一次打开插进来 —— 双击文件会发两条 `open_diff_window`，
     /// 两条都会 miss 去重、各插一个标签（同一个文件两个 tab），随后关掉其中一个，
     /// 后端仍认为「还有标签」不肯关窗，用户看到的就是「点了 × 没反应」。
     ///
@@ -190,7 +179,6 @@ impl DiffRegistry {
         &mut self,
         payload: DiffPayload,
         request: DiffWindowRequest,
-        vcs: crate::models::Vcs,
     ) -> (String, DiffPayload, bool) {
         let duplicate = self.find_duplicate(
             &request.repo_path,
@@ -203,7 +191,7 @@ impl DiffRegistry {
                 return (tab_id, existing, false);
             }
         }
-        let tab_id = self.insert(payload, request, vcs);
+        let tab_id = self.insert(payload, request);
         match self.get(&tab_id).cloned() {
             Some(stored) => (tab_id, stored, true),
             // 刚插进去就取不到：只可能是逻辑错，返回一个可用形状让上层降级
@@ -791,9 +779,9 @@ mod tests {
     #[test]
     fn registry_assigns_incrementing_tab_ids() {
         let mut registry = DiffRegistry::new();
-        let first = registry.insert(payload("a.txt"), request("a.txt", None), crate::models::Vcs::Git);
-        let second = registry.insert(payload("b.txt"), request("b.txt", None), crate::models::Vcs::Git);
-        let third = registry.insert(payload("c.txt"), request("c.txt", None), crate::models::Vcs::Git);
+        let first = registry.insert(payload("a.txt"), request("a.txt", None));
+        let second = registry.insert(payload("b.txt"), request("b.txt", None));
+        let third = registry.insert(payload("c.txt"), request("c.txt", None));
         assert_eq!(first, "tab-1");
         assert_eq!(second, "tab-2");
         assert_eq!(third, "tab-3");
@@ -810,13 +798,13 @@ mod tests {
     fn find_duplicate_hits_same_path_source_object() {
         let mut registry = DiffRegistry::new();
         let tab_id =
-            registry.insert(payload("a.txt"), request("a.txt", Some("c41e8d0")), crate::models::Vcs::Git);
+            registry.insert(payload("a.txt"), request("a.txt", Some("c41e8d0")));
         assert_eq!(
             registry.find_duplicate("D:/tmp/repo", "a.txt", DiffSource::WorktreeUnstaged, Some("c41e8d0")),
             Some(tab_id.clone())
         );
         // 空白 object 与 None 等价：工作区来源两种写法都命中去重
-        let worktree = registry.insert(payload("b.txt"), request("b.txt", None), crate::models::Vcs::Git);
+        let worktree = registry.insert(payload("b.txt"), request("b.txt", None));
         assert_eq!(
             registry.find_duplicate("D:/tmp/repo", "b.txt", DiffSource::WorktreeUnstaged, Some("   ")),
             Some(worktree)
@@ -831,12 +819,10 @@ mod tests {
         let (first, _, created_first) = registry.insert_unique(
             payload("a.txt"),
             request("a.txt", None),
-            crate::models::Vcs::Git,
         );
         let (second, _, created_second) = registry.insert_unique(
             payload("a.txt"),
             request("a.txt", None),
-            crate::models::Vcs::Git,
         );
         assert!(created_first, "第一次是新建");
         assert!(!created_second, "第二次必须命中去重");
@@ -847,7 +833,6 @@ mod tests {
         let (third, _, created_third) = registry.insert_unique(
             payload("a.txt"),
             request("a.txt", Some("114")),
-            crate::models::Vcs::Git,
         );
         assert!(created_third);
         assert_ne!(third, first);
@@ -861,7 +846,7 @@ mod tests {
     #[test]
     fn find_duplicate_is_scoped_to_repo() {
         let mut registry = DiffRegistry::new();
-        let tab_id = registry.insert(payload("src/a.txt"), request("src/a.txt", None), crate::models::Vcs::Git);
+        let tab_id = registry.insert(payload("src/a.txt"), request("src/a.txt", None));
 
         // 同一个仓库 → 命中
         assert_eq!(
@@ -879,14 +864,12 @@ mod tests {
             registry.find_duplicate("D:/TMP/Repo", "src/a.txt", DiffSource::WorktreeUnstaged, None),
             Some(tab_id.clone())
         );
-        // 类型也要能被查出来（重算按它分派）
-        assert_eq!(registry.vcs_of(&tab_id), Some(crate::models::Vcs::Git));
     }
 
     #[test]
     fn find_duplicate_misses_on_other_object_or_source() {
         let mut registry = DiffRegistry::new();
-        registry.insert(payload("a.txt"), request("a.txt", Some("c41e8d0")), crate::models::Vcs::Git);
+        registry.insert(payload("a.txt"), request("a.txt", Some("c41e8d0")));
         // 同文件不同 object（另一个提交）→ 不命中
         assert_eq!(
             registry.find_duplicate("D:/tmp/repo", "a.txt", DiffSource::WorktreeUnstaged, Some("9b43b16")),
@@ -905,8 +888,8 @@ mod tests {
     #[test]
     fn replace_payload_keeps_identity_and_request() {
         let mut registry = DiffRegistry::new();
-        let tab_id = registry.insert(payload("a.txt"), request("a.txt", None), crate::models::Vcs::Git);
-        registry.insert(payload("b.txt"), request("b.txt", None), crate::models::Vcs::Git);
+        let tab_id = registry.insert(payload("a.txt"), request("a.txt", None));
+        registry.insert(payload("b.txt"), request("b.txt", None));
 
         let mut next = payload("a.txt");
         next.ignore_ws = true;
@@ -936,7 +919,7 @@ mod tests {
     fn remove_keeps_remaining_order() {
         let mut registry = DiffRegistry::new();
         for name in ["a.txt", "b.txt", "c.txt"] {
-            registry.insert(payload(name), request(name, None), crate::models::Vcs::Git);
+            registry.insert(payload(name), request(name, None));
         }
         let removed = registry.remove("tab-2").expect("tab-2 应存在");
         assert_eq!(removed.path, "b.txt");
@@ -954,8 +937,8 @@ mod tests {
     #[test]
     fn clear_drops_every_tab() {
         let mut registry = DiffRegistry::new();
-        registry.insert(payload("a.txt"), request("a.txt", None), crate::models::Vcs::Git);
-        registry.insert(payload("b.txt"), request("b.txt", None), crate::models::Vcs::Git);
+        registry.insert(payload("a.txt"), request("a.txt", None));
+        registry.insert(payload("b.txt"), request("b.txt", None));
         assert!(!registry.is_empty());
         registry.clear();
         assert!(registry.is_empty());

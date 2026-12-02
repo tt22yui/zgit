@@ -4,12 +4,12 @@
 //!
 //! | 文件 | 域 | 条数 |
 //! |---|---|---|
-//! | `env` | 环境与偏好（探测 git / 偏好 / 最近仓库 / SSH 私钥 / 凭据 / Git 路径） | 10 |
+//! | `env` | 环境与偏好（探测 git / 偏好 / 最近仓库 / SSH 私钥 / 凭据 / Git 路径 / 署名） | 15 |
 //! | `repo` | 打开 / 刷新 / 初始化 / 克隆 | 4 |
 //! | `read` | 只读数据（refs / log / status / 提交详情 / 贮藏列表 / 预览 / 远端 tag） | 8 |
 //! | `diff_window` | 对比窗口（开窗 / 取标签 / 关标签 / 忽略空白 / 全文件） | 5 |
 //! | `stage` | 暂存与提交 / 放弃更改 / 忽略 | 9 |
-//! | `sync` | 同步（fetch / pull ×3 / push / push_all / update ×2 / force ×2） | 10 |
+//! | `sync` | 同步（fetch / pull ×3 / push / push_all / update ×2 / force ×2 / 推送上下文） | 14 |
 //! | `branch` | 分支与 tag 的检出 / 推送 / 删除 / 改名 | 11 |
 //! | `stash` | 贮藏 | 7 |
 //! | `history` | 提交级写操作（标签 / 补丁 / 回滚 / 重置 / 检出 / 改信息 / 拣选 / 合并 / 变基） | 13 |
@@ -17,7 +17,7 @@
 //! | `prefs` | 标签页会话 + 日志级别 | 4 |
 //! | `system` | 本机打开 / 数据目录 / 版本 / 更新 / 退出 | 6 |
 //!
-//! 合计 **95 条**，与 `app.rs` 的注册表逐条对应。
+//! 合计 **104 条**，与 `app.rs` 的注册表逐条对应。
 //!
 //! 为什么是 `pub(crate) mod` 而不是私有 `mod`：`generate_handler![]` 在 `app.rs`（本模块的
 //! **兄弟模块**）里，它必须能取到 `commands::<域>::<fn>` 与 `#[tauri::command]` 生成的
@@ -40,7 +40,6 @@ pub(crate) mod history;
 pub(crate) mod conflict;
 pub(crate) mod prefs;
 pub(crate) mod system;
-pub(crate) mod svn;
 
 // 各命令文件统一从这里取这几个工具（`use super::{off_thread, require_dir};`）。
 // `git_missing` 只在 `support::ensure_git` 内部用，故不在此再导出（导出未被使用的

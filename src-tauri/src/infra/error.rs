@@ -100,35 +100,6 @@ pub enum ErrCode {
     OperationConflict,
     /// 其它 git 失败
     GitFailed,
-    /*
-     * ==================== ⑩ SVN（docs/13 §11.6，docs/14 §2） ====================
-     *
-     * 全部追加在 `GitFailed` **之后**：既有 26 个码的序列化名与顺序一个都不动
-     * （`err.test.ts` 的键集合断言按名字比，不按顺序，但 `ERROR_INFO` 是
-     * `Record<ErrCode, ErrorInfo>`，漏一条 tsc 就红 —— 这是故意留的保险）。
-     *
-     * 分类函数**不复用** `classify_stderr`（它认 git 的英文串），见 `svn/errors.rs`。
-     */
-    /// spawn `svn` 报 `NotFound`，或 `svn --version --quiet` 退出码非 0
-    SvnMissing,
-    /// 工作副本版本太旧（stderr 含 `E155036` 或 `svn upgrade`）
-    SvnWcNeedsUpgrade,
-    /// 工作副本被锁（`E155004` / `run 'svn cleanup'`）
-    SvnWcLocked,
-    /// 文件被**他人**在另一个工作副本里锁住（`E195022` / `E160037`）
-    SvnLockedByOther,
-    /// 提交时工作副本已过期（`E155011` / `E160028`）—— 停下列差异，**绝不静默重试**
-    SvnOutOfDate,
-    /// 冲突（`E155015` / `remains in conflict`，或 update 后回读 status 有 `C`）
-    SvnConflict,
-    /// 暂存区里有外部目录（externals）的路径 —— 本地判定，不是 stderr
-    SvnExternalsBlocked,
-    /// `svn commit` 退 0 但 stdout 没有 `Committed revision N`（空集提交会静默成功）
-    SvnNothingToCommit,
-    /// 连不上服务器（`E170013` / `E175002` / `E730061` / `Unable to connect`）
-    SvnUnreachable,
-    /// 其余 svn 非零退出
-    SvnFailed,
 }
 
 /// 前后端统一的错误对象。
