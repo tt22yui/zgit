@@ -862,7 +862,7 @@ export function ChangeList(): ReactElement {
     ? '没有未暂存的改动'
     : '工作区干净 · 在编辑器里改点东西，这里就会出现';
   const stagedEmpty = changes.length
-    ? '暂存区还没有文件 · 把上面的文件暂存进来（悬停行右侧，或双击行）'
+    ? '暂存区还没有文件 · 把上面的文件暂存进来（悬停行右侧，或右键菜单）'
     : '提交前先把文件暂存进来';
 
   return (

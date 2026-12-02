@@ -4575,6 +4575,14 @@ export const useAppStore = create<AppStore>()((set, get) => {
       if (state.repo === null) {
         return;
       }
+      /*
+       * SVN：`get_svn_log` 只收 skip/limit/query，没有「按路径过滤」这回事。
+       * 前端若只写 `fileScope`，范围条会宣称「碰过这个文件的提交」而列表是整条历史 ——
+       * 那是假筛选。入口已在 `DetailFileContextMenu` 里按 vcs 收掉，这里再兜一层。
+       */
+      if (state.repo.vcs === 'svn') {
+        return;
+      }
       const normalized = path.replace(/^[\\/]+/, '');
       if (normalized === '') {
         return;

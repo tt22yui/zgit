@@ -739,9 +739,17 @@ export function HistoryList(): ReactElement {
   const onContext = useCallback(
     (hash: string, x: number, y: number): void => {
       void selectCommit(hash);
+      /*
+       * svn：右键菜单里 11 项（建分支 / 回滚 / 重置 / 检出 / 拣选 / 合并 / 变基…）
+       * 全是 git 语义，svn 分支就是目录、历史也不改写 —— 整块不弹。
+       * 选中照旧（right-click 仍会把详情面板切到这条 revision），只是没有可点的项。
+       */
+      if (isSvn) {
+        return;
+      }
       setMenu({ kind: 'commitCtx', x, y, hash });
     },
-    [selectCommit, setMenu],
+    [selectCommit, setMenu, isSvn],
   );
 
   /** 滚动位置的 rAF 句柄（同帧内多次 scroll 只写一次）。 */
@@ -1067,11 +1075,12 @@ export function HistoryList(): ReactElement {
             />
           </div>
           <div className="h-hash">
-            哈希
+            {/* svn 这一列显示的是 `r123`（svnRevisionToCommit 的 hash），叫「版本」才对 */}
+            {isSvn ? '版本' : '哈希'}
             <span
               className={`col-res ${resize.dragging === 'hash' ? 'is-drag' : ''}`}
               data-col="hash"
-              {...tip({ title: '拖动调整「哈希」列宽度', desc: '双击恢复默认' })}
+              {...tip({ title: `拖动调整「${isSvn ? '版本' : '哈希'}」列宽度`, desc: '双击恢复默认' })}
               onPointerDown={(event) => {
                 event.preventDefault();
                 resize.onPointerDown('hash', event);

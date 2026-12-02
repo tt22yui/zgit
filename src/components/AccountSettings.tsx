@@ -207,7 +207,7 @@ export function AccountSettings(): ReactElement {
         </div>
         <p className="set-note">
           提交记录里的作者就是它，写进 <code>git config --global user.name / user.email</code>，
-          不需要密码。
+          不需要密码。只对 Git 仓库生效：SVN 工作副本的作者是服务端账号，不读这里。
         </p>
         <div className="acct-id">
           <label className="field">
@@ -302,6 +302,7 @@ export function AccountSettings(): ReactElement {
         <p className="set-note">
           每个站点一把访问令牌，交给系统凭据助手保存（ZGit 自己不落盘），命令行 git 也能用。
           这里只列出在 ZGit 里保存过的站点；命令行里已有的凭据不会被自动发现。
+          SVN 工作副本用不到这一节 —— 它的认证由 svn 自己（服务端账号 / 本地缓存）处理。
         </p>
 
         {noHelper ? (

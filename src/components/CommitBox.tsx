@@ -60,6 +60,11 @@ export function CommitBox(): ReactElement {
   const unstagedCount = changes.length - stagedCount;
   const hasMessage = msg.trim().length > 0;
   const userConfigured = repo?.userConfigured ?? false;
+  /**
+   * SVN：身份来自服务端账号（`userConfigured` 恒 true），两条命令提示里
+   * `git add` / `git commit` 在工作副本上是假话 —— 换成 svn 自己的两条。
+   */
+  const isSvn = repo?.vcs === 'svn';
   /*
    * 「提交中」要一直持续到**卡片落地**（v0.4.7 起动效整套约 2s）。
    *
@@ -286,18 +291,18 @@ export function CommitBox(): ReactElement {
                 ? {
                     title: '提交',
                     desc: '暂存区为空，先把要提交的文件暂存起来',
-                    cmd: 'git add <文件>',
+                    cmd: isSvn ? 'svn add <文件>' : 'git add <文件>',
                   }
                 : !hasMessage
                   ? {
                       title: '提交',
                       desc: '填写提交信息后才能提交',
-                      cmd: 'git commit -m "提交说明"',
+                      cmd: isSvn ? 'svn commit -m "提交说明"' : 'git commit -m "提交说明"',
                     }
                   : {
                       title: '提交',
                       desc: '提交已暂存的文件（Ctrl + Enter）',
-                      cmd: 'git commit -m "提交说明"',
+                      cmd: isSvn ? 'svn commit -m "提交说明"' : 'git commit -m "提交说明"',
                     },
           )}
           onClick={submit}

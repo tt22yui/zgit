@@ -47,8 +47,8 @@ export async function pickAndOpenRepo(): Promise<void> {
       if (error.code === 'NOT_A_REPO') {
         store.pushToast(
           'error',
-          '这个文件夹不是 Git 仓库',
-          '要在它上面开始，请用「新建仓库（git init）」',
+          '这里既不是 Git 仓库，也不是 SVN 工作副本',
+          '要在它上面开始 Git 仓库，请用「新建仓库（git init）」',
         );
         return;
       }

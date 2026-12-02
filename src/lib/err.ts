@@ -118,7 +118,7 @@ export const ERROR_INFO: Record<ErrCode, ErrorInfo> = {
      * docs/13 §11.6 的「沿用不新增」）。
      */
     title: '这里既不是 Git 仓库，也不是 SVN 工作副本',
-    hint: '选一个仓库根目录，或在这里新建一个 Git 仓库。',
+    hint: '选一个仓库根目录打开；想从零开始，用「在此处初始化仓库」（git init）。',
     actions: [
       { kind: 'pick-folder', label: '打开其他文件夹', primary: true },
       { kind: 'git-init', label: '在此处初始化仓库' },

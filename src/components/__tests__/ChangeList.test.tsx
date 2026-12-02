@@ -318,7 +318,7 @@ describe('ChangeList · 两框常驻与空态文案（AC-7）', () => {
     const { container } = render(<ChangeList />);
     expect(
       within(paneOf(container, 'is-staged')).getByText(
-        '暂存区还没有文件 · 把上面的文件暂存进来（悬停行右侧，或双击行）',
+        '暂存区还没有文件 · 把上面的文件暂存进来（悬停行右侧，或右键菜单）',
       ),
     ).toBeInTheDocument(    );
   });

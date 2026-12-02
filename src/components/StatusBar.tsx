@@ -320,8 +320,16 @@ export function StatusBar(): ReactElement {
         <span className="sb-path" {...tip(repo?.path ?? '')}>
           {repo?.path ?? ''}
         </span>
-        <span>UTF-8</span>
-        <span>LF</span>
+        {/*
+         * svn 下不报编码 / 行尾：这两格是写死的 UTF-8 / LF，工作副本的编码与行尾
+         * 由 `svn:eol-style` / 文件本身决定，写死就是在替版本库撒谎。
+         */}
+        {isSvn ? null : (
+          <>
+            <span>UTF-8</span>
+            <span>LF</span>
+          </>
+        )}
         {/* 首次加载时别报「0 个提交」：数字还没到就下结论，和列表的空态是同一类假消息 */}
         <span>{log.length === 0 && logLoading ? '读取中…' : `${log.length} 个提交`}</span>
         {/* 版本号：点一下检查更新；查到新版后变成高亮的「更新 vX.Y.Z」 */}

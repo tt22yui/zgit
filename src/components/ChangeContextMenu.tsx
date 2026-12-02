@@ -92,6 +92,14 @@ export function ChangeContextMenu({
 
   const changes = status?.changes ?? [];
   const isRoot = isDir && path === '';
+  /*
+   * SVN 下这个菜单只留「看 / 复制 / 放进待提交」：
+   * - 贮藏 / 忽略 / 放弃三条**背后都是 git 命令**（`stash_push_paths` / `ignore_paths` /
+   *   `restore`），在工作副本上点了只会弹出 git 报错。svn 的忽略要写 `svn:ignore` 属性，
+   *   本轮后端没有这条能力，所以入口整颗不渲染 —— 不留「点了报错」的假按钮；
+   * - 「暂存」在 svn 里是客户端影子清单（`stageSvn`），不跑任何命令，照旧保留。
+   */
+  const isSvn = repo?.vcs === 'svn';
 
   /**
    * 只看**本框**的文件：`staged` 就是框的归属。
@@ -200,36 +208,45 @@ export function ChangeContextMenu({
           },
         ],
         // 组二：这个目录的主用途 —— 批量挪暂存区 / 忽略整棵子树 / 贮藏
+        // （svn：忽略与贮藏都是 git 独占动作，整组只剩「暂存」一项，见上面 `isSvn`）
         [
           stageItem,
-          {
-            key: 'ignore',
-            label: '忽略',
-            sub: true,
-            // 忽略仓库根没有意义（等于把整个仓库加进 .gitignore）
-            disabled: isRoot,
-            title: isRoot ? '请对具体目录操作' : undefined,
-            children: [
-              // v0.3.17：作用域写进文案（带名字），与文件行的三条互不混淆
-              {
-                key: 'ignore-dir',
-                label: `该目录 ${baseName(path)}/ 并停止跟踪`,
-                title: isRoot ? '请对具体目录操作' : `把 /${path}/ 写进 .gitignore`,
-              },
-            ],
-          },
-          stashItem,
+          ...(isSvn
+            ? []
+            : ([
+                {
+                  key: 'ignore',
+                  label: '忽略',
+                  sub: true,
+                  // 忽略仓库根没有意义（等于把整个仓库加进 .gitignore）
+                  disabled: isRoot,
+                  title: isRoot ? '请对具体目录操作' : undefined,
+                  children: [
+                    // v0.3.17：作用域写进文案（带名字），与文件行的三条互不混淆
+                    {
+                      key: 'ignore-dir',
+                      label: `该目录 ${baseName(path)}/ 并停止跟踪`,
+                      title: isRoot ? '请对具体目录操作' : `把 /${path}/ 写进 .gitignore`,
+                    },
+                  ],
+                },
+                stashItem,
+              ] as MenuItem[])),
         ],
-        // 组三：不可逆，单独成组并置底（danger）
-        [
-          {
-            key: 'discard',
-            label: `放弃 ${count} 个文件的更改…`,
-            danger: true,
-            disabled: count === 0,
-            title: count === 0 ? '这个目录下没有待处理的更改' : '这些文件的改动会全部丢弃',
-          },
-        ],
+        // 组三：不可逆，单独成组并置底（danger）。svn 的「放弃」也走 git restore，整组不渲染
+        ...(isSvn
+          ? []
+          : [
+              [
+                {
+                  key: 'discard',
+                  label: `放弃 ${count} 个文件的更改…`,
+                  danger: true,
+                  disabled: count === 0,
+                  title: count === 0 ? '这个目录下没有待处理的更改' : '这些文件的改动会全部丢弃',
+                },
+              ] as MenuItem[],
+            ]),
       ])
     : withGroups([
         // 组一：查看与打开（无副作用）—— 只有文件行才有这一组，目录行见上面那支
@@ -246,54 +263,62 @@ export function ChangeContextMenu({
             title: `用系统默认程序打开 ${baseName(path)}`,
           },
         ],
-        // 组二：这个文件的主用途（暂存 / 忽略 / 贮藏）
+        // 组二：这个文件的主用途（暂存 / 忽略 / 贮藏）—— svn 下只剩暂存
         [
           stageItem,
-          {
-            key: 'ignore',
-            label: '忽略',
-            sub: true,
-            children: [
-              {
-                key: 'ignore-one',
-                label: `该文件 ${baseName(path)} 并停止跟踪`,
-                title: `把 /${path} 写进 .gitignore`,
-              },
-              /*
-               * v0.3.17：文件行也能忽略「它所在的那一层目录」。
-               *
-               * 为什么按 `path` 而不是 `sel` 取父目录：`path` 是右键命中的那一行，
-               * 忽略不可撤销，作用域跟着鼠标走比跟着选择集走更难出意外（见 `parentDir`）。
-               * 仓库根下的文件没有「上一层目录」可言 —— 那等于忽略整个仓库，禁用。
-               */
-              {
-                key: 'ignore-parent',
-                label:
-                  parent === ''
-                    ? '该目录并停止跟踪'
-                    : `该目录 ${baseName(parent)}/ 并停止跟踪`,
-                disabled: parent === '',
-                title:
-                  parent === ''
-                    ? '这条文件在仓库根目录 · 请对具体子目录操作'
-                    : `把 /${parent}/ 写进 .gitignore`,
-              },
-              ...exts.map<MenuItem>((ext) => ({
-                key: `ignore-ext:${ext}`,
-                label: `后缀为 ${ext} 的文件并停止跟踪`,
-              })),
-            ],
-          },
-          stashItem,
+          ...(isSvn
+            ? []
+            : ([
+                {
+                  key: 'ignore',
+                  label: '忽略',
+                  sub: true,
+                  children: [
+                    {
+                      key: 'ignore-one',
+                      label: `该文件 ${baseName(path)} 并停止跟踪`,
+                      title: `把 /${path} 写进 .gitignore`,
+                    },
+                    /*
+                     * v0.3.17：文件行也能忽略「它所在的那一层目录」。
+                     *
+                     * 为什么按 `path` 而不是 `sel` 取父目录：`path` 是右键命中的那一行，
+                     * 忽略不可撤销，作用域跟着鼠标走比跟着选择集走更难出意外（见 `parentDir`）。
+                     * 仓库根下的文件没有「上一层目录」可言 —— 那等于忽略整个仓库，禁用。
+                     */
+                    {
+                      key: 'ignore-parent',
+                      label:
+                        parent === ''
+                          ? '该目录并停止跟踪'
+                          : `该目录 ${baseName(parent)}/ 并停止跟踪`,
+                      disabled: parent === '',
+                      title:
+                        parent === ''
+                          ? '这条文件在仓库根目录 · 请对具体子目录操作'
+                          : `把 /${parent}/ 写进 .gitignore`,
+                    },
+                    ...exts.map<MenuItem>((ext) => ({
+                      key: `ignore-ext:${ext}`,
+                      label: `后缀为 ${ext} 的文件并停止跟踪`,
+                    })),
+                  ],
+                },
+                stashItem,
+              ] as MenuItem[])),
         ],
-        // 组三：不可逆，单独成组并置底（danger）
-        [
-          {
-            key: 'discard',
-            label: `放弃 ${count} 个选中文件的更改…`,
-            danger: true,
-          },
-        ],
+        // 组三：不可逆，单独成组并置底（danger）。svn 下整组不渲染（放弃走 git restore）
+        ...(isSvn
+          ? []
+          : [
+              [
+                {
+                  key: 'discard',
+                  label: `放弃 ${count} 个选中文件的更改…`,
+                  danger: true,
+                },
+              ] as MenuItem[],
+            ]),
       ]);
 
   return (
