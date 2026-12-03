@@ -66,3 +66,28 @@ describe('标签条 · 标题栏高度锁 30px', () => {
     expect(block('.rt')).toContain('height: 26px');
   });
 });
+
+describe('标签条 · 焦点环不许跑出盒子（2026-12-03）', () => {
+  /*
+   * 30px 的条里只有 26px 的标签：全局那条 `2px 环 + 1px offset` 需要上下各 3px，
+   * 直接被 `.rt-scroll` 的 `overflow-y: hidden` 裁成左右两根竖条 —— 左边那根还压在
+   * 组内邻标签上，看上去是「多余边框」。所以标签自己的环必须内收。
+   */
+  it('标签的焦点环内收 2px（画在边框盒里侧）', () => {
+    const body = block('.repotabs .rt:focus-visible');
+    expect(body).toContain('outline-offset: -2px');
+    expect(body).not.toContain('outline-offset: 1px');
+  });
+
+  it('选择器提一级：与全局 `[tabindex]:focus-visible` 同分，不写 `.repotabs` 会被后出现的规则盖掉', () => {
+    expect(block('.repotabs .rt:focus-visible')).not.toBe('');
+  });
+
+  it('分组选中标签聚焦时让掉 1px 组色内描边，避免双层蓝边', () => {
+    expect(block('.rt-grp .rt.is-on:focus-visible')).toContain('box-shadow: none');
+  });
+
+  it('键盘可达性没被牺牲：全局焦点环规则仍在', () => {
+    expect(block('[tabindex]:focus-visible')).toContain('outline: 2px solid var(--ring)');
+  });
+});

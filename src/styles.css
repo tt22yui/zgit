@@ -6099,6 +6099,30 @@ body.is-col-resizing { cursor: col-resize; user-select: none; }
   font-weight: 600;
 }
 /*
+ * 标签条的键盘焦点环必须画在**盒内**（2026-12-03 修）。
+ *
+ * 全局那条 `[tabindex]:focus-visible` 是 `2px 环 + 1px offset`，按「画在盒子外面」量的；
+ * 但标签条高 30px、标签 26px，上下只剩 2px，而环需要 3px —— `.rt-scroll` 的
+ * `overflow-y: hidden`（高度就是 26px）会把环的上下边整条裁掉，只剩左右两根竖条：
+ * 左边那根还压在组内左侧邻标签上（组内 0 间距），连块被切出一道蓝缝，
+ * 看上去就是「标签多了一圈多余的边框」。
+ *
+ * `outline-offset: -2px` 让环落到边框盒里侧：不越界、不被裁、不压邻居。
+ * 用 `.repotabs .rt` 而不是 `.rt` 提一级：与文件末尾的全局规则同分（0,2,0），
+ * 只写 `.rt:focus-visible` 会被后出现的那条盖掉。
+ */
+.repotabs .rt:focus-visible {
+  outline-offset: -2px;
+}
+/*
+ * 分组选中标签自带 `inset 0 0 0 1px` 的组色内描边（见下），再叠一圈 2px 焦点环
+ * 就是两条同色的平行蓝边 —— 截图里那圈「双边框」的另一半。
+ * 焦点环本身已经够醒目，聚焦时让位给环；选中态仍有加深底色 + 600 字重区分。
+ */
+.rt-grp .rt.is-on:focus-visible {
+  box-shadow: none;
+}
+/*
  * 分组连块（GRP-03，v0.1.0 改版）：同组标签共用一块底色、组内无缝、整组首尾圆角。
  *
  * 为什么不再用 2px 贴边色条：色条只活在边缘一条线上，远看像描边掉漆；它和标签内容
