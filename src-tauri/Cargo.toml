@@ -1,6 +1,6 @@
 [package]
 name = "zgit"
-version = "1.2.1"
+version = "1.2.2"
 description = "ZGit · 轻量 Git 桌面客户端"
 authors = ["ZGit Team"]
 license = "AGPL-3.0-only"
