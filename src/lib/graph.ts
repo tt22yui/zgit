@@ -215,23 +215,16 @@ const X_STEP = 13;
 const X_START = 9;
 
 /**
- * 曲线在节点圆里「藏」多深。
+ * 弯线落到泳道竖线上之后，还要竖直走多长才收笔。
  *
- * 旧实现把 merges 画到圆心、extra 从圆心出发。曲线在圆心处切线竖直，但只要有斜率，
- * 它离开圆的半径 `r` 处已经横向偏出去 1~2px —— 露在圆环外的第一段就是个小三角尖，
- * 看起来像节点的「毛刺」。现在把端点收进圆环内侧（`mid ± r`），曲线从圆的
- * 正上/正下方竖直冒出来，圆环盖住衔接处，肉眼看不到折角。
+ * 这一段**必须存在**：两条泳道隔开 13px 时，S 形在纵向上只有十来 px 可用，曲线
+ * 到端点前一直是斜的。斜着收笔会露出两处「毛刺」——
+ *   1. 收在圆环内侧：圆环在斜线中途把它切断，圆右侧留下一个三角尖；
+ *   2. 收在下一行的竖线顶端：斜线以 40° 撞上竖线，接点是个折角。
+ * 两端各留一小截竖直段（切线本来就是竖直的），斜的一段就落在竖线上，肉眼只看到
+ * 「竖直 → S → 竖直」，看不出接点。数值小到不影响观感，又能吃掉抗锯齿的半个像素。
  */
-const NODE_CLEAR = 3.7;
-
-/**
- * 弯线的控制点，按半行高的比例取。
- *
- * 旧值贴着端点（`mid - 7`）：两条泳道隔得远时，曲线在极短的一段里完成横向位移，
- * 拐出来是个折角。改成 0.62 / 0.38 之后两端切线都竖直，中间 24% 完成横移，才是顺的 S 形。
- */
-const CURVE_HEAD = 0.62;
-const CURVE_TAIL = 0.38;
+const CURVE_TAIL = 3;
 
 /** 泳道下标 → 横坐标。 */
 export function laneX(index: number): number {
@@ -311,15 +304,20 @@ export function graphGeometry(
   const prevOff = offChain(prevHash);
 
   /*
+   * 节点半径先算出来：弯线要贴着圆环收笔，几何必须知道圆有多大。
+   * （形态只编码「已推送 / 未推送 / 已丢弃」，选中只是半径 +1，见下方节点那一段。）
+   */
+  const compact = rowHeight < 28;
+  const r = selected ? (compact ? 4.4 : 5) : compact ? 3.5 : 4;
+
+  /*
    * 一条边只画一次 —— 否则同一条边会被「竖线 + 弯线」画两遍，露出半截多余的线头：
-   * 1. 本行收敛走的泳道（`merges.from`）：这条边由弯线表达，竖线画到中线就悬空了；
-   * 2. 本行被第二父边新建的泳道（`extra.to` 且本行之前不存在）：弯线已经从节点走到行底，
-   *    再补一根「中线→行底」的竖线，它的顶端会在弯线接点上方冒出一个小尖。
+   * 1. 上半段：本行收敛走的泳道（`merges.from`）由弯线表达，再画竖线会画到中线悬空；
+   * 2. 下半段：这一格**没有从上面延续下来的线**时（本行之前它是空的，或者它等的正是
+   *    本行的这个节点、已经收敛掉了），弯线负责把它接到下一行，再补一根「中线→行底」
+   *    的竖线，顶端就是一根悬空的平头短线，紧挨着节点冒出来。
    */
   const mergedAway = new Set(row.merges.map((merge) => merge.from));
-  const bornHere = new Set(
-    row.extra.filter((edge) => row.before[edge.to] == null).map((edge) => edge.to),
-  );
 
   row.before.forEach((hash, index) => {
     if (hash === null || mergedAway.has(index)) {
@@ -335,7 +333,13 @@ export function graphGeometry(
     });
   });
   row.after.forEach((hash, index) => {
-    if (hash === null || bornHere.has(index)) {
+    /*
+     * 「这一格有没有一条从上面贯下来的线」：只有节点自己那条泳道（节点 → 第一父），
+     * 或者本行之前就在等同一个提交的泳道（竖线原样穿过本行）。其余情况（本行新建 /
+     * 本行收敛）都由弯线表达，补竖线只会多出线头。
+     */
+    const continuous = index === row.lane || row.before[index] === hash;
+    if (hash === null || !continuous) {
       return;
     }
     lower.push({
@@ -347,14 +351,26 @@ export function graphGeometry(
       orphaned: selfOrphaned || orphaned(hash),
     });
   });
+  /*
+   * 收敛边（上方泳道 → 本节点）。
+   *
+   * 画法：从行首竖直下来 → S 形横移 → 在圆环外侧收成竖直 → 直线收进圆心（被圆盖住）。
+   * 收在圆心而不是圆环内侧：圆环边缘是弧，斜线在那儿被切断就会在圆右侧留下三角尖；
+   * 收进圆心后可见部分一律是竖直的，圆再盖住最后几 px，接点彻底看不出来。
+   */
   for (const merge of row.merges) {
     const from = laneX(merge.from);
     const to = laneX(merge.to);
-    // 终点收进圆环（`mid - NODE_CLEAR`），圆盖住衔接处，见 NODE_CLEAR 注释
-    const end = mid - NODE_CLEAR;
+    /* S 的终点：正好落在圆环边缘，再竖直进圆心 —— 可见部分全是竖直的，圆边切不出尖角 */
+    const bend = Math.max(mid - r, 2);
+    const dy = bend / 2;
     curves.push({
-      d: `M${from},0 C${from},${(end * CURVE_HEAD).toFixed(2)} ${to},${(end * CURVE_TAIL).toFixed(2)} ${to},${end.toFixed(2)}`,
-      color: color(merge.to),
+      d: `M${from},0 C${from},${dy.toFixed(2)} ${to},${(bend - dy).toFixed(2)} ${to},${bend.toFixed(2)} L${to},${mid}`,
+      /*
+       * 用**源泳道**的颜色：这条边从上面那条泳道的竖线接着往下走，同色才连得上。
+       * 用目标泳道的颜色会在行首凭空换色（绿线走到一半变蓝），看着像画错了。
+       */
+      color: color(merge.from),
       dim: selfDim || prevDim || selfOff || prevOff,
       orphaned: selfOrphaned || prevOrphaned,
     });
@@ -366,15 +382,18 @@ export function graphGeometry(
    * 悬空横线，而不是走向另一条泳道的曲线（原型数据里没有 merge 提交，所以没暴露）。
    * 现在改成 git 标准画法：从合并点向下、向外弯，落到目标泳道的**行底**（`y = ROW_HEIGHT`），
    * 与下一行该泳道的竖线严丝合缝地接上，视觉上不可能出现「悬空圆点 / 断头线」。
+   *
+   * 两端各留一截竖直：起点在圆环下沿（竖着离开圆，不从圆边斜着扎出来），
+   * 终点在行底上方 `CURVE_TAIL` px 处收成竖直，再接行底 —— 斜线不会以 40° 撞上下一行的竖线。
    */
   for (const extra of row.extra) {
     const from = laneX(extra.from);
     const to = laneX(extra.to);
-    // 起点从圆心往下挪到圆环内侧，避免斜着从圆边「扎」出来，见 NODE_CLEAR 注释
-    const start = mid + NODE_CLEAR;
-    const dy = (height - start) / 2;
+    const start = mid + r;
+    const bend = height - CURVE_TAIL;
+    const dy = Math.max((bend - start) / 2, 0.5);
     curves.push({
-      d: `M${from},${start.toFixed(2)} C${from},${(start + dy).toFixed(2)} ${to},${(height - dy).toFixed(2)} ${to},${height}`,
+      d: `M${from},${start.toFixed(2)} C${from},${(start + dy).toFixed(2)} ${to},${(bend - dy).toFixed(2)} ${to},${bend.toFixed(2)} L${to},${height}`,
       color: color(extra.to),
       /* 这条边的父提交就是 `after[to]`（extra 的作用正是把它放进那条泳道） */
       dim: selfDim || unpushed(row.after[extra.to]) || selfOff || offChain(row.after[extra.to]),
@@ -397,9 +416,9 @@ export function graphGeometry(
    *   - 实心会说「已推送、还在分支上」（最错）；
    *   - 空心会说「还没推送、等着推」（也不对，它们已经不在分支上了）。
    * 虚线是「这一圈不成立」的通用画法，且**优先于**空心：两者同时成立时按这一档画。
+   *
+   * 半径 `r` / `compact` 在上面就算好了：弯线要贴着圆环收笔，几何必须先知道圆多大。
    */
-  const compact = rowHeight < 28;
-  const r = selected ? (compact ? 4.4 : 5) : compact ? 3.5 : 4;
 
   return {
     width,

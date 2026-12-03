@@ -296,16 +296,22 @@ describe('graphGeometry · 合并边必须是「从合并点弯向右侧泳道�
       return;
     }
     /*
-     * 起点在圆环内侧（中线 + 3.7 = 18.7）、终点落在目标泳道的行底，才能与下一行竖线接上。
-     * 起点不再取圆心：曲线有斜率，从圆心出发时在圆的半径处已经偏出 1~2px，
-     * 露在圆外的第一段就是个小三角尖（毛刺）。收进圆环后由圆盖住衔接处。
+     * 起点落在圆环下沿（中线 + 半径 4 = 21）、终点落在目标泳道的行底，才能与下一行竖线接上。
+     * 起点不再取圆心、也不取圆环内侧：从圆心出发时曲线在半径处已经偏出 1~2px，露在圆外的
+     * 第一段是个小三角尖；收在圆环内侧又会被圆环弧边把斜线切断 —— 两种都长毛刺。
+     * 现在竖着离开圆环，圆盖住衔接处。
      */
-    // 34 行高：中线 17、圆环内侧 17 + 3.7 = 20.70、行底 34
-    expect(curve.d.startsWith(`M${from},20.70`)).toBe(true);
-    expect(curve.d.endsWith(`${to},34`)).toBe(true);
+    // 34 行高：中线 17、圆半径 4、圆环下沿 21、行底 34
+    expect(curve.d.startsWith(`M${from},21.00`)).toBe(true);
+    expect(curve.d.endsWith(`L${to},34`)).toBe(true);
     // 关键回归点：控制点不能全都压在中线上（那样画出来是直线，不是曲线）
     expect(curve.d).toContain('C');
     expect(curve.d).not.toBe(`M${from},17 C${from},17 ${to},17 ${to},17`);
+    /*
+     * 收笔必须留一截**竖直**段再落到行底：斜线直接撞在下一行的竖线上会留一个折角。
+     * `L to,bend` + `L to,34` 就是这截竖直段（弯线的 C 段在高处收完横移）。
+     */
+    expect(curve.d).toMatch(new RegExp(`^M${from},21\\.00 C.+ ${to},31\\.00 L${to},34$`));
   });
 
   it('第二父边的目标泳道不再补竖线：这条边整段只由弯线表达', () => {
@@ -356,6 +362,78 @@ describe('graphGeometry · 合并边必须是「从合并点弯向右侧泳道�
     const second = graphGeometry(rows[1] as never, false);
     expect(second.upper[0]?.x).toBe(second.node.cx);
     expect(second.lower[0]?.x).toBe(second.node.cx);
+  });
+});
+
+/* ==========================================================================
+   T6：MR 链的真实形状（每个 merge 的第二父就是上一行那个分支提交）
+   「泳道有毛刺」的两处真凶都在这个夹具里：
+     1. 收敛进来的那条泳道（1 号）在本行下半段被多画了一根竖线 → 悬空平头短线；
+     2. 收敛边的颜色取了目标泳道 → 线走到一半凭空换色。
+   ========================================================================== */
+const mergeChain: Commit[] = [
+  commit('mer0002', ['mer0001', 'fea0002'], 'Merge pull request #1244'),
+  commit('fea0002', ['mer0001'], 'chore: 预发布元数据'),
+  commit('mer0001', ['base000', 'fea0001'], 'Merge pull request #1243'),
+  commit('fea0001', ['base000'], 'chore: 上一批元数据'),
+  commit('base000', [], 'chore: 初始提交'),
+];
+
+describe('graphGeometry · MR 链上不出现悬空短线 / 半路换色（T6）', () => {
+  it('收敛后又被第二父复用的泳道：下半段不再补竖线', () => {
+    const rows = computeGraph(mergeChain);
+    const mergeRow = rows[2]; // mer0001：1 号泳道收敛过来，随后又被第二父 fea0001 占据
+    expect(mergeRow).toBeDefined();
+    if (mergeRow === undefined) {
+      return;
+    }
+    expect(mergeRow.merges).toEqual([{ from: 1, to: 0 }]);
+    expect(mergeRow.extra).toEqual([{ from: 0, to: 1 }]);
+    /* 关键：before[1] 等于本行的提交（它是收敛来的），不是「从上面贯下来的线」 */
+    expect(mergeRow.before[1]).toBe(mergeRow.commit.hash);
+
+    const geometry = graphGeometry(mergeRow, false);
+    /*
+     * 旧实现只看「本行之前这一格是不是空」，于是这里补了一根 (中线 → 行底) 的竖线，
+     * 顶端平头悬在节点右侧 —— 正是截图里那截多余的绿线头。
+     */
+    expect(geometry.lower.filter((line) => line.x === laneX(1))).toHaveLength(0);
+    // 节点自己那条泳道照旧要有下半段，否则节点变悬空圆点
+    expect(geometry.lower.filter((line) => line.x === laneX(0))).toHaveLength(1);
+    // 而 1 号泳道与下一行的连接由弯线承担
+    expect(geometry.curves.some((curve) => curve.d.endsWith(`L${laneX(1)},34`))).toBe(true);
+  });
+
+  it('收敛边用源泳道的颜色：绿线不会走到一半变蓝', () => {
+    const rows = computeGraph(mergeChain);
+    const mergeRow = rows[2];
+    expect(mergeRow).toBeDefined();
+    if (mergeRow === undefined) {
+      return;
+    }
+    const geometry = graphGeometry(mergeRow, false);
+    const converge = geometry.curves.find((curve) => curve.d.startsWith(`M${laneX(1)},0`));
+    expect(converge).toBeDefined();
+    /* 上面那条竖线是 1 号泳道（绿），弯线必须同色才接得上 */
+    expect(converge?.color).toBe(laneColor(1));
+    /* 而 extra（节点 → 第二父）用目标泳道色，下一行接的也是那条泳道 */
+    const extra = geometry.curves.find((curve) => curve.d.startsWith(`M${laneX(0)},`));
+    expect(extra?.color).toBe(laneColor(1));
+  });
+
+  it('收敛边收笔落在圆环边缘，再竖直进圆心（不留三角尖）', () => {
+    const rows = computeGraph(mergeChain);
+    const mergeRow = rows[2];
+    expect(mergeRow).toBeDefined();
+    if (mergeRow === undefined) {
+      return;
+    }
+    const geometry = graphGeometry(mergeRow, false);
+    const converge = geometry.curves.find((curve) => curve.d.startsWith(`M${laneX(1)},0`));
+    expect(converge).toBeDefined();
+    // 34 行高、未选中 r=4 → S 收在圆环边缘 17 - 4 = 13，再竖直落到圆心 17
+    expect(converge?.d.endsWith(`L${laneX(0)},17`)).toBe(true);
+    expect(converge?.d).toContain(`${laneX(0)},13.00 L${laneX(0)},17`);
   });
 });
 
