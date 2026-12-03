@@ -1157,10 +1157,21 @@ input, textarea {
   display: flex;
   min-height: 0;
 }
-
+/*
+ * 三栏的宽度来源（v0.4.0）：**只认 `.body` 上的两个变量**。
+ *
+ * `--side-w` / `--detail-w` 由 `App` 在用户拖宽过之后内联写上去；没写就落到这里的
+ * 出厂值，窄屏断点再按视口把它们改小（见文件末尾的 ≤1280 / ≤1000 / ≤820 三段）。
+ * 为什么必须走变量而不是直接写 `width`：内联样式**赢不过**媒体查询里的同名规则
+ * （同特异性下内联赢，但断点写在后面、作用在同一个元素时两者会打架），
+ * 变量只有一处赋值点，内联赢、断点兜底，不会出现「拖过的宽度在窄屏上被静默改掉」。
+ */
 .sidebar {
-  width: 220px;
-  flex: 0 0 220px;
+  width: var(--side-w, 220px);
+  flex: 0 0 var(--side-w, 220px);
+  /* 窄屏安全网：拖过的绝对值也不许超过视口的三分之一（其余交给 D 区） */
+  max-width: 34vw;
+  min-width: 0;
   background: var(--bg-sub);
   border-right: 1px solid var(--border);
   display: flex;
@@ -2554,14 +2565,55 @@ input, textarea {
 
 /* ============ 详情栏 ============ */
 .detail {
-  width: 400px;
-  flex: 0 0 400px;
+  width: var(--detail-w, 400px);
+  flex: 0 0 var(--detail-w, 400px);
+  /* 同侧栏：拖过的绝对值也不许吃掉半屏（窄屏靠断点压，这里只兜极端的拖大） */
+  max-width: 48vw;
+  min-width: 0;
   border-left: 1px solid var(--border);
   background: var(--bg-sub);
   display: flex;
   flex-direction: column;
   min-height: 0;
 }
+/*
+ * 三栏之间的分隔把手（v0.4.0）。
+ *
+ * 10px 热区 + 负外边距：布局宽度净增 0（左右各 -5），视觉上正好压在两侧面板的
+ * 1px 边框上 —— 于是静止时看不出任何变化（那条线还是原来的 `--border`），
+ * 只有悬停 / 拖动时才变成 `--accent`。与历史列表的列宽把手（`.col-res`）同一套
+ * 手感：10px 热区比 1px 线好点得多，又不会在两个面板之间插进一条「看着像分隔条
+ * 其实是控件」的东西。
+ *
+ * `z-index: 3` + `position: relative`：把热区提到两侧面板的背景之上，
+ * 否则 `.sidebar` / `.detail` 的底色（它们有背景）会盖住热区，鼠标压不到。
+ */
+.pane-res {
+  position: relative;
+  z-index: 3;
+  flex: none;
+  width: 10px;
+  margin: 0 -5px;
+  cursor: col-resize;
+  /*
+   * 键盘焦点环由全局 `[tabindex]:focus-visible`（2px `--ring`）承担；这里内收 2px，
+   * 否则会把左右两侧各 3px 画到面板上，看着像多了一条竖边（同标签条那条修复）。
+   */
+  outline-offset: -2px;
+}
+.pane-res::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: calc(50% - 0.5px);
+  width: 1px;
+  background: transparent;
+  transition: background var(--dur-fast) var(--ease);
+}
+.pane-res:hover::after,
+.pane-res.is-drag::after { background: var(--accent); }
+body.is-pane-resizing { cursor: col-resize; user-select: none; }
 
 .detail-empty {
   flex: 1 1 auto;
@@ -3686,8 +3738,9 @@ input, textarea {
 
 /* 窄屏适配 */
 @media (max-width: 1280px) {
-  .detail { width: 340px; flex-basis: 340px; }
-  .sidebar { width: 196px; flex-basis: 196px; }
+  /* 断点只改**变量**，面板规则不再写 width（见 `.sidebar` 上方那段说明）。
+     内联的变量（用户拖过）优先级更高，断点自然让位。 */
+  .body { --side-w: 196px; --detail-w: 340px; }
   /* 这里原本还有两句历史列表的窄屏规则（3 列模板 `... 70px` + `.hist-row .author
      { display: none }`），已删除 —— 不是为了整洁，是因为它们**会害人**：
      - 两句都早被后面 v0.3 的窄屏规则整段覆盖（3 列模板被 4 列模板压住；
@@ -4572,8 +4625,7 @@ body.diff-win .diff-win-bar {
    ============================================================ */
 @media (max-width: 1000px) {
   .app { min-width: 0; }
-  .sidebar { width: 180px; flex-basis: 180px; }
-  .detail { width: 300px; flex-basis: 300px; }
+  .body { --side-w: 180px; --detail-w: 300px; }
   .panel { min-width: 260px; }
   .toolbar { gap: 8px; }
   .cmd-label { display: none; }
@@ -4581,8 +4633,7 @@ body.diff-win .diff-win-bar {
 
 /* 更极端（<820px，接近 floor）：进一步压侧栏，保证中间列表还能读 */
 @media (max-width: 820px) {
-  .sidebar { width: 152px; flex-basis: 152px; }
-  .detail { width: 260px; flex-basis: 260px; }
+  .body { --side-w: 152px; --detail-w: 260px; }
   .panel { min-width: 240px; }
 }
 

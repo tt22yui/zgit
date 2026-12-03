@@ -14,7 +14,7 @@
  * 盖住标题栏以下的整块区域。它走**覆盖层**而不是条件渲染 —— 交接时界面已经在下面挂好，
  * 启动层 160ms 淡出（`useSplashGate`），不是「先卸载再挂载」的硬切。
  */
-import { useEffect, useRef, type ReactElement, type ReactNode } from 'react';
+import { useEffect, useRef, type CSSProperties, type ReactElement, type ReactNode } from 'react';
 
 import { ChangeList } from './components/ChangeList';
 import { ConflictView } from './components/ConflictView';
@@ -34,6 +34,7 @@ import { Toolbar } from './components/Toolbar';
 import { TooltipLayer } from './components/Tooltip';
 import { useCrossWindowPrefs } from './hooks/useCrossWindowPrefs';
 import { useFocusRefresh } from './hooks/useFocusRefresh';
+import { usePaneResize } from './hooks/usePaneResize';
 import { useShortcuts } from './hooks/useShortcuts';
 import { useWindowDrag } from './hooks/useWindowDrag';
 import { useWindowMaxAttr } from './hooks/useWindowMaxAttr';
@@ -51,6 +52,14 @@ export default function App(): ReactElement {
    * 冒泡到根就够，判定规则收敛在 `useWindowDrag` 一处，不会漏面板。
    */
   const windowDrag = useWindowDrag();
+  /**
+   * 左右两块面板的拖动改宽（v0.4.0）。
+   *
+   * 宽度以 CSS 变量的形式写在 `.body` 上（`--side-w` / `--detail-w`）：
+   * 面板自己的 `width` / `flex-basis` 在样式表里读这两个变量，没内联就落到
+   * 出厂值 + 窄屏断点 —— 于是「拖宽」与「响应式」只有一处真相，不会互相覆盖。
+   */
+  const paneResize = usePaneResize();
   // 最大化 → `data-window-max="1"` → 外壳去掉圆角（透明窗口最大化时四角否则会漏桌面）
   useWindowMaxAttr();
   const env = useAppStore((state) => state.env);
@@ -210,15 +219,53 @@ export default function App(): ReactElement {
       </>
     );
   } else {
+    /*
+     * 三栏之间插两条**分隔把手**（v0.4.0）：左右两块面板可拖动改宽，
+     * 中间 D 区永远吃剩余宽度。把手是 `.body` 的直接子节点、宽度靠负外边距
+     * 抵消，所以不改变任何一栏的布局宽度（见 styles.css `.pane-res`）。
+     */
+    const paneStyle = {
+      ...(paneResize.widths.sidebar === null ? null : { '--side-w': `${paneResize.widths.sidebar}px` }),
+      ...(paneResize.widths.detail === null ? null : { '--detail-w': `${paneResize.widths.detail}px` }),
+    } as CSSProperties;
+    const resizer = (pane: 'sidebar' | 'detail'): ReactElement => (
+      <div
+        className={`pane-res${paneResize.dragging === pane ? ' is-drag' : ''}`}
+        data-pane={pane}
+        role="separator"
+        aria-orientation="vertical"
+        aria-label={pane === 'sidebar' ? '拖动调整左侧栏宽度' : '拖动调整详情面板宽度'}
+        tabIndex={0}
+        onPointerDown={(event) => {
+          /*
+           * 只在主键按下时开始拖：右键是菜单、中键是滚动 —— 都不该改布局。
+           * 也不 `preventDefault`：让浏览器自己处理焦点，键盘用户按 Tab 到把手后
+           * 直接用 ←/→（见 `onKeyDown`）。
+           */
+          if (event.button !== 0) {
+            return;
+          }
+          paneResize.onPointerDown(pane, event);
+        }}
+        onDoubleClick={() => {
+          paneResize.onDoubleClick(pane);
+        }}
+        onKeyDown={(event) => {
+          paneResize.onKeyDown(pane, event);
+        }}
+      />
+    );
     content = (
       <>
         <Toolbar />
-        <main className="body">
+        <main className="body" style={paneStyle}>
           <Sidebar />
+          {resizer('sidebar')}
           <section className="panel" data-region="D">
             <PanelHead />
             {view === 'history' ? <HistoryList /> : <ChangeList />}
           </section>
+          {resizer('detail')}
           <DetailPanel />
         </main>
         <StatusBar />

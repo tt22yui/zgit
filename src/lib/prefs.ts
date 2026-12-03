@@ -120,6 +120,15 @@ export interface UiPrefs {
    * 夹取规则 —— 读取和写入口径一致，才不会出现「设置里能选、重启又变回去」。
    */
   recentLimit: number;
+  /**
+   * 左侧栏宽度（v0.4.0，拖动改宽）。
+   *
+   * `undefined` = 用户没拖过，走 CSS 出厂值（220 / 窄屏 196·180·152）。
+   * 一旦拖过就记住绝对值 —— 这是「我就要这么宽」，比跟着断点走更符合预期。
+   */
+  sidebarW?: number;
+  /** 右侧详情面板宽度（同上；出厂 400 / 窄屏 340·300·260）。 */
+  detailW?: number;
 }
 
 /** 两个分区各自的排序方式。 */
@@ -127,6 +136,83 @@ export interface SortPrefs {
   tags: SortMode;
   /** 这里的「名称」是贮藏消息的首行 */
   stash: SortMode;
+}
+
+/* ==================== 侧栏 / 详情面板宽度（拖动改宽，v0.4.0） ==================== */
+
+/**
+ * 可以拖动改宽的两块面板。
+ *
+ * 只有这两块：中间 D 区永远吃剩余宽度（它是列表 + 详情的主要阅读区，定宽没有意义）。
+ */
+export type ResizablePane = 'sidebar' | 'detail';
+
+/**
+ * 面板最小宽度。
+ *
+ * `sidebar` 148：比出厂 220 窄 72，仍装得下「泳道 40 + 名字 + 徽标」三段的行；
+ * `detail` 240：`d-meta` 那两列（56px 标签 + 内容）加起来的最小可用宽度。
+ * 窄屏媒体查询里给的是 152 / 260 —— 那是**出厂值**，不是下限，所以下限再低一档。
+ */
+export const PANE_MIN = { sidebar: 148, detail: 240 } as const;
+
+/**
+ * 面板最大宽度。
+ *
+ * 不设上限的话，拖到 1200px 会把中间的列表挤成一条 —— 用户很难自己拖回来
+ * （把手就在边缘，看不见中间还剩多少）。360 / 640 是「再多也没有信息量」的位置：
+ * 侧栏一行的内容是「图标 + 分支名 + 徽标」，详情是「提交信息 + 文件清单」。
+ */
+export const PANE_MAX = { sidebar: 360, detail: 640 } as const;
+
+/** 中间 D 区的最小宽度：拖动时给它留够，别让列表被两侧压成一条。 */
+export const PANEL_MIN = 240;
+
+/**
+ * 把手与边距的固定开销（两个 10px 热区的一半 + 一点余量）。
+ *
+ * 拖动时算可用宽度要扣掉它，否则「刚好拖到头」时中间那一栏还会差几个像素。
+ */
+const PANE_RESERVE = 16;
+
+/**
+ * 把「想拖到的宽度」钳进合法范围（纯函数，可直接单测）。
+ *
+ * 三重约束，取最紧的那个：
+ * 1. 面板自己的 `PANE_MIN` / `PANE_MAX`；
+ * 2. **视口预算**：`视口宽 - 另一块面板 - PANEL_MIN - 固定开销` —— 窗口只有 1000px 时
+ *    右侧详情不该还占 640；
+ * 3. 预算是负的（窗口极窄）时退回 `PANE_MIN`，至少保证拖出来的值是个正数。
+ *
+ * @param pane 哪块面板
+ * @param raw 期望宽度（起始宽度 + 位移）
+ * @param viewportW 视口宽度（`window.innerWidth`）
+ * @param otherW 另一块面板的实测宽度（`null` = 没渲染，按 0 算）
+ */
+export function clampPaneWidth(
+  pane: ResizablePane,
+  raw: number,
+  viewportW: number,
+  otherW: number | null,
+): number {
+  const budget = viewportW - (otherW ?? 0) - PANEL_MIN - PANE_RESERVE;
+  const max = Math.max(PANE_MIN[pane], Math.min(PANE_MAX[pane], budget));
+  return Math.round(Math.min(max, Math.max(PANE_MIN[pane], raw)));
+}
+
+/**
+ * 从原始 prefs 里取面板宽度。
+ *
+ * 非法值（缺失 / 非数字 / 负数 / 超出硬上限）一律当成 `undefined` = 「用户没拖过」，
+ * 走 CSS 的出厂值（含窄屏媒体查询）—— 这比钳到一个莫名的数字更符合直觉：
+ * 手改坏了 prefs 的人应该看到默认界面，而不是「窄了一条缝的侧栏」。
+ */
+function pickPaneWidth(value: unknown, pane: ResizablePane): number | undefined {
+  const num = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(num) || num < PANE_MIN[pane] || num > PANE_MAX[pane]) {
+    return undefined;
+  }
+  return Math.round(num);
 }
 
 /** 权威键（唯一允许写的地方就是本模块）。 */
@@ -352,6 +438,9 @@ export function sanitizePrefs(raw: unknown, platform: Platform = PLATFORM): UiPr
      * 免得「载入时夹一次、保存时夹一次」两套逻辑各自漂移。
      */
     recentLimit: clampRecentLimit(source['recentLimit']),
+    // 面板宽度：非法值 → undefined（走 CSS 出厂值），见 `pickPaneWidth`
+    sidebarW: pickPaneWidth(source['sidebarW'], 'sidebar'),
+    detailW: pickPaneWidth(source['detailW'], 'detail'),
   };
 }
 

@@ -13,8 +13,11 @@ import {
   COL_DEFAULT,
   DEFAULT_PREFS,
   META_COL_W,
+  PANE_MAX,
+  PANE_MIN,
   PREF_KEY,
   THEME_MIRROR_KEY,
+  clampPaneWidth,
   applyPrefsToDom,
   cloneDefaults,
   loadUiPrefs,
@@ -471,5 +474,55 @@ describe('subscribeCrossWindowPrefs（v0.7 跨窗口）', () => {
     fireStorage(null);
     unsubscribe();
     expect(calls).toBe(1);
+  });
+});
+
+/**
+ * 侧栏 / 详情面板宽度（v0.4.0 拖动改宽）。
+ *
+ * 两条口径写死在这里，因为它们是**跨模块**的约定：
+ * 1. 越界 / 非法值一律不落 `undefined` 以外的值 —— 读到坏数据应当看到默认界面，
+ *    而不是「窄成一条缝的侧栏」（`pickPaneWidth`）；
+ * 2. 拖动时的钳制是纯函数 `clampPaneWidth`：面板上限、视口预算、最小值三重取最紧，
+ *    这里直接验算，不依赖 DOM。
+ */
+describe('面板宽度（v0.4.0）', () => {
+  it('缺字段 → undefined（走 CSS 出厂值，含窄屏断点）', () => {
+    const prefs = sanitizePrefs({ v: 1 });
+    expect(prefs.sidebarW).toBeUndefined();
+    expect(prefs.detailW).toBeUndefined();
+  });
+
+  it('合法值原样保留（四舍五入到整数）', () => {
+    const prefs = sanitizePrefs({ v: 1, sidebarW: 260.4, detailW: 512 });
+    expect(prefs.sidebarW).toBe(260);
+    expect(prefs.detailW).toBe(512);
+  });
+
+  it('越界 / 负数 / 非数字 / 字符串垃圾 → 丢掉这条偏好，不当成 0', () => {
+    for (const bad of [120, 999, -5, 0, 'abc', null, {}]) {
+      const prefs = sanitizePrefs({ v: 1, sidebarW: bad, detailW: bad });
+      expect(prefs.sidebarW, `sidebarW=${String(bad)}`).toBeUndefined();
+      expect(prefs.detailW, `detailW=${String(bad)}`).toBeUndefined();
+    }
+  });
+
+  it('clampPaneWidth：不小于最小值、不大于面板上限', () => {
+    expect(clampPaneWidth('sidebar', 10, 1600, 400)).toBe(PANE_MIN.sidebar);
+    expect(clampPaneWidth('sidebar', 9999, 1600, 400)).toBe(PANE_MAX.sidebar);
+    expect(clampPaneWidth('sidebar', 240, 1600, 400)).toBe(240);
+  });
+
+  it('clampPaneWidth：窗口窄时按**视口预算**收窄（另一块面板要算进去）', () => {
+    // 1000 - 300(详情) - 240(D 区) - 16 = 444 → 仍大于 sidebar 上限 360
+    expect(clampPaneWidth('sidebar', 9999, 1000, 300)).toBe(PANE_MAX.sidebar);
+    // 700 - 260(详情) - 240 - 16 = 184 → 预算压过上限
+    expect(clampPaneWidth('sidebar', 9999, 700, 260)).toBe(184);
+    // 极端：预算为负 → 退回最小值，绝不返回负数
+    expect(clampPaneWidth('detail', 9999, 500, 300)).toBe(PANE_MIN.detail);
+  });
+
+  it('clampPaneWidth 的浮点位移落到整数（拖动手感里不能有半像素宽度）', () => {
+    expect(clampPaneWidth('detail', 401.6, 1600, 220)).toBe(402);
   });
 });
