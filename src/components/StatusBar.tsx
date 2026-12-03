@@ -104,7 +104,12 @@ export function StatusBar(): ReactElement {
     <footer className="statusbar" data-region="F">
       <span
         className={`sb-item ${detached ? 'warn' : ''}`}
-        {...tip(detached ? '游离 HEAD（R-4）：当前不在任何分支上' : '')}
+        /*
+         * 非游离时气泡给**完整分支名**：这一格在样式里封了顶（260px + 省略号，
+         * 见 `.statusbar .sb-item b`），名字特别长时会被截断 —— 没有气泡就没有
+         * 任何办法读到全名。游离态那句话保持原样（R-4 的说明更要紧）。
+         */
+        {...tip(detached ? '游离 HEAD（R-4）：当前不在任何分支上' : { title: '当前分支', desc: current?.name ?? '' })}
       >
         <IconBranch className="branch-ico" />
         <b>{detached ? 'HEAD（游离）' : current?.name ?? '—'}</b>

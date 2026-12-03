@@ -3271,7 +3271,20 @@ input, textarea {
 }
 .statusbar .sb-item { display: inline-flex; align-items: center; gap: 5px; }
 .statusbar .sb-item svg { width: 12px; height: 12px; }
-.statusbar .sb-item b { color: var(--text-2); font-weight: 600; }
+.statusbar .sb-item b {
+  color: var(--text-2);
+  font-weight: 600;
+  /*
+   * 分支名可以很长（2026-12-03）：这颗 `<b>` 是状态栏里唯一的用户数据。
+   * 不封顶的话，一个 60 字的分支名会把 `.right`（后台更新 / 版本号）整排挤出窗口 ——
+   * 状态栏没有 `overflow`，挤出就是被窗口裁掉，右侧那些状态直接看不见了。
+   * 封顶 + 省略号：名字截断是小事，右侧状态不该跟着消失。
+   */
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .statusbar .right { margin-left: auto; display: flex; gap: 12px; }
 /* 语义色统一走 token：写死 #2fbf87 时浅色主题下只有 ~1.9:1（浅底 + 亮绿） */
 .statusbar .ok { color: var(--add); }
@@ -3363,7 +3376,26 @@ input, textarea {
   flex: none;
   color: var(--text-2);
 }
-.menu-item .mi-main { flex: 1 1 auto; min-width: 0; }
+/*
+ * 菜单项的主行（2026-12-03）：**必须能省略**。
+ *
+ * 它装的是用户数据：检出菜单的分支名、右键菜单的「删除标签 xxx…」、切换仓库的
+ * 仓库名、分组名。这些名字是一整串没有空格的「不可断词」，原来这条只写了
+ * `flex: 1 1 auto; min-width: 0` —— 那个 `min-width: 0` 只能让**盒子**缩，
+ * 字照样按原宽画出去：定宽菜单（`.menu-switch` 250 / `.menu-branch` 240 /
+ * `.menu-select`）里的长名字于是直接溢出圆角面板，`.menu-select` 还会多出一条横向滚动条。
+ *
+ * 为什么不是换行：菜单行高是固定的 30 上下，折行会把整张菜单抖成参差的；
+ * `.menu-grp .mg-name` / `.menu-branch .mi-main` 早就是「单行 + 省略号」，
+ * 这条只是把同一个处理提到基类，三处作用域各自再写一遍的日子结束。
+ */
+.menu-item .mi-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 /*
  * 行首色标（v0.1.0，目前只给「移动到分组」）：9px 圆角小方块，颜色 = 分组色。
  *
@@ -3435,6 +3467,16 @@ input, textarea {
   font-size: var(--fs-md);
   animation: toastIn var(--dur) var(--ease-out);
   max-width: 520px;
+  /*
+   * 气泡里会带用户数据（2026-12-03）：`已移除「<组名>」`、`errorText(...)` 里的
+   * git 报错原文、路径与远端地址。这些都是一整串「不可断词」，不写这条的话：
+   * 盒子被 `max-width` 限住、字不换行 → 文字整条溢出胶囊，画到背景外面。
+   *
+   * 用 `anywhere` 而不是 `break-word`：胶囊是 flex 行，标题与 `.sub` 都是 flex 项
+   * （`min-width: auto` = min-content），只有 `anywhere` 参与最小内容宽度计算，
+   * 两项才真的会缩到可用宽度里折行 —— 同 `.del-sum` / `.tag-opt-t` 那两处。
+   */
+  overflow-wrap: anywhere;
 }
 .toast.out { animation: toastOut var(--dur-fast) ease-in forwards; }
 .toast svg { width: 14px; height: 14px; flex: none; }
