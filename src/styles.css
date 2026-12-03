@@ -8194,7 +8194,20 @@ select:focus-visible,
 .tip {
   position: fixed;
   z-index: 190;
+  /*
+   * 宽度上限（2026-12-03）。原来只有 `max-width: 300px`：盒子被限住了，但 ref / 分支 /
+   * tag 名是一整串带下划线、没有空格的「不可断词」，字不会换行 —— 名字整条溢出气泡，
+   * 后半截画到气泡外面的画布上，看着就是「tooltip 显示不全」。现在配
+   * `overflow-wrap: break-word`（见下）让它在 300px 内折行。
+   *
+   * 宽度本身仍交给 shrink-to-fit（**不写 `width`**：`max-content` 被 histAlign 那条
+   * 契约全局禁掉，docs/04 的 553px 错位就是它）。折行后高度会变，但不会量错：
+   * `TooltipLayer` 量完宽高后会把 `left` 夹进窗口（`innerWidth - width - GAP`），
+   * 所以真正落位时的可用宽度恒 ≥ 量到的宽度，宽度与行数都不会再变。
+   * 第二条 `min()` 只是给窄窗口留 8px 缝（旧 WebView2 不认就退回 300px）。
+   */
   max-width: 300px;
+  max-width: min(300px, calc(100vw - 16px));
   padding: 7px 10px;
   border-radius: var(--r);
   border: 1px solid var(--border-strong);
@@ -8202,6 +8215,13 @@ select:focus-visible,
   color: var(--text);
   font-size: var(--fs-sm);
   line-height: 1.45;
+  /*
+   * 长名字必须能断：ref 名 / tag 名 / 路径都是一整串「不可断词」（下划线、点不产生
+   * 断点，名字里也根本没有空格）。`break-word` 只在**一行放不下**时才在词内找断点，
+   * 平时断行位置不变 —— 不要换成 `break-all`，那会把正常句子也切碎。
+   * 写在这里而不是 `.ti-t`：`overflow-wrap` 可继承，三段（title / desc / cmd）一起治。
+   */
+  overflow-wrap: break-word;
   /* 气泡永远不该拦住鼠标：触发元素就在它下面，拦住会导致 mouseleave 不触发、气泡闪个不停 */
   pointer-events: none;
   box-shadow: var(--shadow);
