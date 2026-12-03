@@ -3,6 +3,7 @@
  *
  * | 菜单项 | 落地方式 | 说明 |
  * |---|---|---|
+ * | 复制提交日志 | `get_commit_detail` → `copyText` | 格式同 `git show -s`（v0.4.0；只读，不随 busy 禁用） |
  * | 创建分支… | `overlay: newBranchAt` | 以这个提交为基点建分支并切过去 |
  * | 创建标签… | `overlay: newTag` | 轻量标签，名字在这里输入 |
  * | 创建补丁… | `pickFolder` → `create_patch` | 选目录后立刻导出，不再弹第二个框 |
@@ -21,7 +22,10 @@
  */
 import type { ReactElement } from 'react';
 
+import { copyText } from '../lib/clipboard';
+import { formatCommitLog } from '../lib/commitLog';
 import { pickFolder } from '../lib/folder';
+import { getCommitDetail } from '../lib/ipc';
 import { isBusyFor, isHeadCommit, useAppStore } from '../store';
 import { FloatingMenu, withGroups, type MenuItem } from './FloatingMenu';
 
@@ -83,6 +87,14 @@ export function CommitContextMenu({ x, y, hash, onClose }: CommitContextMenuProp
   const items: MenuItem[] = [
     { key: 'head', label: header, group: true },
     ...withGroups([
+      /* 组〇：只读的「拿走一份」（v0.4.0）—— 不改任何东西，所以**不随 busy 禁用** */
+      [
+        {
+          key: 'copy-log',
+          label: '复制提交日志',
+          title: '复制 hash / 作者 / 时间 / 说明，格式同 git show -s',
+        },
+      ],
       /* 组一：在这个提交上「新建东西」（不改历史） */
       [
         { key: 'new-branch', label: '创建分支…', disabled: busyHere, title: '以这个提交为基点建一个分支，并立即切过去' },
@@ -158,6 +170,35 @@ export function CommitContextMenu({ x, y, hash, onClose }: CommitContextMenuProp
       onPick={(key) => {
         onClose();
         switch (key) {
+          case 'copy-log':
+            /*
+             * 正文只在详情接口里（列表的 `%s` 只有首行），所以要真发一次请求。
+             * 用户是**显式点了菜单**才发起的，不是后台轮询 —— 一次 `git show` 完全可以接受。
+             * 拿不到详情（刚被 gc / 网络盘掉线）时退回列表里的首行：能复制一条消息，
+             * 比让菜单项无声失败强。
+             */
+            void (async () => {
+              const path = repo?.path ?? '';
+              let body = '';
+              if (path !== '') {
+                try {
+                  body = (await getCommitDetail(path, hash)).body;
+                } catch {
+                  body = '';
+                }
+              }
+              if (commit === null) {
+                useAppStore.getState().pushToast('warn', '复制失败', '这条提交不在当前列表里');
+                return;
+              }
+              const ok = await copyText(formatCommitLog(commit, body));
+              if (ok) {
+                useAppStore.getState().pushToast('info', '已复制提交日志', `${short} · ${commit.msg}`);
+              } else {
+                useAppStore.getState().pushToast('warn', '复制失败', '剪贴板被占用，选中文字手动复制吧');
+              }
+            })();
+            return;
           case 'new-branch':
             setOverlay({ kind: 'newBranchAt', base: hash });
             return;

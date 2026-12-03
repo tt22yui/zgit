@@ -86,7 +86,7 @@ beforeEach(() => {
 });
 
 describe('CommitContextMenu · 菜单项与禁用状态', () => {
-  it('右键行会选中该行并列出 11 项', async () => {
+  it('右键行会选中该行并列出 12 项（含 v0.4.0 的复制提交日志）', async () => {
     const { container } = await open();
     contextRow(container);
 
@@ -96,6 +96,7 @@ describe('CommitContextMenu · 菜单项与禁用状态', () => {
     expect(screen.getByText(/^提交 9b43b16 · /)).toBeInTheDocument();
 
     for (const label of [
+      '复制提交日志',
       '创建分支…',
       '创建标签…',
       '创建补丁…',
@@ -137,7 +138,7 @@ describe('CommitContextMenu · 分组分割线', () => {
    * v0.3.17（计划第 8 条）：三组的边界重新划过 —— 「检出提交…」从组二挪到组三
    * （它不改写提交，只是把工作区挪过去），分隔线位置随之变化。
    */
-  it('两条分割线：一条在组二（回滚）前，一条在组三（检出）前', async () => {
+  it('三条分割线：组〇（复制）→ 组一 → 组二 → 组三', async () => {
     const { container } = await open();
     contextRow(container);
 
@@ -146,13 +147,16 @@ describe('CommitContextMenu · 分组分割线', () => {
     const node = menu as HTMLElement;
 
     const seps = [...node.querySelectorAll('.menu-sep')];
-    expect(seps).toHaveLength(2);
+    // v0.4.0：「复制提交日志」自成一组（只读、不随 busy 禁用），所以多出一条线
+    expect(seps).toHaveLength(3);
     expect(seps.every((sep) => sep.getAttribute('role') === 'separator')).toBe(true);
 
     const children = [...node.children];
-    const first = children.indexOf(seps[0] as Element);
-    const second = children.indexOf(seps[1] as Element);
+    const [zero = -1, first = -1, second = -1] = [0, 1, 2].map((index) => children.indexOf(seps[index] as Element));
 
+    // 组〇（复制）→ 分割线 → 组一（新建东西）
+    expect(children[zero - 1]?.textContent).toBe('复制提交日志');
+    expect(children[zero + 1]?.textContent).toBe('创建分支…');
     // 组一（新建东西）→ 分割线 → 组二（改写当前分支）
     expect(children[first - 1]?.textContent).toBe('创建补丁…');
     expect(children[first + 1]?.textContent).toBe('回滚此提交…');
@@ -160,16 +164,16 @@ describe('CommitContextMenu · 分组分割线', () => {
     expect(children[second - 1]?.textContent).toBe('压缩提交');
     expect(children[second + 1]?.textContent).toBe('检出提交…');
 
-    // 头部信息行与组一之间不加分割线（按同类客户端布局）
+    // 头部信息行与组〇之间不加分割线（按同类客户端布局）
     expect(children[0]?.classList.contains('mb-group')).toBe(true);
-    expect(children[1]?.textContent).toBe('创建分支…');
+    expect(children[1]?.textContent).toBe('复制提交日志');
 
     // 首尾都不是分割线（`withGroups` 不画多余的线）
     expect(children.at(-1)?.textContent).toBe('变基…');
     expect(seps.some((sep) => children.indexOf(sep) === 0)).toBe(false);
 
-    // 分割线不是 button：可点项仍然是 11 个
-    expect(node.querySelectorAll('.menu-item')).toHaveLength(11);
+    // 分割线不是 button：可点项仍然是 12 个（11 + 复制提交日志）
+    expect(node.querySelectorAll('.menu-item')).toHaveLength(12);
   });
 });
 
@@ -395,5 +399,50 @@ describe('CommitContextMenu · 虚拟滚动路径（> 500 行）', () => {
       }
       delete (HTMLElement.prototype as unknown as Record<string, unknown>)['offsetHeight'];
     }
+  });
+});
+
+describe('CommitContextMenu · 复制提交日志（v0.4.0）', () => {
+  it('点菜单 → 剪贴板拿到 git show -s 形状的文本（含正文、按提交自带时区）', async () => {
+    const writeText = vi.fn(async (_text: string) => undefined);
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    });
+
+    // `commitBody` 是假后端给 `get_commit_detail` 的正文
+    const { container } = await open({ commitBody: '第一段说明\n\n第二段说明' });
+    contextRow(container);
+    await userEvent.click(screen.getByText('复制提交日志'));
+
+    await waitFor(() => {
+      expect(writeText).toHaveBeenCalledTimes(1);
+    });
+    const text = writeText.mock.calls[0]?.[0] ?? '';
+    expect(text.startsWith('commit 9b43b16aa\n')).toBe(true);
+    expect(text).toContain('Author: tianlan <tianlan@example.com>');
+    // 时区保持 `+0800`（不转本地、不丢秒）
+    expect(text).toContain('Date:   2026-10-26 19:43:00 +0800');
+    // 首行与正文都缩进 4 格，段落之间保留空行
+    expect(text).toContain('\n\n    feat: ZGit 一期原型（可交互 HTML）\n\n    第一段说明\n\n    第二段说明');
+    // 结尾不留空行（粘进聊天框会多一个空泡）
+    expect(text.endsWith('第二段说明')).toBe(true);
+  });
+
+  it('复制成功给提示；剪贴板失败时提示手动复制', async () => {
+    const writeText = vi.fn(async (_text: string) => {
+      throw new Error('denied');
+    });
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    // execCommand 兜底在 jsdom 里不存在（undefined 会抛），这里也让它失败
+    Object.defineProperty(document, 'execCommand', { configurable: true, value: () => false });
+
+    const { container } = await open();
+    contextRow(container);
+    await userEvent.click(screen.getByText('复制提交日志'));
+
+    await waitFor(() => {
+      expect(useAppStore.getState().toasts.some((toast) => toast.title === '复制失败')).toBe(true);
+    });
   });
 });
