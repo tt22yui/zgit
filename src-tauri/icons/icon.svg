@@ -8,30 +8,39 @@
       节点外径 92（r46）· 细环环宽 19（内孔 27）· 连线宽 26
       左列 x=178，上 y=160、下 y=352；右列 y=248、x=330
 
-    配色（v0.3.17）：分支线单独染绿 `#7ee787` —— 蓝底 `#6d80f7 → #5a63ea` 上约 3.4:1，
-    「分叉」在小尺寸上靠色相就能读出来；主线与三个节点仍是白（结构靠它们读）。
+    配色（v1.1.6）：底色换成烧橙 `#70270F → #64210E` —— Git 品牌橙 #F05032 压深两档，
+    为的是同时保住两条线的可读性。主干与左列节点 `#4c8dff`（泳道色 lane-0），
+    分支与合并节点 `#2fbf87`（泳道色 lane-1），与应用内泳道同色。
+
+    为什么底色必须这么深：蓝在底上 3.3~3.6:1、绿 4.5~5.0:1，刚好过图形的 3:1 线。
+    橙色提到 #CC4321 那一档，蓝色立刻掉到 1.49:1、绿色 2.03:1，整颗图标糊成一块橙。
+    这套蓝绿线条是「暗底专用」，底色亮度上限是 L≤0.07，不是随便挑个橙就能配。
+
+    历史：本文件此前写成蓝紫渐变 + 白节点，与出厂的 PNG（深底蓝绿）不一致，
+    v1.1.6 一并纠正 —— 现在 SVG 与 `npx tauri icon` 的产物是同一套配色。
+    改图标只改这一个文件，再重新生成，别直接改 PNG。
   -->
   <defs>
-    <linearGradient id="zg-bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#6d80f7"/>
-      <stop offset="1" stop-color="#5a63ea"/>
+    <linearGradient id="zg-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#70270F"/>
+      <stop offset="1" stop-color="#64210E"/>
     </linearGradient>
   </defs>
 
   <rect width="512" height="512" rx="112" fill="url(#zg-bg)"/>
 
-  <g stroke="#fff" stroke-width="26" fill="none" stroke-linecap="round">
+  <g stroke="#4c8dff" stroke-width="26" fill="none" stroke-linecap="round">
     <!-- 主线：左上 → 左下 -->
     <path d="M178 160 V352"/>
   </g>
   <!-- 分支：左上 → 右下（90° 圆角，半径 60）；单独一条 path，只染它 -->
-  <path d="M178 160 H270 Q330 160 330 220 V248" stroke="#7ee787" stroke-width="26" fill="none" stroke-linecap="round"/>
+  <path d="M178 160 H270 Q330 160 330 220 V248" stroke="#2fbf87" stroke-width="26" fill="none" stroke-linecap="round"/>
 
   <!-- 左上：实心（当前提交） -->
-  <circle cx="178" cy="160" r="46" fill="#fff"/>
+  <circle cx="178" cy="160" r="46" fill="#4c8dff"/>
   <!-- 左下：空心（普通提交） -->
-  <circle cx="178" cy="352" r="36.5" fill="none" stroke="#fff" stroke-width="19"/>
+  <circle cx="178" cy="352" r="36.5" fill="none" stroke="#4c8dff" stroke-width="19"/>
   <!-- 右下：空心 + 中心点（合并提交） -->
-  <circle cx="330" cy="248" r="36.5" fill="none" stroke="#fff" stroke-width="19"/>
-  <circle cx="330" cy="248" r="11" fill="#fff"/>
+  <circle cx="330" cy="248" r="36.5" fill="none" stroke="#2fbf87" stroke-width="19"/>
+  <circle cx="330" cy="248" r="11" fill="#2fbf87"/>
 </svg>

@@ -22,7 +22,7 @@ interface IconMarkProps extends IconProps {
  * 2026-11-28（方案 A）：
  * - 三个节点**统一实心**，不再用空心 / 中心点区分提交类型；
  * - 主干染 #4c8dff（= lane-0 蓝），分支染 #2fbf87（= lane-1 绿），与应用内泳道同色；
- * - 标题栏那块 .brand-mark 的底色随之改成 --brand-tile（深海军蓝）。
+ * - 标题栏那块 .brand-mark 的底色随之改成 --brand-tile（v1.1.6 起是烧橙，跟应用图标同族）。
  *
  * 三个小尺寸上的决定（16px 是唯一要过的关）：
  * 1. 外径统一 2.15（20 viewBox）：三颗实心节点视觉重量一致；
