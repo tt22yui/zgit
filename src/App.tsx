@@ -39,6 +39,7 @@ import { useShortcuts } from './hooks/useShortcuts';
 import { useWindowDrag } from './hooks/useWindowDrag';
 import { useWindowMaxAttr } from './hooks/useWindowMaxAttr';
 import { useSystemTheme } from './hooks/useSystemTheme';
+import { useTabSwitchAnim } from './hooks/useTabSwitchAnim';
 import { useUpdateProgress } from './hooks/useUpdateProgress';
 import { useGitProgress } from './hooks/useGitProgress';
 import { useTaskbarProgress } from './hooks/useTaskbarProgress';
@@ -68,6 +69,14 @@ export default function App(): ReactElement {
   // 有标签但还没有数据片 = 正在加载那个标签（见下面 `booting` 的注释）
   const openTabCount = useAppStore((state) => state.openTabs.length);
   const activeTab = useAppStore((state) => state.activeTab);
+  /**
+   * 切标签时 `.body` 的淡入 + 微缩放（v0.4.0，原型 C 版）。
+   *
+   * 挂在 `.body` 上而不是标签条：切的是「这个仓库的内容」，标签条与状态栏是外壳。
+   * 具体为什么用 WAAPI、为什么首帧不演，见 `hooks/useTabSwitchAnim.ts` 顶部。
+   */
+  const bodyRef = useRef<HTMLElement | null>(null);
+  useTabSwitchAnim(bodyRef, activeTab);
   const repoError = useAppStore((state) => state.repoError);
   const view = useAppStore((state) => state.view);
   const sessionRestored = useAppStore((state) => state.sessionRestored);
@@ -258,7 +267,7 @@ export default function App(): ReactElement {
     content = (
       <>
         <Toolbar />
-        <main className="body" style={paneStyle}>
+        <main className="body" ref={bodyRef} style={paneStyle}>
           <Sidebar />
           {resizer('sidebar')}
           <section className="panel" data-region="D">
