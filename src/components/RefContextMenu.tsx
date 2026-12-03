@@ -8,6 +8,7 @@
  * | 检出 / 更新 / 复制名字 / 查看历史 | ✅ | 已有命令或纯前端 |
  * | 标签：推送、删本地、删远端 | ✅ | 新增 4 条命令（`tag.rs`） |
  * | 分支：重命名 / 删除 | ✅ | 新增 2 条命令（`branch.rs`） |
+ * | 远端分支：删除 | ✅ | 复用 `delete_remote_branch`（原先只藏在「删本地分支」的勾选项里） |
  * | 检出远程分支（建跟踪分支） | ✅ | 新增 `checkout_remote_branch` |
  * | 合并 / 变基 / 比较 / 合并请求 / 工作区 | ❌ | zgit 没有这些能力，放进来只会是空按钮 |
  *
@@ -27,6 +28,7 @@ import type { ReactElement } from 'react';
 import { copyText } from '../lib/clipboard';
 import { isBusyFor, useAppStore } from '../store';
 import { FloatingMenu, withGroups, type MenuItem } from './FloatingMenu';
+import { splitUpstream } from './modals/deleteBranchModal';
 
 export interface RefContextMenuProps {
   /** 鼠标位置（视口坐标） */
@@ -58,6 +60,8 @@ export function RefContextMenu({ x, y, refKind, name, onClose }: RefContextMenuP
   const busyHere = isBusyFor(busy, activeTab);
   const local = branches.local.find((branch) => branch.name === name) ?? null;
   const remote = branches.remote.find((branch) => branch.name === name) ?? null;
+  /** 远端行传进来的是 `origin/feat`，拆成两段才能拼删除命令（拆不出来就禁用删除项） */
+  const remoteSplit = refKind === 'remote' ? splitUpstream(name) : null;
   const alreadyOnRemote = remoteTags !== null && remoteTags.ok && remoteTags.names.includes(name);
 
   /**
@@ -261,6 +265,24 @@ export function RefContextMenu({ x, y, refKind, name, onClose }: RefContextMenuP
           // v0.1.0：远端分支同样可以合到当前分支（合的是本地已有的 `refs/remotes/...`）
           mergeItem,
         ],
+        /*
+         * 组三：不可逆。删远端引用 git 不给 undo —— 本地没有同名副本时，
+         * 那些提交就只剩 reflog / 别的克隆里那点残影，所以单独一组并压警示色。
+         */
+        [
+          {
+            key: 'delete-remote',
+            label: `删除 ${name}…`,
+            danger: true,
+            disabled: busyHere || remoteSplit === null,
+            // busy 时不给 title：其余被 busy 禁用的项都不带原因（`FloatingMenu` 的既定口径）
+            title: busyHere
+              ? undefined
+              : remoteSplit === null
+                ? '这个引用名拆不出远端和分支'
+                : `git push ${remoteSplit.remote} --delete ${remoteSplit.branch}`,
+          },
+        ],
       ]),
     ];
   })();
@@ -327,6 +349,16 @@ export function RefContextMenu({ x, y, refKind, name, onClose }: RefContextMenuP
             return;
           case 'delete':
             setOverlay({ kind: 'deleteBranch', name });
+            return;
+          case 'delete-remote':
+            if (remoteSplit !== null) {
+              setOverlay({
+                kind: 'deleteRemoteBranch',
+                ref: name,
+                remote: remoteSplit.remote,
+                branch: remoteSplit.branch,
+              });
+            }
             return;
           case 'push':
             void pushTag(name);

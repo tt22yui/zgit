@@ -18,6 +18,7 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
 import { ModalHost } from '../Modal';
 import { installMockGit, type MockGit } from '../../test/gitMock';
 import { useAppStore } from '../../store';
+import type { Branch } from '../../lib/types';
 
 let mock: MockGit;
 
@@ -102,8 +103,15 @@ describe('DeleteBranchModal', () => {
    *   而且不画圆圈：一个选项的 radio 组是假选择；
    * - 同时删远端默认不勾；**没有上游时整块不出现**；
    * - 本地删了、远端没删成 → 弹窗不关，给一颗「只删远端」。
+   *
+   * 「有没有远端副本」另算：本地分支没配上游不代表远端没有同名分支（见
+   * `findRemoteCopy`），所以 `remote` 列表要能单独摆。
    */
-  function setBranches(upstream: string | null, ahead = 0): void {
+  function setBranches(
+    upstream: string | null,
+    ahead = 0,
+    remote: Branch[] = [],
+  ): void {
     useAppStore.setState({
       branches: {
         local: [
@@ -126,11 +134,24 @@ describe('DeleteBranchModal', () => {
             isCurrent: true,
           },
         ],
-        remote: [],
+        remote,
         tags: [],
       },
       overlay: { kind: 'deleteBranch', name: 'feat' },
     });
+  }
+
+  /** 远端分支行（`name` 带远端前缀，与侧栏一致） */
+  function remoteBranch(name: string, commitHash = 'c94feb1aa'): Branch {
+    return {
+      name,
+      isRemote: true,
+      commitHash,
+      upstream: null,
+      ahead: 0,
+      behind: 0,
+      isCurrent: false,
+    };
   }
 
   it('已合并：两档都在，安全带「推荐」且默认选中，点删除 → force: false', async () => {
@@ -221,7 +242,7 @@ describe('DeleteBranchModal', () => {
     expect(mock.lastArgs('delete_remote_branch')).toMatchObject({ remote: 'origin', branch: 'feat' });
   });
 
-  it('无上游：不显示「同时删除远程分支」，改成「没有远端副本」+ 本地唯一副本的提醒', async () => {
+  it('无上游且远端也没有同名分支：不显示「同时删除远程分支」，改成「没有远端副本」+ 本地唯一副本的提醒', async () => {
     mock = installMockGit({});
     await openRepo();
     setBranches(null);
@@ -233,6 +254,52 @@ describe('DeleteBranchModal', () => {
     expect(screen.queryByRole('checkbox', { name: /同时删除远程分支/ })).toBeNull();
     expect(screen.getByText('没有远端副本')).toBeInTheDocument();
     expect(screen.getByText(/没有任何远端副本可以再拉回来/)).toBeInTheDocument();
+  });
+
+  /*
+   * 实机反馈的那条：本地 `feat/ime-switch` 没配上游，但 `origin/feat/ime-switch`
+   * 明明存在且指向同一个 commit，弹窗却在劝「删掉就找不回来」。
+   * 上游只是推送时 `-u` 记下的配置，不能拿来当「远端有没有副本」的判据。
+   */
+  it('无上游但远端有同名副本（同一提交）：不说「只在本地」，明说能从远端拉回来', async () => {
+    mock = installMockGit({ deletePreview: { unmerged: 1, merged: false } });
+    await openRepo();
+    setBranches(null, 0, [remoteBranch('origin/feat')]);
+    render(<ModalHost />);
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: '强制删除' })).toBeInTheDocument();
+    });
+    expect(screen.queryByText('没有远端副本')).toBeNull();
+    expect(screen.queryByText(/没有任何远端副本可以再拉回来/)).toBeNull();
+    // 副本名要摆出来，并标明「这个弹窗里删不掉远端那份」
+    expect(screen.getAllByText('origin/feat').length).toBeGreaterThan(0);
+    expect(screen.getByText('未设上游')).toBeInTheDocument();
+    expect(screen.getByText(/远端还有这些提交，之后能从远端拉回来/)).toBeInTheDocument();
+  });
+
+  it('无上游、远端同名但 tip 不同：不否认副本，但只敢说远端那份不含这些提交', async () => {
+    mock = installMockGit({ deletePreview: { unmerged: 2, merged: false } });
+    await openRepo();
+    setBranches(null, 0, [remoteBranch('origin/feat', 'deadbee11')]);
+    render(<ModalHost />);
+
+    await waitFor(() => {
+      expect(screen.getByText(/远端那份不包含它们/)).toBeInTheDocument();
+    });
+    expect(screen.queryByText('没有远端副本')).toBeNull();
+  });
+
+  it('远端有另一个前缀的同名尾巴（origin/foo/feat）不算 feat 的副本', async () => {
+    mock = installMockGit({});
+    await openRepo();
+    // `origin/foo/feat` 对应的是远端分支 `foo/feat`，不是 `feat`：精确匹配不能漏成 endsWith
+    setBranches(null, 0, [remoteBranch('origin/foo/feat')]);
+    render(<ModalHost />);
+
+    await waitFor(() => {
+      expect(screen.getByText('没有远端副本')).toBeInTheDocument();
+    });
   });
 
   it('远端删失败：本地已删的事实照说，弹窗不关，「只删远端」能重试', async () => {
@@ -299,7 +366,8 @@ describe('DeleteBranchModal', () => {
       expect(screen.getByText('领先上游')).toBeInTheDocument();
       expect(screen.getAllByText(/3 个提交/).length).toBeGreaterThan(0);
       expect(screen.getAllByText(/还没推上去/).length).toBeGreaterThan(0);
-      expect(screen.getByText(/那部分远端也没有/)).toBeInTheDocument();
+      // 领先上游只说「远端那份不含这些提交」，不能替远端下结论说它什么都没有
+      expect(screen.getByText(/远端那份不包含它们/)).toBeInTheDocument();
     });
   });
 });

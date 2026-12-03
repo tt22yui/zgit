@@ -6,6 +6,7 @@
  */
 import { useEffect, useState, type ReactElement } from 'react';
 
+import type { Branch } from '../../lib/types';
 import { useAppStore } from '../../store';
 import { IconBranch, IconCloud, IconWarn } from '../Icons';
 import { ModalShell, CheckTick } from './shell';
@@ -29,6 +30,11 @@ type DeletePreview = { merged: boolean; unmerged: number | null };
  *    （`rev-list --count HEAD..<branch>`），不再猜；
  * 3. 顺着这条判据：**不能安全删除时，安全那一档根本不该出现** —— 它在 git 里必然被拒，
  *    摆出来只会让人点一次撞墙；能安全删除时给它挂「推荐」，默认选中的就是它。
+ * 4. 再后来犯了同一类错：把「本地分支没配上游」说成「远端没有副本」。上游只是推送时
+ *    `-u` 记下的跟踪关系，没配不代表远端没有同名分支（实机踩到：本地与
+ *    `origin/feat/ime-switch` 都指向同一个 commit，弹窗却在劝「删掉就找不回来」）。
+ *    现在副本一栏由远端分支列表现查（`<remote>/<name>` 精确匹配），
+ *    上游只用来决定「能不能顺手删远端」。
  *
  * 「同时删除远程分支」是这一次新增的能力，**默认不勾**（等于改之前的行为），
  * 没有上游时整块不显示 —— 那种分支上这个选项不可能成立。
@@ -84,8 +90,8 @@ export function DeleteBranchModal({ name }: { name: string }): ReactElement {
   /*
    * 三种状态必须分开，不能合并成「有 / 没有上游」两种：
    * - `known === false`：分支列表还没回来，我们**不知道**有没有远端 —— 只能说「—」；
-   * - `upstream === null`：确定没有上游，这是**风险事实**（本地唯一副本），要讲出来；
-   * - 有上游：给出名字，并允许同时删远端。
+   * - 远端列表里没有同名副本：这是**风险事实**（本地唯一副本），要讲出来；
+   * - 有远端副本：给出名字，并允许同时删远端。
    * 把第一种说成第二种，就是 v0.3.9 那个 bug 的翻版：界面替 git 编了个结论。
    */
   const known = target !== null;
@@ -100,6 +106,37 @@ export function DeleteBranchModal({ name }: { name: string }): ReactElement {
   const remoteRef = upstreamSplit?.remote ?? null;
   const remoteBranch = upstreamSplit?.branch ?? null;
   const hasRemote = upstream !== null && remoteRef !== null && remoteBranch !== null;
+
+  /**
+   * 远端有没有这条分支的副本 —— 与「有没有配上游」是**两件事**。
+   *
+   * 上游是推送时 `-u` 写进 config 的跟踪关系；没配只说明当初没带 `-u`，
+   * 不说明远端没有同名分支。判据必须是远端列表里真有 `<remote>/<name>`。
+   * `known === false` 与 `copy === null` 也分得开：前者是「不知道」，
+   * 后者才是「确定没有」。
+   */
+  const copy = known ? findRemoteCopy(branches.remote, name, remoteRef) : null;
+  /**
+   * 副本的**名字**（事实行显示用），同时是「远端有没有副本」的判据。
+   *
+   * 有上游就先信上游：它是「这条分支推上去过」的凭证，而 `branches.remote` 可能
+   * 只到上次 fetch 为止（远端新建的分支、或刚把本地推上去还没刷新），拿过期列表
+   * 否认上游存在过，就会把「删了能拉回来」说成「删了就没了」。
+   */
+  const copyName = upstream ?? copy?.name ?? null;
+  /**
+   * 远端副本是否**包含**本地分支的全部提交。
+   *
+   * 有上游：`ahead === 0` 就是答案（`behind > 0` 不影响「远端有这些提交」）。
+   * 无上游：只能比 tip —— 两个 hash 相同才敢说那边是同一份；不同就不知道谁新，
+   * 宁可说「远端那份不包含它们」，也不能替远端保证。
+   */
+  const copyCoversAll =
+    copyName === null
+      ? false
+      : upstream !== null
+        ? (target?.ahead ?? 0) === 0
+        : target !== null && copy !== null && copy.commitHash === target.commitHash;
 
   const merged = preview?.merged ?? null;
   const unmerged = preview?.unmerged ?? null;
@@ -182,9 +219,11 @@ export function DeleteBranchModal({ name }: { name: string }): ReactElement {
           ? '本地已经删掉了，远端还留着'
           : !known
             ? '删掉之后本地就没有这条分支了'
-            : upstream === null
+            : copyName === null
               ? '这条分支只在本地，删掉就没有别的副本了'
-              : '本地和远端可以分开删，也可以一起删'
+              : upstream === null
+                ? `远端还有副本 ${copyName}，删掉本地也能从那里拉回来`
+                : '本地和远端可以分开删，也可以一起删'
       }
       footer={
         <>
@@ -230,12 +269,14 @@ export function DeleteBranchModal({ name }: { name: string }): ReactElement {
               </>
             ) : !known ? (
               <span className="del-fact-mono">—</span>
-            ) : upstream === null ? (
+            ) : copyName === null ? (
               <span className="del-no-remote">没有远端副本</span>
             ) : (
               <>
                 <IconCloud />
-                <span className="del-fact-mono">{upstream}</span>
+                <span className="del-fact-mono">{copyName}</span>
+                {/* 没配上游 = 这个弹窗里删不掉远端那份，标出来，别让人找勾选框 */}
+                {upstream === null ? <span className="reset-msg">未设上游</span> : null}
               </>
             )}
           </span>
@@ -266,8 +307,8 @@ export function DeleteBranchModal({ name }: { name: string }): ReactElement {
         )}
       </div>
 
-      {/* 确定没有上游时讲风险：隐藏一个勾选框讲不了「这是本地唯一副本」 */}
-      {!partial && known && upstream === null ? (
+      {/* 确定没有任何远端副本时讲风险：隐藏一个勾选框讲不了「这是本地唯一副本」 */}
+      {!partial && known && copyName === null ? (
         <div className="modal-note">
           <IconWarn />
           <span className="modal-note-body">
@@ -395,16 +436,11 @@ export function DeleteBranchModal({ name }: { name: string }): ReactElement {
           )}
           。
           {onlyForce
-            ? upstream === null
+            ? copyName === null
               ? `${lossText}没有任何副本，找不回来。`
-              : (target?.ahead ?? 0) > 0
-                ? /*
-                   * 领先上游 = 至少有一部分没推上去，但**不等于全部**都没推
-                   * （分支可能推到过、后来又在本地加了两笔）。所以只说「其中有没推上去的」，
-                   * 不能像 v0.3.9 那样替远端下结论说「远端没有」。
-                   */
-                  `${lossText}里有没推上去的，那部分远端也没有。`
-                : '远端还有这些提交，之后能从远端拉回来。'
+              : copyCoversAll
+                ? '远端还有这些提交，之后能从远端拉回来。'
+                : `${lossText}里有没推上去的，远端那份不包含它们。`
             : null}
         </div>
       )}
@@ -432,4 +468,36 @@ export function splitUpstream(upstream: string): { remote: string; branch: strin
     return null;
   }
   return { remote: upstream.slice(0, at), branch: upstream.slice(at + 1) };
+}
+
+/**
+ * 在远端分支里找本地分支 `name` 的同名副本（`<remote>/<name>`）。
+ *
+ * 只做精确匹配，不能用 `endsWith('/' + name)`：`origin/foo/bar` 也以 `/bar` 结尾，
+ * 但它对应的是远端分支 `foo/bar`，不是 `bar`。远端名集合从列表自身取（第一段），
+ * 优先用上游指定的那个远端 —— 多远端都有同名分支时，上游才是用户心里那一份。
+ */
+export function findRemoteCopy(
+  remotes: readonly Branch[],
+  name: string,
+  prefer: string | null,
+): Branch | null {
+  const remotesSeen = new Set<string>();
+  for (const branch of remotes) {
+    const at = branch.name.indexOf('/');
+    if (at > 0) {
+      remotesSeen.add(branch.name.slice(0, at));
+    }
+  }
+  const ordered =
+    prefer !== null && remotesSeen.has(prefer)
+      ? [prefer, ...[...remotesSeen].filter((item) => item !== prefer)]
+      : [...remotesSeen];
+  for (const remote of ordered) {
+    const hit = remotes.find((branch) => branch.name === `${remote}/${name}`);
+    if (hit !== undefined) {
+      return hit;
+    }
+  }
+  return null;
 }

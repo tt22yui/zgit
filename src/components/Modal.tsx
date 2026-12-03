@@ -23,6 +23,7 @@ import { PullBlockedModal } from './PullBlockedModal';
 import { SettingsModal } from './SettingsModal';
 import { NewBranchModal, RenameBranchModal } from './modals/branchModals';
 import { DeleteBranchModal } from './modals/deleteBranchModal';
+import { DeleteRemoteBranchModal } from './modals/deleteRemoteBranchModal';
 import { RenameStashModal, NewStashModal } from './modals/stashModals';
 import { DeleteTagModal, NewTagModal } from './modals/tagModals';
 import { AmendMessageModal, ConfirmHistoryModal } from './modals/historyModals';
@@ -98,6 +99,9 @@ export function ModalHost(): ReactElement | null {
     content = <RenameBranchModal name={overlay.name} />;
   } else if (typeof overlay === 'object' && overlay.kind === 'deleteBranch') {
     content = <DeleteBranchModal name={overlay.name} />;
+  } else if (typeof overlay === 'object' && overlay.kind === 'deleteRemoteBranch') {
+    // 远端引用不是 HEAD 的祖先链上的东西：不复用上面的判据，单独一张确认框
+    content = <DeleteRemoteBranchModal remote={overlay.remote} branch={overlay.branch} />;
   } else if (typeof overlay === 'object' && overlay.kind === 'deleteTag') {
     /*
      * v0.3.17（计划第 22 条）：标签的两种删除合成一条入口，所以这里只剩一个

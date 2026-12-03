@@ -267,6 +267,14 @@ export type Overlay =
   /** v0.6：删除分支（带「强制删除」勾选，未合并的分支要二次确认） */
   | { kind: 'deleteBranch'; name: string }
   /**
+   * 删除**远端**分支（右键远端分支 →「删除 origin/xxx…」）。
+   *
+   * 不复用 `deleteBranch`：那张框判的是「本地 tip 是不是 HEAD 的祖先」，对远端引用
+   * 没有意义；这里只有一件事要确认 —— 云端那份会消失，且 git 没有 undo。
+   * `remote` / `branch` 是拆好的两段，命令由它们直接拼（不再从 `ref` 二次拆）。
+   */
+  | { kind: 'deleteRemoteBranch'; ref: string; remote: string; branch: string }
+  /**
    * v0.7：以某个提交为基点建分支（`NewBranchModal` 的 `base` 版）。
    *
    * 不能复用 `'newBranch'`：那个固定基于当前 HEAD，而这里是「右键哪个提交就从哪儿拉」。

@@ -571,7 +571,7 @@ describe('Sidebar · 右键菜单（RefContextMenu）', () => {
     expect(([...node.children].at(-1) as HTMLElement).getAttribute('data-danger')).toBe('1');
   });
 
-  it('远程分支菜单两组：只读 → 检出 / 合并（只读对象，没有 danger 组）', async () => {
+  it('远程分支菜单三组：只读 → 检出 / 合并 → 删除（不可逆单独一组压底）', async () => {
     await openWithRefs();
     const { container } = render(<Sidebar />);
     fireEvent.contextMenu(container.querySelectorAll('.branch-row')[2] as HTMLElement, {
@@ -587,11 +587,14 @@ describe('Sidebar · 右键菜单（RefContextMenu）', () => {
       '---',
       '检出 origin/feat',
       '合并 origin/feat 到 main…',
+      '---',
+      '删除 origin/feat…',
     ]);
-    expect(node.querySelectorAll('.menu-sep')).toHaveLength(1);
+    expect(node.querySelectorAll('.menu-sep')).toHaveLength(2);
     expectSepsBetweenRows(node);
-    // 整份菜单没有红色（删分支是本地分支才有的事）
-    expect(node.querySelectorAll('[data-danger="1"]')).toHaveLength(0);
+    // 只有最后那一条是红色：删远端引用，git 不给 undo
+    expect(node.querySelectorAll('[data-danger="1"]')).toHaveLength(1);
+    expect(([...node.children].at(-1) as HTMLElement).getAttribute('data-danger')).toBe('1');
   });
 
   it('贮藏菜单三组：恢复 → 重命名 → 删除 / 删除所有（两条 danger 一起置底）', async () => {
