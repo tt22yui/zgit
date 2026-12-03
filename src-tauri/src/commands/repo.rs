@@ -64,11 +64,16 @@ pub async fn init_repo(path: String, state: State<'_, AppState>) -> Result<RepoS
 }
 
 /// #35 `clone_repo` —— 克隆仓库（成功后进「最近仓库」，返回快照）。
+///
+/// v1.2.3：边跑边 emit `git:progress`（`kind = "clone"`），等待层据此画
+/// 「总对象数 / 已取回 + 阶段百分比」。克隆还没有目标仓库，事件里的 `path`
+/// 用**父目录** —— 前端按 kind 认领，不拿它跟标签比。
 #[tauri::command]
 pub async fn clone_repo(
     url: String,
     parent_dir: String,
     merge_non_empty: Option<bool>,
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
 ) -> Result<RepoSnapshot, AppError> {
     let version = ensure_git(&state)?;
@@ -76,7 +81,11 @@ pub async fn clone_repo(
     let (u, d) = (url.clone(), parent_dir.clone());
     // 目标目录非空时，前端会先收到 `TARGET_NOT_EMPTY`，用户确认后带 `true` 再来一次
     let merge = merge_non_empty.unwrap_or(false);
-    let snapshot = off_thread(move || crate::repo::clone_repo(&u, &d, &version, merge)).await?;
+    let on_tick = super::support::progress_emitter(&app, &parent_dir, "clone");
+    let snapshot = off_thread(move || {
+        crate::repo::clone_repo(&u, &d, &version, merge, Some(on_tick))
+    })
+    .await?;
     state.remember(&snapshot);
     Ok(snapshot)
 }

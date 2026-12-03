@@ -8,13 +8,16 @@
 //! 由 `refresh_repo` 额外跑一次 `status` 回填（前端两个命令并发调用）。
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use chrono::{DateTime, Local, SecondsFormat};
 
 use crate::error::{AppError, ErrCode};
-use crate::git_runner::{GitRunner, LOCAL_TIMEOUT, NETWORK_TIMEOUT};
+use crate::git_runner::{GitOutput, GitRunner, LOCAL_TIMEOUT, NETWORK_TIMEOUT};
 use crate::models::{GitProbe, RepoSnapshot};
+use crate::progress::parse_tick;
 use crate::status;
+use crate::sync::TickFn;
 
 /// `init_repo` 失败时写进 `detail` 的 stderr 上限（字符数，架构 §A3.0「detail 只留摘要」）。
 const INIT_STDERR_LIMIT: usize = 500;
@@ -241,12 +244,17 @@ fn is_plain_dir_name(name: &str) -> bool {
 /// 克隆仓库（v0.3 新增命令 `clone_repo`）。
 ///
 /// 8 步校验与动作见架构文档 §3.4；错误文案直接显示给用户。
-/// 不流式推送进度：前端用 `busy.kind === 'clone'` 渲染忙碌态。
+///
+/// `on_tick`（v1.2.3）：给了就边跑边把 git 的 stderr 进度行解析后回调出去
+/// （`Receiving objects: 45% (450/1000)` → 「接收对象 / 45% / 450/1000」）。
+/// 克隆是唯一一个「用户要盯着看几十秒、却既没有标签也没有快照」的长任务，
+/// 没有 tick 的话等待层只能画一条不确定态的走带，分不清「在动」和「卡住」。
 pub fn clone_repo(
     url: &str,
     parent_dir: &str,
     git_version: &str,
     merge_non_empty: bool,
+    on_tick: Option<TickFn>,
 ) -> Result<RepoSnapshot, AppError> {
     // 1) 地址非空
     let remote = url.trim();
@@ -332,21 +340,41 @@ pub fn clone_repo(
         }
     }
     if merge {
-        return clone_into_existing(remote, parent, &target, git_version);
+        return clone_into_existing(remote, parent, &target, git_version, on_tick);
     }
     // 7) 真正克隆（cwd = 父目录，网络超时 120s）
     let target_arg = target.to_string_lossy().to_string();
-    let out = GitRunner::run_write(
+    let out = run_clone(
         parent,
         &["clone", "--progress", remote, target_arg.as_str()],
-        None,
-        NETWORK_TIMEOUT,
+        on_tick,
     )?;
     if !out.ok() {
         return Err(crate::ops::readable_failure("克隆", &out));
     }
     // 8) 返回快照（`with_status = false`，与 open_repo 一致）
     snapshot(&to_forward_slashes(&target_arg), false, git_version)
+}
+
+/// 跑一次 `git clone`；给了 `on_tick` 就把 stderr 里的进度行解析后回调出去。
+///
+/// `--progress` 由调用点写在参数里 —— 非 tty（我们走管道）下 git 默认不输出进度，
+/// 少了它回调永远收不到东西，表现就是「进度条不动」，很难归因。
+///
+/// 回调在**读取线程**上跑（见 `GitRunner::run_write_progress`），这里只做
+/// 「解析一行 + 转交」，不碰任何锁或 UI。
+fn run_clone(parent: &Path, args: &[&str], on_tick: Option<TickFn>) -> Result<GitOutput, AppError> {
+    match on_tick {
+        Some(cb) => {
+            let reader: Arc<dyn Fn(&str) + Send + Sync> = Arc::new(move |chunk: &str| {
+                if let Some(tick) = parse_tick(chunk) {
+                    cb(tick);
+                }
+            });
+            GitRunner::run_write_progress(parent, args, NETWORK_TIMEOUT, reader)
+        }
+        None => GitRunner::run_write(parent, args, None, NETWORK_TIMEOUT),
+    }
 }
 
 /// stderr 的前 `limit` 个**字符**（按字符切，UTF-8 不会被截断成半截）。
@@ -377,19 +405,21 @@ fn clone_into_existing(
     parent: &Path,
     target: &Path,
     git_version: &str,
+    on_tick: Option<TickFn>,
 ) -> Result<RepoSnapshot, AppError> {
     // 临时目录放在**父目录**下而不是目标目录里：放进去的话克隆完还要把 tmp
     // 从它自己的迁移目标里搬走，容易绕进去。
     let tmp = parent.join(format!(".zgit-clone-{}", unique_suffix()));
     let target_arg = to_forward_slashes(&target.to_string_lossy());
+    // `Option<Arc<_>>` 是 Clone：闭包拿走一份，外面 `on_tick` 不再需要
+    let tick = on_tick.clone();
 
     let result = (|| -> Result<(), AppError> {
         let tmp_arg = tmp.to_string_lossy().to_string();
-        let out = GitRunner::run_write(
+        let out = run_clone(
             parent,
             &["clone", "--progress", remote, tmp_arg.as_str()],
-            None,
-            NETWORK_TIMEOUT,
+            tick,
         )?;
         if !out.ok() {
             return Err(crate::ops::readable_failure("克隆", &out));
@@ -816,16 +846,16 @@ mod tests {
         let parent = tempfile::tempdir().expect("tempdir");
         let parent_text = to_forward_slashes(&parent.path().to_string_lossy());
 
-        let err = clone_repo("   ", &parent_text, "git version test", false).expect_err("应失败");
+        let err = clone_repo("   ", &parent_text, "git version test", false, None).expect_err("应失败");
         assert_eq!(err.message, "请填写仓库地址");
 
-        let err = clone_repo("ftp://x/y.git", &parent_text, "git version test", false).expect_err("应失败");
+        let err = clone_repo("ftp://x/y.git", &parent_text, "git version test", false, None).expect_err("应失败");
         assert!(err.message.contains("https://"), "message={}", err.message);
 
-        let err = clone_repo("https://host/a/b.git", "  ", "git version test", false).expect_err("应失败");
+        let err = clone_repo("https://host/a/b.git", "  ", "git version test", false, None).expect_err("应失败");
         assert_eq!(err.message, "请填写克隆到的目录");
 
-        let err = clone_repo("https://host/a/b.git", "D:/definitely/not/here", "git version test", false)
+        let err = clone_repo("https://host/a/b.git", "D:/definitely/not/here", "git version test", false, None)
             .expect_err("应失败");
         assert_eq!(err.code, ErrCode::PathMissing);
         assert!(err.message.contains("克隆到的目录不存在"), "message={}", err.message);
@@ -839,7 +869,7 @@ mod tests {
         std::fs::create_dir_all(&target).expect("mkdir");
         std::fs::write(target.join("x.txt"), "占用\n").expect("write");
 
-        let err = clone_repo("https://host/a/hello-zgit.git", &parent_text, "git version test", false)
+        let err = clone_repo("https://host/a/hello-zgit.git", &parent_text, "git version test", false, None)
             .expect_err("应失败");
         // **不是** `GitFailed` 兜底：前端要靠这个码把「要不要合并」问出来，
         // 用户同意后带 `merge_non_empty = true` 再来一次
@@ -857,7 +887,7 @@ mod tests {
         std::fs::create_dir_all(target.join(".git")).expect("mkdir");
         std::fs::write(target.join("x.txt"), "占用\n").expect("write");
 
-        let err = clone_repo("https://host/a/hello-zgit.git", &parent_text, "git version test", false)
+        let err = clone_repo("https://host/a/hello-zgit.git", &parent_text, "git version test", false, None)
             .expect_err("应失败");
         // 里面是仓库 → 指路「打开」，不能走「非空要不要合并」那条问句：
         // 用户的下一步动作完全不同（去打开 vs 决定要不要覆盖）
@@ -956,7 +986,7 @@ mod tests {
         let parent_text = to_forward_slashes(&parent.path().to_string_lossy());
         // `merge_non_empty = true` 也不能放行：那正是会把内容搬进错目录的那条路径
         for url in ["https://host/a/..", "https://host/a/.", "https://host/a/b\\c"] {
-            let err = clone_repo(url, &parent_text, "git version test", true)
+            let err = clone_repo(url, &parent_text, "git version test", true, None)
                 .expect_err("畸形仓库名必须被拒绝");
             assert_eq!(err.code, ErrCode::GitFailed, "url={url}");
             assert!(err.message.contains("仓库名"), "url={url} message={}", err.message);

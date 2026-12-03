@@ -26,6 +26,44 @@ export type SplashStage = 'probing' | 'loading' | 'cloning' | 'initializing';
 export type SplashPhase = 'hidden' | 'in' | 'out';
 
 /**
+ * 等待层要显示的实时进度（`git:progress` 里 `kind === 'clone'` 的那条）。
+ *
+ * 只取渲染需要的四个字段。克隆与 pull / push 共用同一份事件，但等待层不关心
+ * 归属仓库（`path`）—— 克隆时它还是父目录，标签都还没建出来。
+ */
+export interface SplashProgress {
+  /** 阶段中文名，如「接收对象」 */
+  phase: string;
+  /** 当前**阶段内**百分比 0~100 */
+  percent: number;
+  /** `450/1000` 这类计数，可能为空串 */
+  detail: string;
+  /** 映射到整件事的百分比（进度条宽度用它） */
+  overall: number;
+}
+
+/** `450/1000` → 「450 / 共 1,000 个对象」；不是计数形状返回 null。 */
+function cloneCountLine(progress: SplashProgress): string | null {
+  const match = /^(\d+)\s*\/\s*(\d+)$/.exec(progress.detail);
+  if (match === null) {
+    return null;
+  }
+  const done = Number(match[1]);
+  const total = Number(match[2]);
+  if (!Number.isFinite(done) || !Number.isFinite(total) || total === 0) {
+    return null;
+  }
+  /*
+   * 单位跟着阶段走，不硬凑成「文件数」：
+   * - 「接收对象」的分母是对象数（blob / tree / commit 混在一起）；
+   * - 「检出文件」的分母才是真正的文件数。
+   * 分母是多少就说多少，不把对象数伪装成文件数。
+   */
+  const unit = progress.phase === '检出文件' ? '个文件' : '个对象';
+  return `${done.toLocaleString()} / 共 ${total.toLocaleString()} ${unit}`;
+}
+
+/**
  * 最短驻留：界面就绪得太快时也至少让字标画完。
  * 低于 560 会在「字标刚浮起来一半」时被换掉，比多等 200ms 更像卡了一下。
  */
@@ -122,22 +160,35 @@ function SplashGlyph(): ReactElement {
 /**
  * 启动层本体。
  *
- * 文案只认四件事：在探测、在克隆、在初始化、在读哪个仓库。**不说百分比** ——
- * git 探测、`open_repo` / `clone_repo` / `init_repo` 都是单次 IPC，没有分步进度
- * （克隆的 `Receiving objects` 只到后端的日志里，前端拿不到 tick），编一个只会骗人。
- * 走带因此保持不确定态：它表达「在动」，不表达「动了多少」。
+ * 文案只认四件事：在探测、在克隆、在初始化、在读哪个仓库。
+ *
+ * **克隆是唯一有真实进度的**（v1.2.3）：后端把 `Receiving objects: 45% (450/1000)`
+ * 这类行解析后逐条 emit，这里换成确定态进度条 + 「阶段 45% · 450 / 共 1000 个对象」。
+ * 其余三种（探测 / 打开 / 初始化）仍是单次 IPC，拿不到 tick，走带保持不确定态 ——
+ * 编一个百分比只会骗人。
  */
 export function SplashScreen({
   stage,
   repoName,
   leaving,
+  progress = null,
 }: {
   stage: SplashStage;
   /** 正在读的仓库名；未知时传 null（探测阶段、或标签还没恢复出来）。克隆时传的是地址。 */
   repoName: string | null;
   /** true = 正在淡出（此时 UI 已经在下面挂好了） */
   leaving: boolean;
+  /**
+   * 克隆的实时进度（`kind === 'clone'`）。只在 `stage === 'cloning'` 且有真实
+   * tick 时换成确定态；为 null 时回到不确定态走带（「点了有反应」而不是「编一个数」）。
+   */
+  progress?: SplashProgress | null;
 }): ReactElement {
+  /** 只有克隆阶段才画真实进度：其它阶段即使拿到残留 tick 也不认。 */
+  const live = stage === 'cloning' ? progress : null;
+  const countLine = live === null ? null : cloneCountLine(live);
+  /** 0% 时也留一小截：和「还在等」区分开，又不至于让人以为快完了。 */
+  const barWidth = live === null ? 0 : Math.max(2, Math.min(100, live.overall));
   // 状态行：四段文案长度接近，`min-height` 保证它们互相切换时不跳高度
   const status =
     stage === 'probing'
@@ -202,9 +253,41 @@ export function SplashScreen({
         </div>
         <p className="splash-status">{status}</p>
         <p className="splash-detail">{detail}</p>
-        <div className="splash-track" aria-hidden="true">
-          <i />
-        </div>
+        {/* 进度条：`aria-live="off"` 是因为 tick 几十毫秒一条，
+            不让读屏软件把每个百分比都念一遍（状态行本身仍是 polite） */}
+        {live === null ? (
+          <div className="splash-track" aria-hidden="true">
+            <i />
+          </div>
+        ) : (
+          <div
+            className="splash-bar"
+            role="progressbar"
+            aria-label="克隆进度"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={Math.round(live.overall)}
+            aria-live="off"
+          >
+            <i style={{ width: `${barWidth}%` }} />
+          </div>
+        )}
+        {/*
+         * 克隆阶段**始终占住这一行**（没 tick 时是空的）。
+         * 第一条 tick 到达时才挂上来会把整块内容顶高 27px —— 居中的等待层会当场
+         * 往上跳一下，比少一行说明更像出了故障。
+         */}
+        {stage === 'cloning' ? (
+          <p className="splash-progline" aria-live="off">
+            {live === null ? null : (
+              <>
+                <span className="splash-phase">{live.phase}</span>
+                <span className="splash-pct">{live.percent}%</span>
+                {countLine === null ? null : <span className="splash-count">{countLine}</span>}
+              </>
+            )}
+          </p>
+        ) : null}
       </div>
     </div>
   );

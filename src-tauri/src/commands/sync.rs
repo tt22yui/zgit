@@ -4,7 +4,7 @@
 //! 两条贯穿本文件的规则：
 //! 1. **远端 tag 集合要失效**：fetch / pull / push / update / force 之后
 //!    「哪些 tag 只在本地」的答案就变了，不失效的话侧栏徽标要等缓存过期才更新；
-//! 2. **进度事件按仓库归属**：`progress_emitter` 造的回调只认自己那个 `path`，
+//! 2. **进度事件按仓库归属**：`support::progress_emitter` 造的回调只认自己那个 `path`，
 //!    用户在 A 仓库点推送然后切到 B，B 的按钮不会闪。
 //!
 //! ⚠️ 本模块与 crate 根下的 [`crate::sync`]（真正的 git 实现）**同名**，
@@ -17,6 +17,7 @@ use crate::error::AppError;
 use crate::models::{ForceUpdatePlan, SyncOutcome, UpdateAllReport};
 use crate::state::{AppState, BusyKind};
 
+use super::support::progress_emitter;
 use super::{off_thread, require_dir};
 
 /// #21 `fetch` —— `git fetch --all --prune`。
@@ -29,50 +30,6 @@ pub async fn fetch(path: String, state: State<'_, AppState>) -> Result<SyncOutco
     // fetch 会带回新 tag → 「哪些 tag 只在本地」的答案变了，缓存必须失效
     state.invalidate_remote_tags(&target);
     Ok(outcome)
-}
-
-/* ==================== 进度事件（按钮自己承载进度） ==================== */
-
-/**
- * `git:progress` 的载荷：**只描述「哪个仓库的哪件事走到哪」**，不描述 UI。
- *
- * 前端靠 `path` 决定画在哪 —— 这正是「进度归属于发起它的对象」那条规则的落地：
- * 用户在 A 仓库点了推送然后切到 B，事件仍然带 `path = A`，B 的按钮不会闪。
- */
-#[derive(Clone, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-struct GitProgressEvent {
-    /// 归属仓库（绝对路径）
-    path: String,
-    /// `pull` / `push`
-    kind: String,
-    /// 阶段中文名（`接收对象`）
-    phase: String,
-    /// **阶段内**百分比 0~100。阶段之间会重算，前端不要跨阶段累加
-    percent: u8,
-    /// `450/1000` 这类计数，可能为空
-    detail: String,
-}
-
-/// 造一个只认自己仓库的进度回调：别的仓库的事件与它无关。
-fn progress_emitter(app: &tauri::AppHandle, path: &str, kind: &str) -> crate::sync::TickFn {
-    // `emit` 是 `Emitter` trait 的方法，必须在作用域里才可见
-    use tauri::Emitter;
-    let emitter = app.clone();
-    let owner = path.to_string();
-    let kind = kind.to_string();
-    std::sync::Arc::new(move |tick: crate::progress::ProgressTick| {
-        let _ = emitter.emit(
-            "git:progress",
-            GitProgressEvent {
-                path: owner.clone(),
-                kind: kind.clone(),
-                phase: tick.phase,
-                percent: tick.percent,
-                detail: tick.detail,
-            },
-        );
-    })
 }
 
 /// #22 `pull` —— `git pull --ff-only`。

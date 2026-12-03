@@ -9283,6 +9283,66 @@ html[data-platform="mac"] .brand-mark {
   animation: splashRun 1.35s cubic-bezier(0.45, 0.05, 0.55, 0.95) 900ms infinite;
 }
 
+/*
+ * 克隆的确定态进度（v1.2.3）：与不确定态走带占同一处位置，只是宽度可控。
+ *
+ * 4px / 240px 比走带（2px / 160px）大一号：它是这一屏唯一在「说数字」的东西，
+ * 太细会让百分比看着像卡在一条裂缝里。
+ */
+.splash-bar {
+  position: relative;
+  width: 240px;
+  height: 4px;
+  margin-top: 20px;
+  border-radius: 2px;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--border-strong) 55%, transparent);
+}
+.splash-bar i {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  border-radius: 2px;
+  background: var(--accent);
+  /* 200ms：tick 几十毫秒一条，再长会追不上；不设过渡又会一顿一顿 */
+  transition: width 200ms var(--ease-out);
+}
+
+/*
+ * 进度文案：`接收对象 45% · 450 / 共 1,000 个对象`。
+ *
+ * `min-height` 兜住「只有阶段」→「带计数」的切换，避免把下面的内容顶一下；
+ * 计数用等宽字体：它是一串数字，和旁边的中文不是一类东西。
+ */
+.splash-progline {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 8px 0 0;
+  min-height: 19px;
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+  color: var(--text-2);
+}
+.splash-progline .splash-pct {
+  font-family: var(--mono);
+  color: var(--text);
+}
+.splash-progline .splash-count {
+  font-family: var(--mono);
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+
+/* 这两块是**中途**才挂上来的（第一条 tick 到达时），所以不共用上面带 740ms 延迟的入场：
+   延迟会从挂载那一刻重新算起，条会先空等 0.7 秒。 */
+.splash-bar,
+.splash-progline {
+  opacity: 0;
+  animation: splashFade 200ms linear 40ms forwards;
+}
+
 /* ---- 入场：竖线 → 支线 → 三个节点 → 字标 → 状态行 → 走带（总长 880ms） ----
    节点之间错峰 40–50ms 是刻意的：同时出现会读成「闪了一下」，错开才读得出「一个接一个落位」。
    描线用 `pathLength={1}` 归一化，不手算路径长度（换路径时不用跟着改 dasharray）。 */
@@ -9727,7 +9787,9 @@ html[data-platform="mac"] .brand-mark {
   }
   .splash-status,
   .splash-detail,
-  .splash-track {
+  .splash-track,
+  .splash-bar,
+  .splash-progline {
     animation: none;
     opacity: 1;
   }
@@ -9735,6 +9797,8 @@ html[data-platform="mac"] .brand-mark {
     animation: none;
     transform: translateX(80%);
   }
+  /* 确定态条只保留「跳到新宽度」，不做动画过渡 */
+  .splash-bar i { transition: none; }
 }
 
 /* ==========================================================================

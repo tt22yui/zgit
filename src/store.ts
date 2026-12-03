@@ -7177,6 +7177,8 @@ export const useAppStore = create<AppStore>()((set, get) => {
       set({
         busy: { kind: 'clone', label: '克隆中…', path: '' },
         onboard: { kind: 'clone', label: url },
+        // 清掉上一轮残留的 tick：等待层按 kind 认领，不清会把上次的百分比先画一帧
+        progress: null,
       });
       try {
         const snapshot = await ipc.cloneRepo(url, parentDir, options?.mergeNonEmpty ?? false);
@@ -7196,7 +7198,14 @@ export const useAppStore = create<AppStore>()((set, get) => {
         const error = asAppError(e);
         return error;
       } finally {
-        // 一次清掉两个：`busy` 放写锁，`onboard` 收等待层（成功 / 失败都走这里）
+        /*
+         * 一次清掉两个：`busy` 放写锁，`onboard` 收等待层（成功 / 失败都走这里）。
+         *
+         * `progress` **故意留到下一次克隆开始时再清**：等待层还有 160ms 淡出，
+         * 这里立刻清会让那条 100% 的进度条在淡出中途变回不确定态走带 —— 一次明显的闪。
+         * 残留的 tick 不会画到别处：等待层按 `stage === 'cloning'` 认领，
+         * 工具栏 / 任务栏按 `kind` 过滤（克隆的 path 也不是任何标签）。
+         */
         set({ busy: null, onboard: null });
       }
     },

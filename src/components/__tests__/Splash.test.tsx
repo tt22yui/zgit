@@ -60,6 +60,50 @@ describe('SplashScreen · 文案与可达性', () => {
     expect(screen.getByText('从远端取回对象与文件')).toBeInTheDocument();
   });
 
+  it('克隆有真实进度：换成确定态进度条，并报阶段 / 百分比 / 总数', () => {
+    render(
+      <SplashScreen
+        stage="cloning"
+        repoName={null}
+        leaving={false}
+        progress={{ phase: '接收对象', percent: 45, detail: '450/1000', overall: 32 }}
+      />,
+    );
+
+    const bar = screen.getByRole('progressbar', { name: '克隆进度' });
+    expect(bar.getAttribute('aria-valuenow')).toBe('32');
+    expect(screen.getByText('接收对象')).toBeInTheDocument();
+    expect(screen.getByText('45%')).toBeInTheDocument();
+    // 分母就是 git 给的总数（对象数），不编也不换算
+    expect(screen.getByText(/450 \/ 共 1,000 个对象/)).toBeInTheDocument();
+    // 确定态时不再画不确定态走带
+    expect(document.querySelector('.splash-track')).toBeNull();
+  });
+
+  it('检出阶段总数按「个文件」说；其它阶段不认残留的克隆进度', () => {
+    const { rerender } = render(
+      <SplashScreen
+        stage="cloning"
+        repoName={null}
+        leaving={false}
+        progress={{ phase: '检出文件', percent: 60, detail: '300/500', overall: 93 }}
+      />,
+    );
+    expect(screen.getByText(/300 \/ 共 500 个文件/)).toBeInTheDocument();
+
+    // 「正在打开仓库」拿到克隆的残留 tick 也不能画百分比
+    rerender(
+      <SplashScreen
+        stage="loading"
+        repoName="zgit"
+        leaving={false}
+        progress={{ phase: '检出文件', percent: 60, detail: '300/500', overall: 93 }}
+      />,
+    );
+    expect(screen.queryByRole('progressbar')).toBeNull();
+    expect(document.querySelector('.splash-track')).not.toBeNull();
+  });
+
   it('初始化阶段：状态行是「正在初始化仓库…」，说明行说清在哪建 .git', () => {
     render(<SplashScreen stage="initializing" repoName="zgit" leaving={false} />);
 

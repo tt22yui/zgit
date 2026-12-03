@@ -82,6 +82,14 @@ export default function App(): ReactElement {
   const sessionRestored = useAppStore((state) => state.sessionRestored);
   const bootstrap = useAppStore((state) => state.bootstrap);
   const onboard = useAppStore((state) => state.onboard);
+  /*
+   * 克隆的实时进度（`git:progress` 的 `kind === "clone"` 那条）。
+   *
+   * 只认 kind，不比 path：克隆时目标仓库还没建出来，事件里的 path 是父目录。
+   * 其它 kind 的残留 tick 一律不传 —— 等待层的 `stage` 也会再挡一层。
+   */
+  const progress = useAppStore((state) => state.progress);
+  const cloneProgress = progress !== null && progress.kind === 'clone' ? progress : null;
 
   // 冷启动：读 localStorage 偏好 → 探测 git（R-1）→ 最近仓库 → 打开第一个（建第一个标签）
   useEffect(() => {
@@ -315,6 +323,7 @@ export default function App(): ReactElement {
             }
             repoName={shownOnboard?.label ?? null}
             leaving={onboardPhase === 'out'}
+            progress={cloneProgress}
           />
         </div>
       )}
