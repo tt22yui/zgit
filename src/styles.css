@@ -3464,6 +3464,19 @@ body.is-pane-resizing { cursor: col-resize; user-select: none; }
 }
 [data-theme="light"] .menu-item .mi-swatch, [data-theme="warm"] .menu-item .mi-swatch { box-shadow: none; }
 /*
+ * 色标的**空槽**（v0.3.20，`MenuItem.swatchEmpty`）：「这一层有色标列、本行没有颜色」。
+ *
+ * 画成虚线空框而不是「什么都不画」：不画的话这一行的文字会比上下各行左移 18px
+ * （9px 方块 + `.menu-item` 的 9px `gap`）。`box-sizing: border-box` 是必须的 ——
+ * 虚线占 2px，不然空槽会变成 11px，对齐的初衷就没了。
+ */
+.menu-item .mi-swatch.is-empty {
+  background: none;
+  box-shadow: none;
+  border: 1px dashed var(--text-3);
+  box-sizing: border-box;
+}
+/*
  * 行首图标槽（v0.2.0）：定宽 16px、不参与伸缩（`flex: none`）。
  *
  * 尺寸由 `.menu-item svg` 的 15px 决定，这里只管**槽位**：同一条菜单里有没有图标的
@@ -7468,6 +7481,32 @@ body.is-col-resizing { cursor: col-resize; user-select: none; }
   font-family: var(--font);
   color: var(--text-3);
 }
+/* ---------- 克隆弹窗：分组字段（v0.3.20） ----------
+   与同屏两个输入框等高：`.set-select` 全局是 30px（设置页的口径），这一屏的输入框是
+   32px，不改的话下拉会比上面的路径框矮一截，看起来像「没对齐」。 */
+.modal-clone .clone-group-sel { height: 32px; }
+/* 建组入口：一行文字按钮，不是 `.btn`（那一排按钮在这一屏里表示「提交 / 取消」，
+   入口混进去会被当成主操作）。22px 高 = 一行小字 + 上下呼吸，几乎不占高度 ——
+   它换成的输入行是 32px（`.modal-b .field-row`），所以展开时弹窗只涨 4px
+   （有下拉：6 + 22 → 32）；0 个分组时入口没有 `margin-top`，涨 10px（22 → 32）。 */
+.modal-clone .clone-group-new {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  margin-top: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-3);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+.modal-clone .clone-group-new:hover:not([disabled]) { color: var(--accent); }
+.modal-clone .clone-group-new[disabled] { cursor: not-allowed; opacity: .55; }
+/* 0 个分组时入口紧跟在字段名下面：这时没有下拉，`margin-top` 会与 `.field-k` 的
+   5px 下边距叠成 11px，空出一段莫名其妙的留白。 */
+.modal-clone .field-k + .clone-group-new { margin-top: 0; }
 /* 错误行为空时不占位：`.modal-b .err` 的 15px 保底是给多行弹窗留的，
    这里空着一行会让底部按钮离字段很远 */
 .modal-clone .err:empty { display: none; }
@@ -8223,12 +8262,49 @@ select:focus-visible,
   color: var(--text-3);
   cursor: default;
 }
+/* 按钮里的「色标 + 文字」：色标定宽不缩，文字吃满剩余并省略。
+   `display: flex` 是为了让色标与文字在**同一行**垂直居中 —— 没有色标的下拉
+   （设置页选程序）里只有一个子元素，排版与加这条之前完全一样。 */
 .set-select-text {
+  flex: 1 1 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* 文字必须自己再包一层：`.set-select-text` 变成 flex 容器后，裸露的文字节点会被包成
+   **匿名 flex item**，`text-overflow: ellipsis` 对匿名项不生效 —— 长名字会直接顶出去。
+   所以省略号落在这一层（`display: block` 让它在「父级不是 flex」时也照样生效）。 */
+.set-select-label {
+  display: block;
   flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* 行首色标（v0.3.20）：与菜单里的 `.mi-swatch` 同一形状（9px 圆角方块 + 内描边），
+   用户在「克隆到」下拉里看到的色，才和标签连块 / 「移动到分组」菜单里那一块对得上。 */
+.set-select-text .sel-swatch {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
+  box-shadow: inset 0 0 0 1px var(--edge-highlight);
+}
+[data-theme="light"] .set-select-text .sel-swatch,
+[data-theme="warm"] .set-select-text .sel-swatch { box-shadow: none; }
+/* 「不分组」这一项没有颜色，但**位置要留着**：同层别行都有 9px 方块，少画一块文字就左移
+   18px。虚线空框既占住槽位，又明说「不属于任何一组」（与原型 `.sw-none` 同画法）。
+   `box-sizing: border-box` 是为了让 1px 虚线不吃掉尺寸 —— 否则空槽变成 11px，照样错位。 */
+.set-select-text .sel-swatch.is-empty {
+  background: none;
+  box-shadow: none;
+  border: 1px dashed var(--text-3);
+  box-sizing: border-box;
 }
 .set-select-caret {
   flex: none;

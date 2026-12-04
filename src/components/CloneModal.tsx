@@ -21,15 +21,35 @@
  *
  * 成功后关闭弹窗，新仓库作为**新标签激活**（由 `store.cloneRepo` 完成）+ toast。
  * 失败不留残标签（后端 clone 失败时不返回快照，前端也就不建标签）。
+ *
+ * ## 分组（v0.3.20）
+ *
+ * 「克隆到」之后多一个 `.field`：把这次克隆出来的仓库**直接放进**某个标签分组。
+ *
+ * - 已有分组时：一行自绘下拉（首项恒为「不分组」），下面一行「＋ 新建分组…」；
+ * - **一个分组都没有**时不画下拉（空选择器只是噪音），只留一行「＋ 新建分组并放进去」；
+ * - 点建组入口 → **就地**把那一行换成输入行（不弹第二个对话框、不关弹窗）：
+ *   回车 = 确定、Esc = 取消。确定后下拉的值变成新组名，但**先不落 store** ——
+ *   克隆失败不该在标签条上留下一个空分组，登记发生在 `store.addTab` 里；
+ * - 默认恒为「不分组」，**不记忆上次选择**（`prefill.group` 是唯一例外：那是同一次
+ *   克隆被认证失败打断后回来的回程票，不是「记住上次」）。
  */
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactElement } from 'react';
+import {
+  useEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type ReactElement,
+} from 'react';
 
 import { pickFolder } from '../lib/folder';
 import { errorDetail, errorText } from '../lib/err';
 import { remoteAllowed, remoteHint } from '../lib/cloneUrl';
 import { PLATFORM, type Platform } from '../lib/platform';
+import { GROUP_COLORS, MAX_GROUPS, normalizeTabGroup } from '../lib/tabs';
 import { useAppStore, type ClonePrefill } from '../store';
 import { IconWarn } from './Icons';
+import { Select } from './Select';
 import { tip } from './Tooltip';
 
 const IS_MAC = PLATFORM === 'mac';
@@ -102,6 +122,7 @@ export function CloneModal({ prefill }: { prefill?: ClonePrefill } = {}): ReactE
   const setOverlay = useAppStore((state) => state.setOverlay);
   const cloneRepo = useAppStore((state) => state.cloneRepo);
   const busy = useAppStore((state) => state.busy);
+  const groups = useAppStore((state) => state.groups);
 
   /*
    * 懒初始化：默认值只算一次，挂载后用户改过的内容不会被后面几次 store 更新覆盖回去。
@@ -120,14 +141,121 @@ export function CloneModal({ prefill }: { prefill?: ClonePrefill } = {}): ReactE
   const [submitting, setSubmitting] = useState(false);
   /** 目标目录非空 → 停下来问一次，而不是直接失败（`TARGET_NOT_EMPTY` 不是终态） */
   const [nonEmpty, setNonEmpty] = useState(false);
+  /**
+   * 分组（v0.3.20）：`''` = 不分组（**默认值，不记忆上次选择**）。
+   *
+   * 初值只认 `prefill.group`：那是「同一次克隆被认证失败打断 → 登录 → 回来」的回程票，
+   * 不是偏好。下一次打开克隆框仍然是 `''`。
+   */
+  const [group, setGroup] = useState(() => prefill?.group ?? '');
+  /** 建组输入行是否展开（就地展开，不弹第二个对话框） */
+  const [newOpen, setNewOpen] = useState(false);
+  /** 建组输入框的内容（点开入口时带上当前选中的组名，方便「建一个差不多的」） */
+  const [draft, setDraft] = useState('');
   const urlRef = useRef<HTMLInputElement | null>(null);
+  const groupInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     urlRef.current?.focus();
   }, []);
 
+  /** 展开输入行就把焦点送进去：用户刚点的是「新建」，下一步一定是打字 */
+  useEffect(() => {
+    if (newOpen) {
+      groupInputRef.current?.focus();
+    }
+  }, [newOpen]);
+
   const name = repoNameFromUrl(url);
   const target = cloneTargetPath(dir, name);
+
+  /** 克隆进行中：下拉与建组入口都要停手（此时改分组没有意义，落库也来不及） */
+  const cloning = submitting || busy?.kind === 'clone';
+  /** 分组已到上限：入口禁用，tooltip 说明为什么 */
+  const groupFull = groups.length >= MAX_GROUPS;
+
+  /*
+   * 下拉选项：首项恒为「不分组」，其余按 `groups` 的登记顺序排（顺序 = 创建顺序，
+   * 与标签条上的色号 `index % 6` 同源，所以色标在菜单里和标签条上是同一个颜色）。
+   *
+   * 第三段是**本地临时项**：用户刚在弹窗里新建、还没登记进 store 的组。没有它的话，
+   * 下拉显示不出刚建的名字（`value` 不在 `options` 里 → 退化成「请选择」），
+   * 看起来像「建组没成功」。色号按它将要占据的下标算（`groups.length % 6`）。
+   */
+  const groupOptions = [
+    { value: '', label: '不分组' },
+    ...groups.map((groupName, index) => ({
+      value: groupName,
+      label: groupName,
+      swatch: `var(--tag-g${index % GROUP_COLORS})`,
+    })),
+    ...(group !== '' && !groups.includes(group)
+      ? [
+          {
+            value: group,
+            label: group,
+            swatch: `var(--tag-g${groups.length % GROUP_COLORS})`,
+          },
+        ]
+      : []),
+  ];
+
+  /** 点「＋ 新建分组…」：就地展开输入行，并把当前选择带进输入框 */
+  const openGroupInput = (): void => {
+    setNewOpen(true);
+    setDraft(group);
+  };
+
+  /** 「取消」：收起输入行，下拉的值保持原样（用户只是改主意了） */
+  const cancelGroup = (): void => {
+    setNewOpen(false);
+    setDraft('');
+  };
+
+  /**
+   * 输入框里的名字 → 归一化后的组名（`null` = 空名字 / 已满 24 组，都不该生效）。
+   *
+   * `normalizeTabGroup` 会 trim、截 16 字、忽略大小写匹配已有分组（命中就用登记的拼写）。
+   * 副本 `next` 只是为了让「满 24 组」返回 `null` 时不污染真 `groups` —— 真正的登记
+   * 发生在 `store.addTab`（克隆成功那一刻），这样克隆失败不会留下空分组。
+   */
+  const resolveDraft = (): string | null => {
+    if (draft.trim() === '') {
+      return null;
+    }
+    return normalizeTabGroup(draft, [...groups]);
+  };
+
+  /** 「确定」：收下名字、收起输入行（下拉的值立刻变成它） */
+  const confirmGroup = (): void => {
+    const picked = resolveDraft();
+    if (picked === null) {
+      // 空名字（按钮本来已禁用）/ 到上限：兜底，别把无效值塞进下拉
+      return;
+    }
+    setGroup(picked);
+    setNewOpen(false);
+    setDraft('');
+  };
+
+  /** 输入行里的回车 / Esc：只作用于这一行，别把 Esc 泄露给「关闭弹窗」 */
+  const onGroupKeyDown = (event: KeyboardEvent<HTMLInputElement>): void => {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      event.stopPropagation();
+      confirmGroup();
+      return;
+    }
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      /*
+       * 必须拦住：`useShortcuts` 在 window 上监听 Esc 并关掉 overlay（见该文件「浮层菜单 →
+       * 弹窗 → 输入框失焦」那段），不 stopPropagation 的话「取消建组」会连整个克隆框一起关掉。
+       */
+      event.stopPropagation();
+      cancelGroup();
+    }
+  };
 
   /**
    * `mergeNonEmpty = true` 时走合并式克隆（目标目录已确认非空）。
@@ -158,8 +286,27 @@ export function CloneModal({ prefill }: { prefill?: ClonePrefill } = {}): ReactE
       return;
     }
     setError('');
+    /*
+     * 提交这一刻「真正生效的分组」。
+     *
+     * 输入行还开着、里面又已经打了名字时，按「用户就是想让这个名字生效」处理：否则打完
+     * 名字直接点「开始克隆」，会**静默**按「不分组」克隆（名字白打了，仓库也没进组）。
+     * 顺手把输入行收掉，让界面与真正提交的值一致 —— 失败留在弹窗里重试时也不会看错。
+     */
+    const picked = newOpen ? (resolveDraft() ?? group) : group;
+    if (newOpen) {
+      setNewOpen(false);
+      setDraft('');
+    }
+    if (picked !== group) {
+      setGroup(picked);
+    }
     setSubmitting(true);
-    const failure = await cloneRepo(remote, parent, { mergeNonEmpty });
+    const failure = await cloneRepo(remote, parent, {
+      mergeNonEmpty,
+      // `''` = 不分组；组名的登记交给 store（克隆成功才登记，失败不留空组）
+      group: picked === '' ? null : picked,
+    });
     setSubmitting(false);
     if (failure === null) {
       setOverlay(null);
@@ -186,7 +333,12 @@ export function CloneModal({ prefill }: { prefill?: ClonePrefill } = {}): ReactE
         error: failure,
         path: parent,
         remoteUrl: remote,
-        prefill: { url: remote, dir: parent },
+        prefill: {
+          url: remote,
+          dir: parent,
+          // 分组也一起带回去：让用户回来时不用重选一遍（`undefined` = 当时没选）
+          group: picked === '' ? undefined : picked,
+        },
       });
       return;
     }
@@ -285,6 +437,67 @@ export function CloneModal({ prefill }: { prefill?: ClonePrefill } = {}): ReactE
           >
             {target === '' ? '填好父目录后显示最终位置' : `将克隆到 ${target}`}
           </div>
+        </div>
+
+        {/* 分组（v0.3.20）：0 个分组时不画空下拉，只留一行建组入口 */}
+        <div className="field">
+          <span className="field-k">分组（可选）</span>
+          {groups.length > 0 ? (
+            <Select
+              className="set-select clone-group-sel"
+              ariaLabel="克隆后放进哪个分组"
+              value={group}
+              options={groupOptions}
+              onChange={setGroup}
+              disabled={cloning}
+            />
+          ) : null}
+          {newOpen ? (
+            /* 就地换成输入行：不弹第二个对话框、不关弹窗（高度只差这一行） */
+            <div className="field-row">
+              <input
+                ref={groupInputRef}
+                id="cloneGroupName"
+                type="text"
+                value={draft}
+                /*
+                 * 按 **UTF-16 码元**计数，与 `normalizeTabGroup` 的「按码点截 16」差一点
+                 * （一个 emoji 占 2 个码元）。这里只是别让输入框无限长，真正的截断在
+                 * `normalizeTabGroup`，两处都做才既看得见上限又不会被截歪。
+                 */
+                maxLength={16}
+                placeholder="新分组名（最多 16 字）"
+                aria-label="新分组名"
+                autoComplete="off"
+                spellCheck={false}
+                onChange={(event) => {
+                  setDraft(event.target.value);
+                }}
+                onKeyDown={onGroupKeyDown}
+              />
+              <button
+                className="btn"
+                type="button"
+                disabled={draft.trim() === '' || cloning}
+                onClick={confirmGroup}
+              >
+                确定
+              </button>
+              <button className="btn" type="button" onClick={cancelGroup}>
+                取消
+              </button>
+            </div>
+          ) : (
+            <button
+              className="clone-group-new"
+              type="button"
+              disabled={groupFull || cloning}
+              title={groupFull ? `最多 ${MAX_GROUPS} 个分组，先去掉一些再用` : undefined}
+              onClick={openGroupInput}
+            >
+              {groups.length > 0 ? '＋ 新建分组…' : '＋ 新建分组并放进去'}
+            </button>
+          )}
         </div>
 
         {/* 目标目录非空时，这里换成一次明确的确认，而不是把错误甩在 `.err` 里 */}

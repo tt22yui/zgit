@@ -172,6 +172,14 @@ export interface ClonePrefill {
   url: string;
   /** 克隆到的父目录 */
   dir: string;
+  /**
+   * 分组（v0.3.20）。
+   *
+   * 同一张回程票上多带一个值：用户在克隆框里选好了分组、却因为认证失败被换成登录表单，
+   * 登录回来重开克隆框时下拉不该悄悄变回「不分组」—— 那等于让他重选一遍。
+   * `undefined` = 当时没选分组（下拉回到「不分组」）。
+   */
+  group?: string;
 }
 
 /**
@@ -1444,11 +1452,15 @@ export interface AppStore {
   /**
    * `mergeNonEmpty = true` 时允许克隆进非空目录（合并式，同名保留本地）。
    * 默认 `false`：目标非空会返回 `TARGET_NOT_EMPTY`，由调用方决定要不要问用户。
+   *
+   * `group`（v0.3.20）：克隆成功后把新仓库直接放进这个分组（`null` / 省略 = 不分组）。
+   * 组名没登记过就在这里登记（`normalizeTabGroup` 的规则），**失败不留空分组** ——
+   * 登记发生在克隆成功之后的 `addTab` 里，不是提交前。
    */
   cloneRepo: (
     url: string,
     parentDir: string,
-    options?: { mergeNonEmpty?: boolean },
+    options?: { mergeNonEmpty?: boolean; group?: string | null },
   ) => Promise<AppError | null>;
   /**
    * 用外部程序打开。
@@ -2611,8 +2623,16 @@ export const useAppStore = create<AppStore>()((set, get) => {
    *
    * 已有 12 张时**拒绝新建**（T-04 / F-6）：只 toast，不建标签、不改激活标签。
    * 不留半成品是这里的重点 —— 建了标签却没数据片，重启就会变成一张打不开的占位。
+   *
+   * `groupName`（v0.3.20）：新标签**这一次**落进哪个分组。克隆框选好分组后一路传到这里。
+   * 不传 / 传 `null` = 不指定，沿用 `prev?.group`（懒加载、重开已有关闭过的仓库都是这条路）。
+   * 分组名在这一刻才**登记**（`normalizeTabGroup` 会就地 push），所以克隆失败时
+   * `groups` 一个空组都不会多 —— 用户不会在标签条上看到自己从没建成的东西。
    */
-  const addTab = async (snapshot: RepoSnapshot): Promise<void> => {
+  const addTab = async (
+    snapshot: RepoSnapshot,
+    groupName?: string | null,
+  ): Promise<void> => {
     const state = get();
     const prefs = state.prefs;
     const existing = state.openTabs.find((tab) => sameRepo(tab, snapshot.path));
@@ -2624,6 +2644,17 @@ export const useAppStore = create<AppStore>()((set, get) => {
       state.pushToast('warn', '最多同时打开 12 个仓库', '先关掉一个标签再打开新的');
       return;
     }
+    /*
+     * 分组归属（v0.3.20）。
+     *
+     * 先在**副本**上算，`normalizeTabGroup` 命中已有分组时返回登记的拼写（忽略大小写），
+     * 未登记且未满 24 时会把名字 push 进副本并返回它。`null` = 上限了 / 名字是空的。
+     */
+    const nextGroups = state.groups.slice();
+    const wanted =
+      groupName == null || groupName.trim() === ''
+        ? null
+        : normalizeTabGroup(groupName, nextGroups);
     // 跨重启恢复出来的标签：`tabMeta[key]` 是 `pendingTabMeta` 造的占位，
     // 里面已经带着会话里的别名 / 分组 / 固定。新 meta 必须继承它们，
     // 否则懒加载完成的那一刻就把用户的元数据擦掉了（D-3 / PIN-01）。
@@ -2636,7 +2667,8 @@ export const useAppStore = create<AppStore>()((set, get) => {
       loading: false,
       stale: false,
       alias: prev?.alias ?? null,
-      group: prev?.group ?? null,
+      // 这次点名了分组就用它；没点名（懒加载 / 重开）才沿用原归属
+      group: wanted ?? prev?.group ?? null,
       pin: prev?.pin ?? null,
     };
     const tab: TabSnapshot = {
@@ -2669,6 +2701,12 @@ export const useAppStore = create<AppStore>()((set, get) => {
       perRepo: { ...prev.perRepo, [key]: tab },
       tabMeta: { ...prev.tabMeta, [key]: meta },
       openTabs: existing === undefined ? [...prev.openTabs, key] : prev.openTabs,
+      /*
+       * 只在**登记了新分组**时换 `groups` 的数组身份：没登记就别动引用，
+       * 否则每一次开标签都会让所有订阅 `groups` 的组件重渲染一遍（标签条 / 克隆框下拉）。
+       * 数量变没变是这里唯一可靠的判据 —— 同名的组在 `normalizeTabGroup` 里已被复用。
+       */
+      groups: nextGroups.length === state.groups.length ? prev.groups : nextGroups,
     }));
     await activate(key);
     // 新标签没有缓存 → 直接 full（这是「首次打开」的代价，不在切标签的口径里）
@@ -7185,7 +7223,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
         // 先释放写锁：`activate` 里的 `refreshActiveTab` 在 `busy !== null` 时会直接返回，
         // 否则新标签建出来是空的（列表要等下一次手动刷新才有数据）。
         set({ busy: null });
-        await addTab(snapshot);
+        await addTab(snapshot, options?.group ?? null);
         try {
           const recent = await ipc.listRecentRepos();
           set({ recentRepos: recent });
