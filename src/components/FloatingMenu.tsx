@@ -68,6 +68,19 @@ export interface MenuItem {
    */
   swatch?: string;
   /**
+   * 「这一层有色标列，本行没有颜色」的空槽（v0.3.20，只给 `Select` 的「不分组」用）。
+   *
+   * 为什么需要它：`swatch` 是「画一块颜色」，而「没有颜色」也是一个**位置**。
+   * 同一层里别行都有 9px 方块时，这行不画就是文字左移 18px（9px + `.menu-item` 的 9px
+   * `gap`），一眼就看出参差。`true` 时渲染一个同样 9px 的**虚线空框**（不给底色），
+   * 与 `clone-group.html` 原型里「不分组」的画法一致：占位但明说「没有颜色」。
+   *
+   * 与 `icon` 的空槽（`.mi-ico.is-empty`）是两条独立通道：那一列是 16px 图标槽，
+   * 由 `FloatingMenu` 按整层自动补；这一列由**调用方**决定要不要补 —— 只有
+   * 「选项里混着有色 / 无色」的下拉才需要，菜单不该替别处猜。
+   */
+  swatchEmpty?: boolean;
+  /**
    * 行首图标（v0.2.0）。
    *
    * 调用方传一个**已带好 `currentColor`** 的 svg 元素（`Icons.tsx` 里那些都满足）。
@@ -495,10 +508,10 @@ export function FloatingMenu({
             onPick(item.key, item);
           }}
         >
-          {item.swatch === undefined ? null : (
+          {item.swatch === undefined && item.swatchEmpty !== true ? null : (
             <span
-              className="mi-swatch"
-              style={{ background: item.swatch }}
+              className={item.swatch === undefined ? 'mi-swatch is-empty' : 'mi-swatch'}
+              style={item.swatch === undefined ? undefined : { background: item.swatch }}
               aria-hidden="true"
             />
           )}

@@ -19,6 +19,15 @@ import { IconChevron } from './Icons';
 export interface SelectOption {
   value: string;
   label: string;
+  /**
+   * 行首色标（`CSS color`，令牌或字面量都行；v0.3.20 克隆弹窗的「分组」用它）。
+   *
+   * `undefined` = 这一项**没有颜色**（例如「不分组」）。没有颜色不等于「不该占位」：
+   * 只要这一层里有别的项带色标，空的那一项也得留出同样的 9px 槽位，否则它的文字会比
+   * 上下各行左移 18px（9px 方块 + 9px `gap`）。槽位由这里传 `swatch` / 留空决定，
+   * 具体画法见 `FloatingMenu` 的 `swatchEmpty`。
+   */
+  swatch?: string;
 }
 
 export interface SelectProps {
@@ -53,6 +62,16 @@ export function Select({
   } | null>(null);
 
   const current = options.find((option) => option.value === value);
+  /**
+   * 这一组选项里有没有**色标列**。
+   *
+   * 有列时，没有颜色的那一项（「不分组」）也要画一个空槽（虚线小方框）：
+   * 少画一个 9px 方块就是整行文字左移 18px，菜单和按钮上的当前值都会看起来「错位」。
+   * 一层里没有任何色标时一个槽都不画 —— 别处的下拉（设置页选程序）排版零变化。
+   */
+  const swatchColumn = options.some((option) => option.swatch !== undefined);
+  /** 当前值有没有颜色（`current` 为空时按「没有」处理：占位文案不该带色标） */
+  const currentSwatch = current?.swatch;
 
   return (
     <>
@@ -77,7 +96,19 @@ export function Select({
           setAnchor({ left: box.left, top: box.top, width: box.width, height: box.height });
         }}
       >
-        <span className="set-select-text">{current?.label ?? placeholder}</span>
+        <span className="set-select-text">
+          {currentSwatch !== undefined ? (
+            <span
+              className="sel-swatch"
+              style={{ background: currentSwatch }}
+              aria-hidden="true"
+            />
+          ) : swatchColumn && current !== undefined ? (
+            /* 有颜色列、但当前值没有颜色 → 虚线空槽（与菜单里那一行同形） */
+            <span className="sel-swatch is-empty" aria-hidden="true" />
+          ) : null}
+          <span className="set-select-label">{current?.label ?? placeholder}</span>
+        </span>
         <IconChevron className="set-select-caret" />
       </button>
       {anchor === null ? null : (
@@ -91,6 +122,9 @@ export function Select({
             key: option.value,
             label: option.label,
             checked: option.value === value,
+            swatch: option.swatch,
+            // 这一层有色标列、这行却没有颜色（「不分组」）→ 占住槽位，文字才与上下对齐
+            swatchEmpty: swatchColumn && option.swatch === undefined,
           }))}
           onClose={() => {
             setAnchor(null);
