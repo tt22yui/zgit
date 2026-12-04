@@ -254,7 +254,7 @@
     }
   },
   {
-    "name": "13 条截 12 条并保住 active（active 是被先丢掉的最老那条）",
+    "name": "21 条截 20 条并保住 active（active 是被先丢掉的最老那条）",
     "input": {
       "v": 1,
       "tabs": [
@@ -270,7 +270,15 @@
         { "path": "D:/repo-9", "name": "repo-9" },
         { "path": "D:/repo-10", "name": "repo-10" },
         { "path": "D:/repo-11", "name": "repo-11" },
-        { "path": "D:/repo-12", "name": "repo-12" }
+        { "path": "D:/repo-12", "name": "repo-12" },
+        { "path": "D:/repo-13", "name": "repo-13" },
+        { "path": "D:/repo-14", "name": "repo-14" },
+        { "path": "D:/repo-15", "name": "repo-15" },
+        { "path": "D:/repo-16", "name": "repo-16" },
+        { "path": "D:/repo-17", "name": "repo-17" },
+        { "path": "D:/repo-18", "name": "repo-18" },
+        { "path": "D:/repo-19", "name": "repo-19" },
+        { "path": "D:/repo-20", "name": "repo-20" }
       ],
       "active": "D:/repo-0"
     },
@@ -288,7 +296,15 @@
         { "path": "D:/repo-9", "name": "repo-9", "alias": null, "group": null, "pin": null },
         { "path": "D:/repo-10", "name": "repo-10", "alias": null, "group": null, "pin": null },
         { "path": "D:/repo-11", "name": "repo-11", "alias": null, "group": null, "pin": null },
-        { "path": "D:/repo-12", "name": "repo-12", "alias": null, "group": null, "pin": null }
+        { "path": "D:/repo-12", "name": "repo-12", "alias": null, "group": null, "pin": null },
+        { "path": "D:/repo-13", "name": "repo-13", "alias": null, "group": null, "pin": null },
+        { "path": "D:/repo-14", "name": "repo-14", "alias": null, "group": null, "pin": null },
+        { "path": "D:/repo-15", "name": "repo-15", "alias": null, "group": null, "pin": null },
+        { "path": "D:/repo-16", "name": "repo-16", "alias": null, "group": null, "pin": null },
+        { "path": "D:/repo-17", "name": "repo-17", "alias": null, "group": null, "pin": null },
+        { "path": "D:/repo-18", "name": "repo-18", "alias": null, "group": null, "pin": null },
+        { "path": "D:/repo-19", "name": "repo-19", "alias": null, "group": null, "pin": null },
+        { "path": "D:/repo-20", "name": "repo-20", "alias": null, "group": null, "pin": null }
       ],
       "active": "D:/repo-0",
       "groups": []

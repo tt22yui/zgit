@@ -944,6 +944,16 @@ export interface AppStore {
    * 后端 `set_git_path` 已经负责校验 / 落盘 / 清探测缓存，所以这里再问一次就能拿到新状态。
    */
   refreshGitProbe: () => Promise<void>;
+  /**
+   * 标签容量前置守卫（T-04 / F-6）：满员时 toast 并返回 `true`，调用方应立即停手。
+   *
+   * 判据放在**动作入口**（`openRepo` / `initRepo` / 选择目录之前），而不是等 `addTab`
+   * 才发现 —— 用户不该先选目录、甚至克隆完才被告知开不了。
+   *
+   * @param path 目标仓库路径；同一个仓库已在标签里（不算新增）时不拦，
+   *             由调用方走「切过去」的分支。
+   */
+  blockIfTabsFull: (path?: string | null) => boolean;
   /** 打开或激活一个仓库（Q-10：先 `open_repo` 成功，再建标签） */
   openRepo: (path: string) => Promise<AppError | null>;
   /** R-2：把一个文件夹变成 Git 仓库（`git init`） */
@@ -2518,7 +2528,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
       `switch:first-frame tab=${baseName(next)} epoch=${get().activeEpoch} ms=${elapsedSinceSwitch()}`,
     );
     // 不再调 `applyPrefsToDom`：主题是**全局**的，切标签重放一次纯属白算，
-    // 而它每次都要写一轮 DOM 属性（12 张标签来回切时是可感知的成本）。
+    // 而它每次都要写一轮 DOM 属性（标签满 20 张时来回切是可感知的成本）。
     // 详情：缓存里有就直接用，只有 null 才去拉（`hydrateDetail` 里判）
     void get().hydrateDetail();
     /*
@@ -2621,7 +2631,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
    * `openTabs` 里是旧拼写、`perRepo` / `activeTab` 是新拼写 →
    * `activeTab` 不在 `openTabs` 里，标签条会「没有一张是激活的」。
    *
-   * 已有 12 张时**拒绝新建**（T-04 / F-6）：只 toast，不建标签、不改激活标签。
+   * 已有 20 张时**拒绝新建**（T-04 / F-6）：只 toast，不建标签、不改激活标签。
    * 不留半成品是这里的重点 —— 建了标签却没数据片，重启就会变成一张打不开的占位。
    *
    * `groupName`（v0.3.20）：新标签**这一次**落进哪个分组。克隆框选好分组后一路传到这里。
@@ -2637,11 +2647,12 @@ export const useAppStore = create<AppStore>()((set, get) => {
     const prefs = state.prefs;
     const existing = state.openTabs.find((tab) => sameRepo(tab, snapshot.path));
     const key = existing ?? snapshot.path;
-    // T-04 / F-6：12 张是**运行时上限**，与会话恢复上限同值（D-6）。
-    // 只在「真的要新建一张」时拦（`existing === undefined`）：其余调用都来自懒加载
-    // （标签已在 `openTabs` 里），那种情况不能拦，否则恢复会话时永远打不开满标签的仓库。
-    if (existing === undefined && state.openTabs.length >= MAX_SESSION_TABS) {
-      state.pushToast('warn', '最多同时打开 12 个仓库', '先关掉一个标签再打开新的');
+    /*
+     * T-04 / F-6：座位判据统一在 `blockIfTabsFull` 里（入口先拦，这里是最后一道兜底）。
+     * 只有「真的要新建一张」才会被判满；其余调用来自懒加载（标签已在 `openTabs` 里），
+     * 满员时也必须放行，否则恢复会话后一张标签都打不开。
+     */
+    if (get().blockIfTabsFull(snapshot.path)) {
       return;
     }
     /*
@@ -3387,7 +3398,42 @@ export const useAppStore = create<AppStore>()((set, get) => {
 
     /* ============================== 打开仓库 ============================== */
 
+    /**
+     * 标签容量前置守卫（T-04 / F-6）。返回 `true` = 已满且已 toast，调用方立刻停手。
+     *
+     * 判据只有两条，但必须一起看：
+     * - **满了吗**：`openTabs.length >= MAX_SESSION_TABS`；
+     * - **这次算新增吗**：`path` 已在标签里就不算（`openRepo` 会切过去；懒加载也必须放行）。
+     *
+     * 为什么放在动作入口而不是 `addTab`：`addTab` 是链路末端，等它拦的时候目录已经选完、
+     * 克隆已经跑完 —— 用户白操作一场。所以 `openRepo` / `initRepo` / `cloneRepo`
+     * 以及「弹选择器 / 克隆框之前」都先问这里一次，`addTab` 只留作竞态的兜底。
+     */
+    blockIfTabsFull: (path) => {
+      const state = get();
+      if (state.openTabs.length < MAX_SESSION_TABS) {
+        return false;
+      }
+      if (path != null && state.openTabs.some((tab) => sameRepo(tab, path))) {
+        return false;
+      }
+      state.pushToast(
+        'warn',
+        `最多同时打开 ${MAX_SESSION_TABS} 个仓库`,
+        '先关掉一个标签再打开新的；要切到已经打开的仓库，直接点标签条',
+      );
+      return true;
+    },
+
     openRepo: async (path: string) => {
+      /*
+       * 前置守卫：满员时**在 `ipc.openRepo` 之前**就拒绝。
+       * 放在最前面而不是 `addTab` 里：`open_repo` 要读 refs / log / status 全量，
+       * 跑完再被丢掉等于白等一遍；用户也少选一次目录（`pickAndOpenRepo` 另有弹框前的同一条守卫）。
+       */
+      if (get().blockIfTabsFull(path)) {
+        return null;
+      }
       // 允许在写操作进行中打开/切换仓库：后端 `open_repo` 不拿写锁，跨仓库串味由每个
       // await 之后的 `sameRepo(activeTab, target)` 守卫兜住；忙碌指示按 `busy.path` 隔离。
       const state = get();
@@ -3455,6 +3501,15 @@ export const useAppStore = create<AppStore>()((set, get) => {
       // P2：同上，`git init` 是写操作，忙时必须挡住
       if (!ensureIdle()) {
         return new AppError('BUSY', '另一个操作正在进行中，请等它完成后再试');
+      }
+      /*
+       * 前置守卫：满员就不 `git init`。
+       *
+       * `git init` 是**落盘写操作**：先跑完再被 `addTab` 拦，目录已经变成 Git 仓库，
+       * 却没有标签装它 —— 用户得到的是「操作做了一半」而不是「开不了新标签」。
+       */
+      if (get().blockIfTabsFull(path)) {
+        return null;
       }
       /*
        * 等待层：`git init` 通常几百毫秒，但这一下此前**完全没有反馈** ——

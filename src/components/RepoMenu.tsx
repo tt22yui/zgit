@@ -23,6 +23,7 @@ import { useEffect, useRef, useState, type ReactElement, type RefObject } from '
 
 import { clampToViewport } from '../lib/menu';
 import { openCloneDialog, pickAndInitRepo, pickAndOpenRepo } from '../lib/repoActions';
+import { MAX_SESSION_TABS } from '../lib/session';
 import { useAppStore } from '../store';
 import { IconClone, IconFolder, IconPlus } from './Icons';
 
@@ -32,6 +33,14 @@ export interface RepoMenuProps {
 
 export function RepoMenu({ anchor }: RepoMenuProps): ReactElement {
   const setOverlay = useAppStore((state) => state.setOverlay);
+  /*
+   * 满员时三个入口都置灰，并把副文案换成原因。
+   *
+   * 放在菜单里而不是禁用 `+`：点开 `+` 是对的动作（用户就是要开新仓库），
+   * 让他看见「为什么开不了、该怎么办」比按钮点不动更有用。
+   */
+  const full = useAppStore((state) => state.openTabs.length >= MAX_SESSION_TABS);
+  const fullNote = `最多同时打开 ${MAX_SESSION_TABS} 个仓库，先关掉一个标签`;
 
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
@@ -93,26 +102,43 @@ export function RepoMenu({ anchor }: RepoMenuProps): ReactElement {
       <button
         className="menu-item"
         type="button"
+        disabled={full}
         onClick={openCloneDialog}
       >
         <IconClone />
         <span className="mi-main">
           克隆仓库…
-          <span className="mi-sub">从远端复制一份到本机，克隆完直接打开</span>
+          <span className="mi-sub">
+            {full ? fullNote : '从远端复制一份到本机，克隆完直接打开'}
+          </span>
         </span>
       </button>
-      <button className="menu-item" type="button" onClick={() => void pickAndOpenRepo()}>
+      <button
+        className="menu-item"
+        type="button"
+        disabled={full}
+        onClick={() => void pickAndOpenRepo()}
+      >
         <IconFolder />
         <span className="mi-main">
           打开仓库文件夹…
-          <span className="mi-sub">选一个已有的 Git 仓库；都没有会提示在此处初始化</span>
+          <span className="mi-sub">
+            {full ? fullNote : '选一个已有的 Git 仓库；都没有会提示在此处初始化'}
+          </span>
         </span>
       </button>
-      <button className="menu-item" type="button" onClick={() => void pickAndInitRepo()}>
+      <button
+        className="menu-item"
+        type="button"
+        disabled={full}
+        onClick={() => void pickAndInitRepo()}
+      >
         <IconPlus />
         <span className="mi-main">
           新建仓库（git init）…
-          <span className="mi-sub">选一个文件夹，空文件夹会被变成 Git 仓库</span>
+          <span className="mi-sub">
+            {full ? fullNote : '选一个文件夹，空文件夹会被变成 Git 仓库'}
+          </span>
         </span>
       </button>
     </div>

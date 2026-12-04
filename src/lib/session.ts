@@ -15,7 +15,7 @@
  *
  * 四条硬约束：
  * 1. **读必须容错**：后端返回坏结构 / `v` 不匹配 / `tabs` 不是数组 → 当作没有会话，绝不抛；
- * 2. **上限 12**：保存时截断，保留最近打开的 12 个，并保证当前激活的那个一定在列；
+ * 2. **上限 20**（`MAX_SESSION_TABS`）：保存时截断，保留最近打开的，并保证当前激活的那个一定在列；
  * 3. **写失败静默**：会话只是「下次启动的便利」，写不进去不能影响界面；
  * 4. **diff 子窗口不读不写**（由 store 层决定是否调用，本模块不判断窗口）。
  *
@@ -42,7 +42,7 @@ export type { SessionTab, TabsSession };
 /** 会话结构版本。 */
 export const TABS_VERSION = 1;
 /** 最多恢复多少个标签（与 Rust `MAX_SESSION_TABS` 同口径）。 */
-export const MAX_SESSION_TABS = 12;
+export const MAX_SESSION_TABS = 20;
 
 /** 空会话（`loadSession` 的所有失败分支都回它）。 */
 export function emptySession(): TabsSession {

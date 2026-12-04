@@ -1,13 +1,13 @@
 // @vitest-environment jsdom
 /**
- * T03 · 标签动作与会话接线（别名 / 分组 / 固定 / 关闭族 / 空态 / 12 张上限）。
+ * T03 · 标签动作与会话接线（别名 / 分组 / 固定 / 关闭族 / 空态 / 标签上限）。
  *
  * 这里断言的是**动作本身**（返回值、store 状态、落盘内容与顺序），不是 UI：
  * - CLS-05 的 busy 守卫按仓库隔离，四个关闭动作返回 false + toast；
  * - CLS-02/03 的批量关闭保留固定标签；CLS-04 的邻居按**视觉顺序**（不是 `openTabs`）；
  * - §1.7 的落盘通道：主动操作走 `flushSession()` 立即写，切标签仍走 200ms 防抖；
  * - §2.3 的空态迁移：`repo === null && !repoLoading`（Guard 才会渲染起始页）；
- * - T-04 / F-6 的 12 张上限；
+ * - T-04 / F-6 的标签上限（`MAX_SESSION_TABS`）；
  * - D-3 / PIN-01：跨重启恢复后别名 / 分组 / 固定必须还在（占位 meta 与懒加载都不能擦）。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -17,7 +17,7 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
 
 import { change, installMockGit, type MockGit } from './test/gitMock';
 import { cloneDefaults } from './lib/prefs';
-import { loadSession, type TabsSession } from './lib/session';
+import { loadSession, MAX_SESSION_TABS, type TabsSession } from './lib/session';
 import { visualOrder, type TabMeta } from './lib/tabs';
 import { attachSessionPersistence, flushSession, useAppStore } from './store';
 
@@ -134,11 +134,11 @@ afterEach(async () => {
   }
 });
 
-/* ============================ T-04 · 12 张上限 ============================ */
+/* ===================== T-04 · 标签上限（MAX_SESSION_TABS） ===================== */
 
-describe('addTab · 12 张运行时上限（T-04 / F-6）', () => {
-  it('已有 12 张 → 第 13 个仓库被拒：toast + 不建标签 + 激活仓库不变', async () => {
-    const paths = Array.from({ length: 12 }, (_, index) => `D:/tmp/repo-${index}`);
+describe('addTab · 运行时标签上限（T-04 / F-6）', () => {
+  it('已满 → 下一个仓库被拒：toast + 不建标签 + 激活仓库不变', async () => {
+    const paths = Array.from({ length: MAX_SESSION_TABS }, (_, index) => `D:/tmp/repo-${index}`);
     const tabMeta: Record<string, TabMeta> = {};
     for (const path of paths) {
       tabMeta[path] = meta(path.slice(-6));
@@ -149,24 +149,26 @@ describe('addTab · 12 张运行时上限（T-04 / F-6）', () => {
     await open('D:/tmp/repo-new');
 
     const state = useAppStore.getState();
-    expect(state.openTabs).toHaveLength(12);
+    expect(state.openTabs).toHaveLength(MAX_SESSION_TABS);
     expect(state.openTabs).not.toContain('D:/tmp/repo-new');
     // 不留残标签：meta / 数据片都没有它
     expect(state.tabMeta['D:/tmp/repo-new']).toBeUndefined();
     expect(state.perRepo['D:/tmp/repo-new']).toBeUndefined();
     // 当前激活仓库不变（被拒时不能顺手切走）
     expect(state.activeTab).toBe(before.activeTab);
-    expect(state.toasts.some((toast) => toast.title === '最多同时打开 12 个仓库')).toBe(true);
+    expect(
+      state.toasts.some((toast) => toast.title === `最多同时打开 ${MAX_SESSION_TABS} 个仓库`),
+    ).toBe(true);
   });
 
-  it('未满 12 张时正常建标签（守卫只在「真的要新建」时生效）', async () => {
+  it('未满时正常建标签（守卫只在「真的要新建」时生效）', async () => {
     await open(A);
     await open(B);
     expect(useAppStore.getState().openTabs).toEqual([A, B]);
   });
 
-  it('12 张时把标签移入分组 → 仍是 12 张（分组不改变数量）', async () => {
-    const paths = Array.from({ length: 12 }, (_, index) => `D:/tmp/repo-${index}`);
+  it('满员时把标签移入分组 → 数量不变（分组不改变数量）', async () => {
+    const paths = Array.from({ length: MAX_SESSION_TABS }, (_, index) => `D:/tmp/repo-${index}`);
     const tabMeta: Record<string, TabMeta> = {};
     for (const path of paths) {
       tabMeta[path] = meta(path.slice(-6));
@@ -177,8 +179,62 @@ describe('addTab · 12 张运行时上限（T-04 / F-6）', () => {
       useAppStore.getState().createGroupAndMove(paths[3] as string, '前端');
     });
 
-    expect(useAppStore.getState().openTabs).toHaveLength(12);
+    expect(useAppStore.getState().openTabs).toHaveLength(MAX_SESSION_TABS);
     expect(useAppStore.getState().tabMeta[paths[3] as string]?.group).toBe('前端');
+  });
+
+  /*
+   * 下面三条钉的是「入口先拦」而不是「末端兜底」：
+   * 用户不该先选完目录、甚至 `git init` / `git clone` 跑完，才被告知标签满了。
+   */
+  it('满员时 openRepo 连 `open_repo` 都不调（不是等到 addTab 才拒）', async () => {
+    const paths = Array.from({ length: MAX_SESSION_TABS }, (_, index) => `D:/tmp/repo-${index}`);
+    const tabMeta: Record<string, TabMeta> = {};
+    for (const path of paths) {
+      tabMeta[path] = meta(path.slice(-6));
+    }
+    useAppStore.setState({ openTabs: paths, tabMeta, activeTab: paths[0] });
+
+    await open('D:/tmp/repo-new');
+
+    // 一个 IPC 都没发出去：目录选择器 / 后端都不该为一次注定被拒的打开白跑
+    expect(mock.count('open_repo')).toBe(0);
+    expect(useAppStore.getState().openTabs).toHaveLength(MAX_SESSION_TABS);
+  });
+
+  it('满员时 initRepo 不跑 `init_repo`（不留下「变成仓库却没标签」的半成品）', async () => {
+    const paths = Array.from({ length: MAX_SESSION_TABS }, (_, index) => `D:/tmp/repo-${index}`);
+    const tabMeta: Record<string, TabMeta> = {};
+    for (const path of paths) {
+      tabMeta[path] = meta(path.slice(-6));
+    }
+    useAppStore.setState({ openTabs: paths, tabMeta, activeTab: paths[0] });
+
+    let error: unknown = 'not-run';
+    await act(async () => {
+      error = await useAppStore.getState().initRepo('D:/tmp/repo-fresh');
+    });
+
+    expect(error).toBeNull();
+    expect(mock.count('init_repo')).toBe(0);
+  });
+
+  it('满员时打开已经在标签里的仓库 → 正常切过去（切标签不算新增）', async () => {
+    const paths = Array.from({ length: MAX_SESSION_TABS }, (_, index) => `D:/tmp/repo-${index}`);
+    const tabMeta: Record<string, TabMeta> = {};
+    for (const path of paths) {
+      tabMeta[path] = meta(path.slice(-6));
+    }
+    useAppStore.setState({ openTabs: paths, tabMeta, activeTab: paths[1] });
+
+    await open(paths[0] as string);
+
+    expect(useAppStore.getState().activeTab).toBe(paths[0]);
+    expect(useAppStore.getState().openTabs).toHaveLength(MAX_SESSION_TABS);
+    // 关键：不能因为「满员」把这次切换也拒了（懒加载会自己补一次 open_repo，属正常）
+    expect(
+      useAppStore.getState().toasts.some((toast) => toast.title.includes('最多同时打开')),
+    ).toBe(false);
   });
 });
 

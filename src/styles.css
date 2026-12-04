@@ -3422,6 +3422,16 @@ body.is-pane-resizing { cursor: col-resize; user-select: none; }
   color: var(--text);
 }
 .menu-item:hover { background: var(--bg-hover); }
+/*
+ * 不可用的菜单项（满员时的三个「加仓库」入口）。
+ * 副文案已经写明原因，这里只负责「看得出点不动」：灰掉 + 禁用光标 + 不播 hover 底色，
+ * 否则鼠标移上去仍有反馈、点下去却没反应，会像卡了。
+ */
+.menu-item:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.menu-item:disabled:hover { background: transparent; }
 .menu-item svg {
   width: 15px;
   height: 15px;

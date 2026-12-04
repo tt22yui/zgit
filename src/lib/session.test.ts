@@ -111,14 +111,15 @@ describe('loadSession · 后端（prefs.json）优先', () => {
     expect((await loadSession()).tabs).toEqual([]);
   });
 
-  it('超过 12 条 → 只保留最近的 12 条', async () => {
-    const tabs = Array.from({ length: 15 }, (_, index) => tab(`D:/repo-${index}`));
-    mock = installMockGit({ tabsSession: session(tabs, tabs[14]?.path ?? null) });
+  it(`超过 ${MAX_SESSION_TABS} 条 → 只保留最近的 ${MAX_SESSION_TABS} 条`, async () => {
+    const total = MAX_SESSION_TABS + 3;
+    const tabs = Array.from({ length: total }, (_, index) => tab(`D:/repo-${index}`));
+    mock = installMockGit({ tabsSession: session(tabs, tabs[total - 1]?.path ?? null) });
 
     const loaded = await loadSession();
     expect(loaded.tabs).toHaveLength(MAX_SESSION_TABS);
     // 尾部（最近打开的）被保留
-    expect(loaded.tabs[loaded.tabs.length - 1]?.path).toBe('D:/repo-14');
+    expect(loaded.tabs[loaded.tabs.length - 1]?.path).toBe(`D:/repo-${total - 1}`);
     expect(loaded.tabs.some((item) => item.path === 'D:/repo-0')).toBe(false);
   });
 
@@ -210,26 +211,32 @@ describe('saveSession / clearSession', () => {
 });
 
 describe('trimTabs / buildSession', () => {
-  const many = Array.from({ length: 15 }, (_, index) => tab(`D:/r${index}`));
+  // 比上限多 3 条：刚好能验证「挤掉最老的几条，保留最近的」
+  const TOTAL = MAX_SESSION_TABS + 3;
+  /** 最近一条（在保留窗口内） */
+  const LAST = `D:/r${TOTAL - 1}`;
+  /** 保留窗口的第一条（被挤掉的那条是它前一个） */
+  const FIRST_KEPT = `D:/r${TOTAL - MAX_SESSION_TABS}`;
+  const many = Array.from({ length: TOTAL }, (_, index) => tab(`D:/r${index}`));
 
   it('不超过上限时原样返回', () => {
     const few = many.slice(0, 3);
     expect(trimTabs(few, 'D:/r1')).toEqual(few);
   });
 
-  it('超过上限：保留最近 12 个', () => {
-    const trimmed = trimTabs(many, 'D:/r14');
+  it(`超过上限：保留最近 ${MAX_SESSION_TABS} 个`, () => {
+    const trimmed = trimTabs(many, LAST);
     expect(trimmed).toHaveLength(MAX_SESSION_TABS);
-    expect(trimmed[0]?.path).toBe('D:/r3');
+    expect(trimmed[0]?.path).toBe(FIRST_KEPT);
   });
 
   it('active 落在被丢弃的老标签里 → 仍然保住它（放最前）', () => {
     const trimmed = trimTabs(many, 'D:/r0');
     expect(trimmed).toHaveLength(MAX_SESSION_TABS);
     expect(trimmed[0]?.path).toBe('D:/r0');
-    // 只挤掉窗口里最老的一条（r3），其余仍是最近 12 个中的 11 个
-    expect(trimmed.some((item) => item.path === 'D:/r14')).toBe(true);
-    expect(trimmed.some((item) => item.path === 'D:/r3')).toBe(false);
+    // 只挤掉窗口里最老的一条，其余仍是最新的那批
+    expect(trimmed.some((item) => item.path === LAST)).toBe(true);
+    expect(trimmed.some((item) => item.path === FIRST_KEPT)).toBe(false);
   });
 
   it('buildSession 从 openTabs + tabMeta 生成，缺 meta 时用路径末段当名字', () => {

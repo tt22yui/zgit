@@ -561,7 +561,7 @@ pub struct TabsSession {
 /// 宽容读一个「本该是字符串」的字段：非字符串（数字 / 对象 / 数组 / 布尔）一律当 `None`。
 ///
 /// 为什么不用 `Option<String>` 的默认实现：那样 `"alias": 42` 会让**整份
-/// `TabsSession` 反序列化失败** → 12 个标签全丢。PRD D-10 要的是「安静回落为无别名」。
+/// `TabsSession` 反序列化失败** → 20 个标签全丢。PRD D-10 要的是「安静回落为无别名」。
 fn de_lenient_string<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
 where
     D: serde::Deserializer<'de>,
@@ -816,7 +816,7 @@ pub const TABS_VERSION: u32 = 1;
 /// 最多恢复多少个标签（与前端 `MAX_SESSION_TABS` 同口径）。
 ///
 /// 两边必须一致：前端保存时按它截断，后端读盘时再截一次（防手改 / 旧版本遗留）。
-pub const MAX_SESSION_TABS: usize = 12;
+pub const MAX_SESSION_TABS: usize = 20;
 /// 别名长度上限（**字符**数，不是字节数；PRD ALS-02③）。
 pub const MAX_ALIAS_CHARS: usize = 20;
 /// 分组名长度上限（字符数；PRD GRP-01①）。

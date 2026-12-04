@@ -46,6 +46,7 @@ import { pickFolder } from '../lib/folder';
 import { errorDetail, errorText } from '../lib/err';
 import { remoteAllowed, remoteHint } from '../lib/cloneUrl';
 import { PLATFORM, type Platform } from '../lib/platform';
+import { MAX_SESSION_TABS } from '../lib/session';
 import { GROUP_COLORS, MAX_GROUPS, normalizeTabGroup, sameGroupName } from '../lib/tabs';
 import { useAppStore, type ClonePrefill } from '../store';
 import { IconWarn } from './Icons';
@@ -123,6 +124,12 @@ export function CloneModal({ prefill }: { prefill?: ClonePrefill } = {}): ReactE
   const cloneRepo = useAppStore((state) => state.cloneRepo);
   const busy = useAppStore((state) => state.busy);
   const groups = useAppStore((state) => state.groups);
+  /*
+   * 标签满员 = 克隆完也没有标签装它。正常路径上 `openCloneDialog` 已经不开框；
+   * 这里再拦一次是为了「框已经开着、标签数在别处变了」的窗口，以及认证回来重开的场景。
+   */
+  const tabsFull = useAppStore((state) => state.openTabs.length >= MAX_SESSION_TABS);
+  const capacityNote = `最多同时打开 ${MAX_SESSION_TABS} 个仓库：先关掉一个标签再克隆`;
 
   /*
    * 懒初始化：默认值只算一次，挂载后用户改过的内容不会被后面几次 store 更新覆盖回去。
@@ -318,6 +325,15 @@ export function CloneModal({ prefill }: { prefill?: ClonePrefill } = {}): ReactE
     }
     if (IS_MAC && /^~(\/|$)/.test(parent)) {
       setError('macOS 上 ~ 不会被展开：请填 /Users/… 这样的完整路径，或用「选择…」');
+      return;
+    }
+    /*
+     * 容量检查放在所有输入校验之后、`cloneRepo` 之前。
+     * 顺序有讲究：地址 / 目录都没填对时，先说那句话才有用；但**绝不能**跑完 `git clone`
+     * 才说「标签满了」—— 那样仓库已经落到磁盘上，用户还得手动收拾。
+     */
+    if (tabsFull) {
+      setError(capacityNote);
       return;
     }
     setError('');
@@ -564,7 +580,8 @@ export function CloneModal({ prefill }: { prefill?: ClonePrefill } = {}): ReactE
             </span>
           </div>
         ) : null}
-        <div className="err">{error}</div>
+        {/* 满员时把原因常驻在这里：按钮已被 disabled，光靠点击没反馈等于没解释 */}
+        <div className="err">{tabsFull ? capacityNote : error}</div>
       </div>
       <div className="modal-f">
         {nonEmpty ? (
@@ -583,7 +600,7 @@ export function CloneModal({ prefill }: { prefill?: ClonePrefill } = {}): ReactE
             <button
               className="btn primary"
               type="button"
-              disabled={submitting || busy?.kind === 'clone'}
+              disabled={submitting || busy?.kind === 'clone' || tabsFull}
               onClick={() => {
                 void submit(true);
               }}
@@ -606,7 +623,7 @@ export function CloneModal({ prefill }: { prefill?: ClonePrefill } = {}): ReactE
             <button
               className="btn primary"
               type="button"
-              disabled={submitting || busy?.kind === 'clone'}
+              disabled={submitting || busy?.kind === 'clone' || tabsFull}
               onClick={() => {
                 void submit();
               }}

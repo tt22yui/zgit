@@ -33,6 +33,15 @@ function detailOf(error: AppError): string {
 export async function pickAndOpenRepo(): Promise<void> {
   const store = useAppStore.getState();
   store.setOverlay(null);
+  /*
+   * 前置守卫：满员时**连目录选择器都不弹**。
+   *
+   * 之前只在 `addTab`（链路末端）判，用户选完目录、`open_repo` 也跑完才看到
+   * 「最多同时打开 N 个仓库」—— 白操作一场。入口先问一次，代价是一次数组长度比较。
+   */
+  if (store.blockIfTabsFull()) {
+    return;
+  }
   try {
     const path = await pickFolder();
     if (path === null) {
@@ -79,6 +88,11 @@ export async function pickAndOpenRepo(): Promise<void> {
 export async function pickAndInitRepo(): Promise<void> {
   const store = useAppStore.getState();
   store.setOverlay(null);
+  // 同 `pickAndOpenRepo`：先看有没有座位，再看目录。满员时选完目录只会得到一个
+  // 「已经 git init 了、但没标签装它」的半成品，那比拒绝更糟。
+  if (store.blockIfTabsFull()) {
+    return;
+  }
   let path: string | null = null;
   try {
     path = await pickFolder();
@@ -105,7 +119,17 @@ export async function pickAndInitRepo(): Promise<void> {
   // 其余错误 store 已经 toast 过，这里不再重复
 }
 
-/** 「克隆仓库…」：只需要把弹窗叫出来，其余交给 `CloneModal`。 */
+/**
+ * 「克隆仓库…」：只需要把弹窗叫出来，其余交给 `CloneModal`。
+ *
+ * 满员时**不开框**：克隆是几十秒到几分钟的网络 + 落盘写操作，开到一半再拒等于让用户
+ * 白等（弹窗里的「克隆」按钮也会因此保持 disabled，双保险）。
+ */
 export function openCloneDialog(): void {
-  useAppStore.getState().setOverlay({ kind: 'clone' });
+  const store = useAppStore.getState();
+  if (store.blockIfTabsFull()) {
+    store.setOverlay(null); // 关掉 + 菜单，别让 toast 埋在同一层浮层后面
+    return;
+  }
+  store.setOverlay({ kind: 'clone' });
 }
