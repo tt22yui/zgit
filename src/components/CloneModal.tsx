@@ -46,7 +46,7 @@ import { pickFolder } from '../lib/folder';
 import { errorDetail, errorText } from '../lib/err';
 import { remoteAllowed, remoteHint } from '../lib/cloneUrl';
 import { PLATFORM, type Platform } from '../lib/platform';
-import { GROUP_COLORS, MAX_GROUPS, normalizeTabGroup } from '../lib/tabs';
+import { GROUP_COLORS, MAX_GROUPS, normalizeTabGroup, sameGroupName } from '../lib/tabs';
 import { useAppStore, type ClonePrefill } from '../store';
 import { IconWarn } from './Icons';
 import { Select } from './Select';
@@ -174,13 +174,28 @@ export function CloneModal({ prefill }: { prefill?: ClonePrefill } = {}): ReactE
   /** 分组已到上限：入口禁用，tooltip 说明为什么 */
   const groupFull = groups.length >= MAX_GROUPS;
 
+  /**
+   * 下拉的**当前值**：把状态里的拼写换成登记过的那一份。
+   *
+   * 登记忽略大小写（`sameGroupName`），而 `Select` 的 value 匹配是逐个 `===`。
+   * 回程票里的 `prefill.group` 可能是 `work`、登记的是 `Work` —— 不换的话
+   * `value` 在 `options` 里找不到，按钮会退化成「请选择」（明明有值却显示没值）。
+   * 提交时仍交给 `normalizeTabGroup` 收敛，这里只是让**显示**与登记一致。
+   */
+  const groupCurrent =
+    group === ''
+      ? ''
+      : (groups.find((registered) => sameGroupName(registered, group)) ?? group);
+
   /*
    * 下拉选项：首项恒为「不分组」，其余按 `groups` 的登记顺序排（顺序 = 创建顺序，
    * 与标签条上的色号 `index % 6` 同源，所以色标在菜单里和标签条上是同一个颜色）。
    *
-   * 第三段是**本地临时项**：用户刚在弹窗里新建、还没登记进 store 的组。没有它的话，
-   * 下拉显示不出刚建的名字（`value` 不在 `options` 里 → 退化成「请选择」），
-   * 看起来像「建组没成功」。色号按它将要占据的下标算（`groups.length % 6`）。
+   * 第三段是**本地临时项**：用户刚在弹窗里新建、还没登记进 store 的组（以及 prefill
+   * 从认证失败那一趟带回来、当时还没登记的名字）。没有它的话，下拉显示不出这个名字
+   * （`value` 不在 `options` 里 → 退化成「请选择」），看起来像「建组没成功」。
+   * 判据用 `sameGroupName` 而不是 `groups.includes`：登记是忽略大小写的，
+   * 用 `includes` 会在菜单里排出 `Work` 与 `work` 两行同义分组。
    */
   const groupOptions = [
     { value: '', label: '不分组' },
@@ -189,7 +204,7 @@ export function CloneModal({ prefill }: { prefill?: ClonePrefill } = {}): ReactE
       label: groupName,
       swatch: `var(--tag-g${index % GROUP_COLORS})`,
     })),
-    ...(group !== '' && !groups.includes(group)
+    ...(group !== '' && !groups.some((registered) => sameGroupName(registered, group))
       ? [
           {
             value: group,
@@ -238,14 +253,18 @@ export function CloneModal({ prefill }: { prefill?: ClonePrefill } = {}): ReactE
     setDraft('');
   };
 
-  /** 输入行里的回车 / Esc：只作用于这一行，别把 Esc 泄露给「关闭弹窗」 */
+  /**
+   * 输入行里的回车 / Esc：只作用于这一行，别把 Esc 泄露给「关闭弹窗」。
+   *
+   * 输入法（微软拼音 / 搜狗）组字时按 Enter 是「上屏」、按 Esc 是「取消候选」，
+   * 两者都不该被当成「确定 / 取消建组」。但 **Esc 的 `stopPropagation` 必须先做**：
+   * 组字中提前 return 的话，这次 keydown 会冒到 `useShortcuts` 的 window 监听上，
+   * 整个克隆框被关掉 —— 用户填好的地址与父目录一起丢，比「取消建组」严重得多。
+   *
+   * 所以顺序是：Esc 先拦（无条件）→ 组字中只是不 `cancelGroup`（让输入法自己吞）→
+   * 非组字才真的收起输入行。Enter 则反过来：组字中什么都不做。
+   */
   const onGroupKeyDown = (event: KeyboardEvent<HTMLInputElement>): void => {
-    if (event.key === 'Enter') {
-      event.preventDefault();
-      event.stopPropagation();
-      confirmGroup();
-      return;
-    }
     if (event.key === 'Escape') {
       event.preventDefault();
       /*
@@ -253,7 +272,23 @@ export function CloneModal({ prefill }: { prefill?: ClonePrefill } = {}): ReactE
        * 弹窗 → 输入框失焦」那段），不 stopPropagation 的话「取消建组」会连整个克隆框一起关掉。
        */
       event.stopPropagation();
-      cancelGroup();
+      if (!event.nativeEvent.isComposing) {
+        cancelGroup();
+      }
+      return;
+    }
+    /*
+     * 输入法选词时按 Enter，WebView2 照样给 `key === 'Enter'`（`keyCode` 是 229），
+     * `isComposing` 才是「这次按键属于输入法」的正解。不拦的话，没上屏的拼音会被当成
+     * 组名提交（「zhongwen」直接变成组名）。与地址 / 父目录两个输入框同一条判据。
+     */
+    if (event.nativeEvent.isComposing) {
+      return;
+    }
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      event.stopPropagation();
+      confirmGroup();
     }
   };
 
@@ -361,6 +396,14 @@ export function CloneModal({ prefill }: { prefill?: ClonePrefill } = {}): ReactE
 
   /** 两个平台一致：Enter 提交、Esc 关闭（此前只能点按钮）。 */
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>): void => {
+    /*
+     * 输入法选词时的 Enter / Esc 不是「提交 / 关闭」：微软拼音上屏那一下同样给
+     * `key === 'Enter'`（`keyCode` 229），照旧提交就会拿没上屏的拼音去克隆。
+     * 与建组输入行用同一条判据（`isComposing`），三处输入框行为一致。
+     */
+    if (event.nativeEvent.isComposing) {
+      return;
+    }
     if (event.key === 'Enter') {
       event.preventDefault();
       void submit();
@@ -442,11 +485,17 @@ export function CloneModal({ prefill }: { prefill?: ClonePrefill } = {}): ReactE
         {/* 分组（v0.3.20）：0 个分组时不画空下拉，只留一行建组入口 */}
         <div className="field">
           <span className="field-k">分组（可选）</span>
-          {groups.length > 0 ? (
+          {/*
+           * `group !== ''` 不能省：0 个分组 + 认证失败回来的回程票（`prefill.group`）
+           * 就是「有值、但一个组都还没登记」的合法状态。只看 `groups.length` 的话
+           * 下拉不画，用户看不到「工作」这两个字，点「开始克隆」却真的进了「工作」——
+           * 他以为自己在「不分组」。
+           */}
+          {groups.length > 0 || group !== '' ? (
             <Select
               className="set-select clone-group-sel"
               ariaLabel="克隆后放进哪个分组"
-              value={group}
+              value={groupCurrent}
               options={groupOptions}
               onChange={setGroup}
               disabled={cloning}
@@ -478,7 +527,11 @@ export function CloneModal({ prefill }: { prefill?: ClonePrefill } = {}): ReactE
               <button
                 className="btn"
                 type="button"
-                disabled={draft.trim() === '' || cloning}
+                /*
+                 * `resolveDraft()` 为 `null` = 名字是空的（**或**已满 24 组登记不进去）。
+                 * 后一种情况不置灰就是「能点、点了没反应」—— 用户只会以为按钮坏了。
+                 */
+                disabled={resolveDraft() === null || cloning}
                 onClick={confirmGroup}
               >
                 确定

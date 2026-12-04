@@ -13,7 +13,7 @@
  * 其余既有行为（三条校验文案 / 回显 / 非空确认）在 `CloneModal.test.tsx` 里，别在这里重写。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
@@ -90,8 +90,9 @@ describe('CloneModal · 分组：一个分组都没有', () => {
 
     // 输入行收起
     expect(screen.queryByLabelText('新分组名')).toBeNull();
-    // 0 组时仍然不画下拉（此刻还是 0 组）
-    expect(screen.queryByRole('button', { name: SEL_LABEL })).toBeNull();
+    // 有值就画下拉（P1）：0 组但已经选了一个名字时，界面必须显示这个值，
+    // 否则用户以为自己在「不分组」，点下去却真进了这一组
+    expect(screen.getByRole('button', { name: SEL_LABEL })).toHaveTextContent('工作');
     // 关键：store 里的 groups 一个字都没多
     expect(useAppStore.getState().groups).toEqual([]);
   });
@@ -105,6 +106,46 @@ describe('CloneModal · 分组：一个分组都没有', () => {
     expect(screen.getByRole('button', { name: '＋ 新建分组并放进去' })).toBeInTheDocument();
     // overlay 仍是克隆框（Esc 被那一行拦住，没漏给全局快捷键）
     expect(useAppStore.getState().overlay).toEqual({ kind: 'clone' });
+  });
+
+  /*
+   * 输入法（微软拼音 / 搜狗）选词时按 Enter，WebView2 仍然给 `key === 'Enter'`
+   * （`keyCode` 229），只有 `isComposing` 能区分「上屏」与「提交」。
+   * 不拦的后果很具体：拼音还没选字就被当成组名 / 直接触发克隆。
+   */
+  it('输入法选词的 Enter 不算「确定」：名字留在输入框里，不会拿拼音当组名', async () => {
+    render(<CloneModal />);
+    await userEvent.click(screen.getByRole('button', { name: '＋ 新建分组并放进去' }));
+    const input = screen.getByLabelText('新分组名');
+    await userEvent.type(input, 'zhongwen');
+
+    fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
+
+    expect(screen.getByLabelText('新分组名')).toBeInTheDocument();
+    expect(input).toHaveValue('zhongwen');
+    // 也没顺手把弹窗关掉
+    expect(useAppStore.getState().overlay).toEqual({ kind: 'clone' });
+
+    // 正对照：同一个输入框、同一次输入，`isComposing: false` 的 Enter 必须真的收下名字
+    // （不然这条用例会因为「Enter 根本没生效」而恒真）
+    fireEvent.keyDown(input, { key: 'Enter', isComposing: false });
+    expect(screen.queryByLabelText('新分组名')).toBeNull();
+    expect(screen.getByRole('button', { name: SEL_LABEL })).toHaveTextContent('zhongwen');
+  });
+
+  it('输入法选词的 Enter 也不算「开始克隆」（地址 / 父目录那两个输入框同一条判据）', async () => {
+    const mock = installMockGit({});
+    render(<CloneModal />);
+    await fillForm();
+
+    fireEvent.keyDown(document.getElementById('cloneDir') as HTMLElement, {
+      key: 'Enter',
+      isComposing: true,
+    });
+
+    // 没有提交：既没有红字，也没有调后端
+    expect(document.querySelector('.err')?.textContent).toBe('');
+    expect(mock.count('clone_repo')).toBe(0);
   });
 });
 
