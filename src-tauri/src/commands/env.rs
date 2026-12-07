@@ -107,9 +107,13 @@ pub async fn probe_credential_helper(repo: Option<String>) -> Result<CredentialP
 ///
 /// 不联网、不改 git 配置；令牌只走 stdin，不进日志也不进错误 `detail`。
 /// 成功之后前端会重跑刚才失败的那次推送（`store.retryAfterAuth`）。
+///
+/// `protocol` 必须来自远端地址本身：助手的键是 `协议 + 主机`，
+/// 把 http 远端按 https 存进去，就会「存成功、下次还问」地无限循环。
 #[tauri::command]
 pub async fn save_credential(
     repo: String,
+    protocol: String,
     host: String,
     username: String,
     password: String,
@@ -121,12 +125,14 @@ pub async fn save_credential(
     } else {
         Some(std::path::PathBuf::from(path))
     };
-    // 保存成功时把归一化后的 host / username 带回来 —— 元数据要和凭据助手里的键一致。
-    let (saved_host, saved_user) =
-        off_thread(move || credential::save(dir.as_deref(), &host, &username, &password)).await?;
+    // 保存成功时把归一化后的协议 / host / username 带回来 —— 元数据要和凭据助手里的键一致。
+    let (saved_protocol, saved_host, saved_user) = off_thread(move || {
+        credential::save(&protocol, dir.as_deref(), &host, &username, &password)
+    })
+    .await?;
     // 元数据写失败不该让「登录」本身失败：凭据已经进系统助手了，下一次会重新记。
     if let Err(e) = state.update_prefs(|prefs| {
-        credential::upsert_meta(prefs, &saved_host, &saved_user);
+        credential::upsert_meta(prefs, &saved_protocol, &saved_host, &saved_user);
     }) {
         ::log::warn!("凭据已保存，但账号元数据写盘失败：{}", e.message);
     }
@@ -159,6 +165,7 @@ pub fn list_credentials(state: State<'_, AppState>) -> Vec<CredentialMeta> {
 #[tauri::command]
 pub async fn forget_credential(
     repo: Option<String>,
+    protocol: String,
     host: String,
     username: String,
     state: State<'_, AppState>,
@@ -168,7 +175,7 @@ pub async fn forget_credential(
         .filter(|value| !value.is_empty())
         .map(std::path::PathBuf::from);
     let meta_host = host.clone();
-    off_thread(move || credential::forget(path.as_deref(), &host, &username)).await?;
+    off_thread(move || credential::forget(&protocol, path.as_deref(), &host, &username)).await?;
     state.update_prefs(|prefs| {
         credential::remove_meta(prefs, &meta_host);
     })?;
@@ -181,6 +188,7 @@ pub async fn forget_credential(
 #[tauri::command]
 pub async fn check_credential(
     repo: Option<String>,
+    protocol: String,
     host: String,
     username: String,
     state: State<'_, AppState>,
@@ -190,7 +198,8 @@ pub async fn check_credential(
         .filter(|value| !value.is_empty())
         .map(std::path::PathBuf::from);
     let meta_host = host.clone();
-    let result = off_thread(move || Ok(credential::check(path.as_deref(), &host, &username))).await?;
+    let result = off_thread(move || Ok(credential::check(&protocol, path.as_deref(), &host, &username)))
+        .await?;
     if let Err(e) = state.update_prefs(|prefs| {
         credential::mark_meta(prefs, &meta_host, &result.status);
     }) {

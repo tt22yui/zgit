@@ -612,7 +612,7 @@ describe('冲突：警告级提示 + 续做指引，绝不按普通失败处理'
     await openRepo();
     await failNextInvokeWith({
       code: 'AUTH_REQUIRED',
-      message: '需要凭据才能访问远端',
+      message: '需要登录这个站点',
       detail: 'fatal: could not read Username',
     });
 

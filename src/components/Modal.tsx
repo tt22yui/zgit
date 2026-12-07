@@ -85,8 +85,7 @@ export function ModalHost(): ReactElement | null {
     // v0.3.9：入口可以指定分组（「未找到 Git」页要求直接落到 Git）
     content = <SettingsModal initialSection={overlay.section} />;
   } else if (typeof overlay === 'object' && overlay.kind === 'clone') {
-    // v0.3.4：`prefill` 只在「克隆因认证失败 → 登录 → 保存」回来时带值
-    content = <CloneModal prefill={overlay.prefill} />;
+    content = <CloneModal />;
   } else if (typeof overlay === 'object' && overlay.kind === 'confirmDiscard') {
     // v0.3.17：文案与副作用搬到 `modals/confirmRoutes.tsx`，这里只传事实
     content = <DiscardConfirmModal files={overlay.files} />;
@@ -168,7 +167,7 @@ export function ModalHost(): ReactElement | null {
         path={overlay.path}
         remoteUrl={overlay.remoteUrl}
         prefill={overlay.prefill}
-        context="下面是可以做的下一步"
+        context="选一种方式继续"
       />
     );
   }

@@ -737,7 +737,10 @@ pub struct Prefs {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CredentialMeta {
-    /// 归一化后的主机名（`github.com`）
+    /// 协议（`http` / `https`）：助手里按「协议 + 主机」匹配，两条互不相通
+    #[serde(default = "default_credential_protocol")]
+    pub protocol: String,
+    /// 归一化后的主机名（`github.com`；非默认端口会带上，如 `192.168.8.160:8080`）
     #[serde(default)]
     pub host: String,
     /// 登录名；GCM 不总是回显，可能是空串
@@ -756,6 +759,11 @@ pub struct CredentialMeta {
 
 fn default_credential_status() -> String {
     "unknown".to_string()
+}
+
+/// `protocol` 的默认值：老 prefs.json 里没有这个字段，统一按 https 解释（与 v1 行为一致）。
+fn default_credential_protocol() -> String {
+    "https".to_string()
 }
 
 /// `log_level` 的默认值：开发版开、正式版关。

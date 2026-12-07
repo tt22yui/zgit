@@ -57,6 +57,13 @@ export interface MockGitOptions {
   userConfigured?: boolean;
   /** R-5：是否有 remote */
   hasRemote?: boolean;
+  /**
+   * 远端地址（默认 `https://github.com/example/fake-repo.git`）。
+   *
+   * 登录表单要按远端真实协议写凭据：`http` 站点按 `https` 存会「存成功但查不到」，
+   * 用例靠这个参数构造 http 远端。
+   */
+  remoteUrl?: string;
   /** R-4：是否游离 HEAD */
   detached?: boolean;
   /** 当前分支领先上游几个提交 */
@@ -482,7 +489,9 @@ export function installMockGit(options: MockGitOptions = {}): MockGit {
     remotes: options.hasRemote === false ? [] : ['origin'],
     // R-11：remote 名 → URL（后端 `git config --get-regexp '^remote\..*\.url$'` 的结果）
     remoteUrls:
-      options.hasRemote === false ? {} : { origin: 'https://github.com/example/fake-repo.git' },
+      options.hasRemote === false
+        ? {}
+        : { origin: options.remoteUrl ?? 'https://github.com/example/fake-repo.git' },
     lastFetchAt: '2026-10-28T10:00:00+08:00',
     userConfigured: options.userConfigured ?? true,
     worktreeClean: files.length === 0,

@@ -91,12 +91,14 @@ pub fn probe(repo: Option<&Path>) -> CredentialProbe {
 /// 但在仓库里跑能顺带命中仓库级的 `credential.*` 配置（这是用户的本意）。
 /// clone 场景传进来的可能是**父目录**（那时还没有仓库），空串 / 不存在则退回临时目录。
 pub fn save(
+    protocol: &str,
     repo: Option<&Path>,
     host: &str,
     username: &str,
     password: &str,
-) -> Result<(String, String), AppError> {
-    let (host, username, password) = normalize_input(host, username, password)?;
+) -> Result<(String, String, String), AppError> {
+    let (protocol, host, username, password) =
+        normalize_input(protocol, host, username, password)?;
     let dir = working_dir(repo);
     /*
      * 先确认「有助手」，再写。
@@ -111,7 +113,7 @@ pub fn save(
             "这台机器没有配置凭据助手，无法保存凭据",
         ));
     }
-    let payload = build_payload(&host, &username, &password);
+    let payload = build_payload(&protocol, &host, &username, &password);
     // 用 run_write 而不是 run：approve 要调凭据助手（可能写注册表 / `~/.git-credentials`），
     // 不是只读操作。
     let args = ["credential", "approve"];
@@ -121,19 +123,27 @@ pub fn save(
         return Err(GitRunner::failure("credential", &out));
     }
     // 只记「写给了谁」，不记令牌本身。
-    ::log::info!("凭据已提交给系统助手：{username}@{host}（cwd={}）", dir.display());
-    Ok((host, username))
+    ::log::info!(
+        "凭据已提交给系统助手：{username}@{protocol}://{host}（cwd={}）",
+        dir.display()
+    );
+    Ok((protocol, host, username))
 }
 
 /// 归一化三项输入；任何一项没法组成合法 credential 记录时返回面向用户的错误。
 ///
 /// 单独抽成纯函数：`save` 的错误路径全在这里，可以脱离 git 单测。
+///
+/// 返回值第一项是归一化后的协议 —— 它必须原样回传给前端（存进元数据），
+/// 否则账号页的「测试连接 / 断开」会去操作另一条凭据（`http` 与 `https` 在助手里是两条）。
 pub fn normalize_input(
+    protocol: &str,
     host: &str,
     username: &str,
     password: &str,
-) -> Result<(String, String, String), AppError> {
-    let host = normalize_host(host);
+) -> Result<(String, String, String, String), AppError> {
+    let protocol = normalize_protocol(protocol);
+    let host = normalize_host_for(host, &protocol);
     if host.is_empty() {
         return Err(AppError::new(
             ErrCode::GitFailed,
@@ -157,51 +167,104 @@ pub fn normalize_input(
             "用户名或令牌里有换行，检查一下是不是粘贴时多带了内容",
         ));
     }
-    Ok((host, username, password))
+    Ok((protocol, host, username, password))
 }
 
-/// 从远端地址或用户输入里取主机名：去协议、去 `user@`、去端口与尾斜杠，统一小写。
+/// 归一化协议：只认 `http` / `https`，其余（`ssh://`、scp 风格、空串）一律按 `https` 处理。
 ///
-/// 四个来源都要认（它们都出现在 `remoteUrls` 里）：
-/// `https://github.com/a/b.git`、`https://user@github.com:443/a/b`、
-/// `git@github.com:a/b.git`、单独的 `github.com`。
+/// 凭据助手是按 `protocol + host` 匹配的（GCM 在 Windows 上存成 `git:https://host`），
+/// 所以「远端是 http 却按 https 存」会让每一次重试都查不到刚写进去的那条 —— 无限循环。
+pub fn normalize_protocol(protocol: &str) -> String {
+    if protocol.trim().eq_ignore_ascii_case("http") {
+        "http".to_string()
+    } else {
+        "https".to_string()
+    }
+}
+
+/// 某协议的默认端口；凭据匹配时默认端口不该出现（git 自己也不会带）。
+fn default_port(protocol: &str) -> &'static str {
+    match protocol.to_ascii_lowercase().as_str() {
+        "http" => "80",
+        "ssh" => "22",
+        "git" => "9418",
+        _ => "443",
+    }
+}
+
+/// 从远端地址或用户输入里取主机名（按 `https` 的默认端口规则）。
+///
+/// 绝大多数调用点只关心「展示用的主机名」，真正写凭据的路径要用
+/// [`normalize_host_for`]，因为 `http://host:8080` 与 `https://host` 是两条不同的凭据。
 pub fn normalize_host(host: &str) -> String {
+    normalize_host_for(host, "https")
+}
+
+/// 同 [`normalize_host`]，但保留**非默认端口**（`192.168.8.160:8080` 原样留着）。
+///
+/// 保留端口的理由：git 查凭据时 `host` 字段带端口（非默认时才带），
+/// 这里若一律吃掉端口，自建服务（Mattermost/GitLab 常见 `:8080`）永远匹配不上。
+pub fn normalize_host_for(host: &str, protocol: &str) -> String {
     let text = host.trim();
     if text.is_empty() {
         return String::new();
     }
-    // 1. `scheme://…`：剥协议，再剥 userinfo
-    let after_scheme = match text.find("://") {
-        Some(index) => &text[index + 3..],
-        None => text,
+    // 1. 拆协议与剩余部分（scp 风格没有 `://`）
+    let (scheme, after_scheme) = match text.find("://") {
+        Some(index) => (&text[..index], &text[index + 3..]),
+        None => ("", text),
     };
-    // 2. `git@host:path`（scp 风格，无协议）：以 `@` 后面那段为准
+    // 2. `git@host:path`（scp 风格）：以 `@` 后面那段为准
     let after_user = match after_scheme.rfind('@') {
         Some(index) => &after_scheme[index + 1..],
         None => after_scheme,
     };
-    // 3. scp 风格里路径由 `:` 分隔，而 host 也可能带端口 —— 两者只能靠「有没有 `/`」区分：
-    //    没有 `/` 时 `:` 后面是路径（`github.com:a/b.git`），有 `/` 时是端口。
-    let host_port = match after_user.find('/') {
-        Some(index) => &after_user[..index],
-        None => match after_user.find(':') {
+    /*
+     * 3. 取 `host[:port]` 那一段：带协议的按 `/` 切；不带协议（scp 风格或用户在账号页
+     *    手敲的 `host:8080`）整段保留，交给下一步用「`:` 后面是不是纯数字」区分端口与路径。
+     */
+    let host_port = if scheme.is_empty() {
+        after_user
+    } else {
+        match after_user.find('/') {
             Some(index) => &after_user[..index],
             None => after_user,
-        },
+        }
     };
-    // 4. `https://host:443/…` 这种带端口的写法，端口对凭据匹配没意义
-    let host_only = match host_port.find(':') {
-        Some(index) => &host_port[..index],
-        None => host_port,
+    let host_port = host_port.trim().trim_end_matches('.');
+    // 4. `:` 后面是纯数字才是端口，否则是 scp 风格的路径（`github.com:a/b.git`）
+    let (host_only, port) = match host_port.rsplit_once(':') {
+        Some((head, tail))
+            if !head.is_empty() && !tail.is_empty() && tail.chars().all(|c| c.is_ascii_digit()) =>
+        {
+            (head, Some(tail))
+        }
+        Some((head, _)) => (head, None),
+        None => (host_port, None),
     };
-    host_only.trim().trim_end_matches('.').to_lowercase()
+    /*
+     * 默认端口不留：git 查凭据时的 host 不带默认端口。
+     * 判断默认值要用**地址自己的协议**（`ssh://host:22`、`https://host:443`），
+     * 没有协议时才用调用方给的 `protocol`（账号页手敲的主机就是这样）。
+     */
+    let effective = if scheme.is_empty() { protocol } else { scheme };
+    let host_only = host_only.trim_end_matches('.').to_lowercase();
+    match port {
+        Some(port) if port != default_port(effective) => format!("{host_only}:{port}"),
+        _ => host_only,
+    }
 }
 
-/// 拼 `git credential approve` 的 stdin 载荷（协议固定 https：令牌只用于 HTTP(S) 远端）。
+/// 拼 `git credential approve` 的 stdin 载荷。
+///
+/// `protocol` 必须是远端真实的协议：GCM 把凭据存成 `git:<protocol>://<host>`，
+/// 写错协议就等于写进了一条没人会查的记录（历史上这里写死 https，http 远端会无限重试）。
 ///
 /// 结尾必须是**空行**：git 靠它确认输入结束，少了会一直等。
-pub fn build_payload(host: &str, username: &str, password: &str) -> String {
-    format!("protocol=https\nhost={host}\nusername={username}\npassword={password}\n\n")
+pub fn build_payload(protocol: &str, host: &str, username: &str, password: &str) -> String {
+    format!(
+        "protocol={protocol}\nhost={host}\nusername={username}\npassword={password}\n\n"
+    )
 }
 
 /* ==================== 账号管理 V1：删除 / 读取 / 在线校验 ==================== */
@@ -222,39 +285,51 @@ pub struct CredentialCheck {
 ///
 /// 只删这一条，不动仓库里的 `.git/config`；`reject` 找不到记录时 git 也返回 0，
 /// 所以「断开一个本来就不存在的凭据」不算错误。
-pub fn forget(repo: Option<&Path>, host: &str, username: &str) -> Result<(), AppError> {
-    let host = normalize_host(host);
+pub fn forget(
+    protocol: &str,
+    repo: Option<&Path>,
+    host: &str,
+    username: &str,
+) -> Result<(), AppError> {
+    let protocol = normalize_protocol(protocol);
+    let host = normalize_host_for(host, &protocol);
     if host.is_empty() {
         return Err(AppError::new(ErrCode::GitFailed, "请提供站点主机名"));
     }
     let username = username.trim();
     let dir = working_dir(repo);
-    let payload = build_erase_payload(&host, username);
+    let payload = build_erase_payload(&protocol, &host, username);
     // `-c credential.interactive=never`：别让 GCM 因为「没找到」弹一次登录窗。
     let args = ["-c", "credential.interactive=never", "credential", "reject"];
     let out = GitRunner::run_write(&dir, &args, Some(payload.as_str()), LOCAL_TIMEOUT)?;
     if !out.ok() {
         return Err(GitRunner::failure("credential", &out));
     }
-    ::log::info!("已请求凭据助手删除：{username}@{host}");
+    ::log::info!("已请求凭据助手删除：{username}@{protocol}://{host}");
     Ok(())
 }
 
 /// `git credential reject` 的 stdin 载荷（不带密码：助手按 host + username 擦除）。
-pub fn build_erase_payload(host: &str, username: &str) -> String {
-    format!("protocol=https\nhost={host}\nusername={username}\n\n")
+pub fn build_erase_payload(protocol: &str, host: &str, username: &str) -> String {
+    format!("protocol={protocol}\nhost={host}\nusername={username}\n\n")
 }
 
 /// 从系统助手读回令牌（只用于在线校验，**绝不返回给前端、绝不写日志**）。
 ///
 /// 返回 `Ok(None)` 表示「没有存过 / 助手读不出来」；这不算错误。
-pub fn fill(repo: Option<&Path>, host: &str, username: &str) -> Result<Option<String>, AppError> {
-    let host = normalize_host(host);
+pub fn fill(
+    protocol: &str,
+    repo: Option<&Path>,
+    host: &str,
+    username: &str,
+) -> Result<Option<String>, AppError> {
+    let protocol = normalize_protocol(protocol);
+    let host = normalize_host_for(host, &protocol);
     if host.is_empty() {
         return Ok(None);
     }
     let dir = working_dir(repo);
-    let payload = build_fill_payload(&host, username.trim());
+    let payload = build_fill_payload(&protocol, &host, username.trim());
     let args = ["-c", "credential.interactive=never", "credential", "fill"];
     let out = GitRunner::run(&dir, &args, Some(payload.as_str()), LOCAL_TIMEOUT)?;
     if !out.ok() {
@@ -265,8 +340,8 @@ pub fn fill(repo: Option<&Path>, host: &str, username: &str) -> Result<Option<St
 }
 
 /// `git credential fill` 的 stdin 载荷（不带密码）。
-pub fn build_fill_payload(host: &str, username: &str) -> String {
-    format!("protocol=https\nhost={host}\nusername={username}\n\n")
+pub fn build_fill_payload(protocol: &str, host: &str, username: &str) -> String {
+    format!("protocol={protocol}\nhost={host}\nusername={username}\n\n")
 }
 
 /// 解析 `git credential fill` 的 stdout（`key=value` 一行一项）。
@@ -292,8 +367,14 @@ pub fn parse_fill_output(text: &str) -> (Option<String>, Option<String>) {
 ///
 /// 网络失败 / 不支持的站点都归到 `unknown`，不抛错 —— 这个动作是「给个结论」，
 /// 不是「必须成功」，抛错会让手机热点断一下也变成红色弹窗。
-pub fn check(repo: Option<&Path>, host: &str, username: &str) -> CredentialCheck {
-    let normalized = normalize_host(host);
+pub fn check(
+    protocol: &str,
+    repo: Option<&Path>,
+    host: &str,
+    username: &str,
+) -> CredentialCheck {
+    let protocol = normalize_protocol(protocol);
+    let normalized = normalize_host_for(host, &protocol);
     if normalized.is_empty() {
         return CredentialCheck {
             found: false,
@@ -301,7 +382,7 @@ pub fn check(repo: Option<&Path>, host: &str, username: &str) -> CredentialCheck
             detail: "请提供站点主机名".to_string(),
         };
     }
-    let token = match fill(repo, &normalized, username) {
+    let token = match fill(&protocol, repo, &normalized, username) {
         Ok(Some(token)) => token,
         Ok(None) => {
             return CredentialCheck {
@@ -318,7 +399,7 @@ pub fn check(repo: Option<&Path>, host: &str, username: &str) -> CredentialCheck
             };
         }
     };
-    let (status, detail) = api_check(&normalized, &token);
+    let (status, detail) = api_check(&protocol, &normalized, &token);
     CredentialCheck {
         found: true,
         status,
@@ -327,8 +408,10 @@ pub fn check(repo: Option<&Path>, host: &str, username: &str) -> CredentialCheck
 }
 
 /// 用站点 API 校验令牌；只支持 GitHub / GitLab 系 / Gitee。
-fn api_check(host: &str, token: &str) -> (String, String) {
-    let Some((base, mode)) = api_target(host) else {
+///
+/// `protocol` 用远端真实的那个：自建 GitLab 常常只开 http，硬拼 https 会一直「连不上」。
+fn api_check(protocol: &str, host: &str, token: &str) -> (String, String) {
+    let Some((base, mode)) = api_target(protocol, host) else {
         return (
             "unknown".to_string(),
             "这个站点暂不支持在线校验（凭据已保存，推送时仍会使用）".to_string(),
@@ -402,7 +485,9 @@ enum ApiAuth {
 }
 
 /// 站点 → 用户信息接口。未知站点返回 `None`（不做猜测）。
-fn api_target(host: &str) -> Option<(String, ApiAuth)> {
+///
+/// GitHub / Gitee 只走 https（它们没有 http 入口）；GitLab 系按传入的协议拼。
+fn api_target(protocol: &str, host: &str) -> Option<(String, ApiAuth)> {
     if host == "github.com" {
         return Some(("https://api.github.com/user".to_string(), ApiAuth::Bearer));
     }
@@ -413,7 +498,10 @@ fn api_target(host: &str) -> Option<(String, ApiAuth)> {
         ));
     }
     if host == "gitlab.com" || host == "jihulab.com" || host.contains("gitlab") {
-        return Some((format!("https://{host}/api/v4/user"), ApiAuth::PrivateToken));
+        return Some((
+            format!("{protocol}://{host}/api/v4/user"),
+            ApiAuth::PrivateToken,
+        ));
     }
     None
 }
@@ -434,8 +522,12 @@ fn percent_encode(value: &str) -> String {
 /* ==================== 凭据元数据（prefs.json，不含令牌） ==================== */
 
 /// 保存成功后记一条元数据；同一 host 只保留最新一条（V1 = 每站一把）。
-pub fn upsert_meta(prefs: &mut Prefs, host: &str, username: &str) {
-    let host = normalize_host(host);
+///
+/// `protocol` 一起存下来：账号页的「测试连接 / 断开」要拿它去定位助手里的那条记录，
+/// 少了它就只能猜 https —— 自建 http 服务会「测试连接说没找到、断开删不掉」。
+pub fn upsert_meta(prefs: &mut Prefs, protocol: &str, host: &str, username: &str) {
+    let protocol = normalize_protocol(protocol);
+    let host = normalize_host_for(host, &protocol);
     if host.is_empty() {
         return;
     }
@@ -443,6 +535,7 @@ pub fn upsert_meta(prefs: &mut Prefs, host: &str, username: &str) {
         .credentials
         .retain(|meta| !meta.host.eq_ignore_ascii_case(&host));
     prefs.credentials.push(CredentialMeta {
+        protocol,
         host,
         username: username.trim().to_string(),
         added_at: Local::now().to_rfc3339(),
@@ -598,19 +691,54 @@ mod tests {
         assert_eq!(normalize_host("   "), "");
     }
 
+    /// 非默认端口必须留着：git 查凭据时 `host` 是带端口的，吃掉端口就永远匹配不上。
+    #[test]
+    fn normalize_host_keeps_non_default_port() {
+        assert_eq!(
+            normalize_host_for("http://192.168.8.160:8080/a/b.git", "http"),
+            "192.168.8.160:8080"
+        );
+        // 默认端口去掉（与 git 自己的规范化一致）
+        assert_eq!(normalize_host_for("http://host:80/a", "http"), "host");
+        assert_eq!(normalize_host_for("https://host:443/a", "https"), "host");
+        // 端口换了协议就成了「非默认」
+        assert_eq!(normalize_host_for("http://host:443/a", "http"), "host:443");
+    }
+
+    #[test]
+    fn normalize_protocol_falls_back_to_https() {
+        assert_eq!(normalize_protocol("http"), "http");
+        assert_eq!(normalize_protocol(" HTTP "), "http");
+        assert_eq!(normalize_protocol("https"), "https");
+        // ssh / 空串 / 乱七八糟的输入一律按 https（v1 的行为）
+        assert_eq!(normalize_protocol("ssh"), "https");
+        assert_eq!(normalize_protocol(""), "https");
+    }
+
     #[test]
     fn normalize_input_rejects_incomplete_fields() {
-        assert_eq!(normalize_input("", "u", "t").unwrap_err().code, ErrCode::GitFailed);
-        assert!(normalize_input("github.com", "  ", "t").unwrap_err().message.contains("用户名"));
-        assert!(normalize_input("github.com", "u", "  ").unwrap_err().message.contains("令牌"));
+        assert_eq!(
+            normalize_input("https", "", "u", "t").unwrap_err().code,
+            ErrCode::GitFailed
+        );
+        assert!(normalize_input("https", "github.com", "  ", "t")
+            .unwrap_err()
+            .message
+            .contains("用户名"));
+        assert!(normalize_input("https", "github.com", "u", "  ")
+            .unwrap_err()
+            .message
+            .contains("令牌"));
         // 中间带换行会让 credential 协议的字段错位，必须拦住
-        assert!(normalize_input("github.com", "u", "a\nb").is_err());
+        assert!(normalize_input("https", "github.com", "u", "a\nb").is_err());
     }
 
     #[test]
     fn normalize_input_trims_and_normalizes() {
-        let (host, user, token) =
-            normalize_input(" https://GitHub.com/ ", " me ", " ghp_xxx\n").expect("应通过");
+        let (protocol, host, user, token) =
+            normalize_input("HTTP", " http://GitHub.com/ ", " me ", " ghp_xxx\n").expect("应通过");
+        // 协议必须原样带出来（元数据 / 后续 fill、reject 都靠它定位那条凭据）
+        assert_eq!(protocol, "http");
         assert_eq!(host, "github.com");
         assert_eq!(user, "me");
         // 粘进来的尾随换行被去掉（否则协议里会多一行，git 直接读错）
@@ -619,13 +747,21 @@ mod tests {
 
     #[test]
     fn payload_is_line_based_and_ends_with_blank_line() {
-        let text = build_payload("github.com", "me", "ghp_xxx");
+        let text = build_payload("https", "github.com", "me", "ghp_xxx");
         assert_eq!(
             text,
             "protocol=https\nhost=github.com\nusername=me\npassword=ghp_xxx\n\n"
         );
         // 结尾必须是空行：少了 git 会一直等输入
         assert!(text.ends_with("\n\n"));
+    }
+
+    /// 回归：协议写死 https 时，`http://` 远端存进去的凭据永远查不到（克隆弹窗无限循环）。
+    #[test]
+    fn payload_uses_the_real_protocol_of_the_remote() {
+        let text = build_payload("http", "192.168.8.160", "me", "glpat_x");
+        assert!(text.starts_with("protocol=http\n"));
+        assert!(text.contains("host=192.168.8.160\n"));
     }
 
     /// 探测不该 panic、也不该因为「没配助手」而报错 —— 它只是一句提示文案的数据源。
@@ -652,7 +788,7 @@ mod tests {
         if !read_helper(&dir).trim().is_empty() {
             return; // 本机配了助手：跳过，避免真的往系统凭据库里写测试数据
         }
-        let err = save(Some(dir.as_path()), "example.com", "u", "t").unwrap_err();
+        let err = save("https", Some(dir.as_path()), "example.com", "u", "t").unwrap_err();
         assert_eq!(err.code, ErrCode::GitFailed);
         assert!(err.message.contains("没有配置凭据助手"), "{}", err.message);
     }
@@ -681,7 +817,7 @@ mod tests {
 
     #[test]
     fn fill_payload_has_no_password_and_ends_with_blank_line() {
-        let text = build_fill_payload("github.com", "me");
+        let text = build_fill_payload("https", "github.com", "me");
         assert_eq!(text, "protocol=https\nhost=github.com\nusername=me\n\n");
         assert!(!text.contains("password="));
         assert!(text.ends_with("\n\n"));
@@ -689,9 +825,11 @@ mod tests {
 
     #[test]
     fn erase_payload_matches_credential_protocol() {
-        let text = build_erase_payload("gitee.com", "me");
+        let text = build_erase_payload("https", "gitee.com", "me");
         assert_eq!(text, "protocol=https\nhost=gitee.com\nusername=me\n\n");
         assert!(text.ends_with("\n\n"));
+        // http 站点要删的是另一条记录，协议必须跟着走
+        assert!(build_erase_payload("http", "h", "me").starts_with("protocol=http\n"));
     }
 
     #[test]
@@ -714,11 +852,28 @@ mod tests {
 
     #[test]
     fn api_target_covers_three_supported_platforms() {
-        assert!(matches!(api_target("github.com"), Some((_, ApiAuth::Bearer))));
-        assert!(matches!(api_target("gitee.com"), Some((_, ApiAuth::Query))));
-        assert!(matches!(api_target("gitlab.com"), Some((_, ApiAuth::PrivateToken))));
-        assert!(matches!(api_target("jihulab.com"), Some((_, ApiAuth::PrivateToken))));
-        assert!(matches!(api_target("git.example.com"), None));
+        assert!(matches!(
+            api_target("https", "github.com"),
+            Some((_, ApiAuth::Bearer))
+        ));
+        assert!(matches!(
+            api_target("https", "gitee.com"),
+            Some((_, ApiAuth::Query))
+        ));
+        assert!(matches!(
+            api_target("https", "gitlab.com"),
+            Some((_, ApiAuth::PrivateToken))
+        ));
+        assert!(matches!(
+            api_target("https", "jihulab.com"),
+            Some((_, ApiAuth::PrivateToken))
+        ));
+        assert!(matches!(api_target("https", "git.example.com"), None));
+        // 自建 GitLab 常常只开 http：接口地址要跟着协议走，否则永远「连不上」
+        assert_eq!(
+            api_target("http", "gitlab.corp.lan").map(|item| item.0),
+            Some("http://gitlab.corp.lan/api/v4/user".to_string())
+        );
     }
 
     #[test]
@@ -730,40 +885,50 @@ mod tests {
     #[test]
     fn check_on_unknown_host_does_not_guess() {
         // 不支持校验的站点：不联网，直接给 unknown；这条同时保证不会误把 token 发出去
-        let result = api_check("git.example.com", "secret");
+        let result = api_check("https", "git.example.com", "secret");
         assert_eq!(result.0, "unknown");
         assert!(result.1.contains("不支持在线校验"));
     }
 
     #[test]
     fn check_with_empty_host_reports_none_without_touching_git() {
-        let result = check(None, "   ", "me");
+        let result = check("https", None, "   ", "me");
         assert!(!result.found);
         assert_eq!(result.status, "none");
     }
 
     #[test]
     fn forget_rejects_empty_host_before_running_git() {
-        let err = forget(None, "  ", "me").unwrap_err();
+        let err = forget("https", None, "  ", "me").unwrap_err();
         assert!(err.message.contains("主机名"));
     }
 
     #[test]
     fn meta_upsert_keeps_one_entry_per_host() {
         let mut prefs = Prefs::default();
-        upsert_meta(&mut prefs, "https://GitHub.com/a/b", "old");
-        upsert_meta(&mut prefs, "github.com", "new");
+        upsert_meta(&mut prefs, "https", "https://GitHub.com/a/b", "old");
+        upsert_meta(&mut prefs, "https", "github.com", "new");
         assert_eq!(prefs.credentials.len(), 1);
+        assert_eq!(prefs.credentials[0].protocol, "https");
         assert_eq!(prefs.credentials[0].host, "github.com");
         assert_eq!(prefs.credentials[0].username, "new");
         assert_eq!(prefs.credentials[0].status, "unknown");
         assert!(prefs.credentials[0].checked_at.is_none());
     }
 
+    /// 协议要跟着元数据一起存：账号页「测试连接 / 断开」靠它定位助手里的那条。
+    #[test]
+    fn meta_keeps_the_protocol_of_the_saved_credential() {
+        let mut prefs = Prefs::default();
+        upsert_meta(&mut prefs, "http", "192.168.8.160:8080", "me");
+        assert_eq!(prefs.credentials[0].protocol, "http");
+        assert_eq!(prefs.credentials[0].host, "192.168.8.160:8080");
+    }
+
     #[test]
     fn meta_mark_and_remove_round_trip() {
         let mut prefs = Prefs::default();
-        upsert_meta(&mut prefs, "gitee.com", "me");
+        upsert_meta(&mut prefs, "https", "gitee.com", "me");
         assert!(mark_meta(&mut prefs, "gitee.com", "ok"));
         assert_eq!(meta_of(&prefs, "gitee.com").unwrap().status, "ok");
         assert!(meta_of(&prefs, "gitee.com").unwrap().checked_at.is_some());
@@ -776,7 +941,7 @@ mod tests {
     fn meta_upsert_caps_the_list() {
         let mut prefs = Prefs::default();
         for index in 0..(MAX_CREDENTIALS + 5) {
-            upsert_meta(&mut prefs, &format!("host{index}.example.com"), "me");
+            upsert_meta(&mut prefs, "https", &format!("host{index}.example.com"), "me");
         }
         assert_eq!(prefs.credentials.len(), MAX_CREDENTIALS);
         // 丢的是最旧的（队头），最新的那条一定还在
@@ -790,6 +955,7 @@ mod tests {
     fn meta_deserializes_with_missing_fields() {
         // 手改坏的 prefs.json 不能把整份偏好打回默认值：每个字段都有兜底。
         let meta: CredentialMeta = serde_json::from_str(r#"{"status":"ok"}"#).expect("应能解析");
+        assert_eq!(meta.protocol, "https");
         assert_eq!(meta.host, "");
         assert_eq!(meta.username, "");
         assert_eq!(meta.added_at, "");

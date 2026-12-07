@@ -7,8 +7,8 @@
  *
  * 1. **上限 24**：入口必须 disabled 且带原因（title）；而且就算用户硬走 store，
  *    第 25 个组名也不许把自己撑成 25 组、不许给标签一个不存在的归属。
- * 2. **prefill 回程**：认证失败回来那一趟，分组要能落回下拉的当前值
- *    （这是 PRD 里「唯一例外」，最容易在重构里悄悄丢掉）。
+ * 2. **分组落点**：认证失败带走的分组要能原样落进 `overlay.prefill.group`，
+ *    再开框时（新建分组那条路）下拉的当前值要对得上。
  * 3. **Esc 的真实传播**：工程师那条 Esc 用例只渲染了 `CloneModal`，没有挂
  *    `useShortcuts` 的 window 监听，所以「Esc 被那一行拦住」其实没被证明。
  *    这里自己挂一个与 `useShortcuts` 同形的 window keydown 监听，并配一条
@@ -97,6 +97,19 @@ async function fillUrlAndDir(): Promise<void> {
 }
 
 /**
+ * 通过界面新建一个分组。
+ *
+ * v1.2.x 起这是「有值、但还没登记进 store.groups」的**唯一真实来源**（认证失败后不再
+ * 回填克隆框，`prefill` 那趟回程票已经取消），所以原来靠 `prefill.group` 造状态的用例
+ * 都改走这里。
+ */
+async function createGroup(name: string): Promise<void> {
+  await userEvent.click(screen.getByRole('button', { name: /新建分组/ }));
+  await userEvent.type(screen.getByLabelText('新分组名'), name);
+  await userEvent.click(screen.getByRole('button', { name: '确定' }));
+}
+
+/**
  * 取回程票。不是错误弹窗时**直接抛**而不是返回 `undefined`：
  * 否则「`prefill.group` 应该是 undefined」那条用例会变成恒真的空断言。
  */
@@ -138,7 +151,7 @@ describe('QA · 分组上限 24', () => {
   });
 });
 
-describe('QA · prefill 回程', () => {
+describe('QA · 认证失败时把分组带走', () => {
   it('AUTH_REQUIRED 时把选中的分组带进 overlay.prefill.group', async () => {
     const mock = installMockGit({});
     reset(['工作']);
@@ -161,11 +174,12 @@ describe('QA · prefill 回程', () => {
     expect(useAppStore.getState().groups).toEqual(['工作']);
   });
 
-  it('拿 prefill 重开克隆框 → 下拉的当前值仍是那个分组（不用重选一遍）', () => {
+  it('新建一个还没登记的分组 → 下拉的当前值立刻就是它（不用再去菜单里找）', async () => {
     reset(['工作', '存档']);
-    render(<CloneModal prefill={{ url: URL, dir: PARENT, group: '工作' }} />);
+    render(<CloneModal />);
+    await createGroup('归档');
 
-    expect(screen.getByRole('button', { name: SEL_LABEL })).toHaveTextContent('工作');
+    expect(screen.getByRole('button', { name: SEL_LABEL })).toHaveTextContent('归档');
   });
 
   it('没选分组时 prefill.group 是 undefined（别把「不分组」写成空串带回去）', async () => {
@@ -183,15 +197,16 @@ describe('QA · prefill 回程', () => {
     expect(errorPrefill()?.group).toBeUndefined();
   });
 
-  it('0 个分组 + prefill.group → 也要画下拉，当前值显示那个组（否则用户以为在「不分组」）', async () => {
+  it('0 个分组时新建一个 → 也要画下拉，当前值显示那个组（否则用户以为在「不分组」）', async () => {
     const mock = installMockGit({});
     reset([]);
-    render(<CloneModal prefill={{ url: URL, dir: PARENT, group: '工作' }} />);
+    render(<CloneModal />);
+    await createGroup('工作');
 
     /*
-     * P1 修复后的新契约：**「有值」本身就是画下拉的理由**。
+     * P1 修复后的契约：**「有值」本身就是画下拉的理由**。
      *
-     * 回程票里的组名是「还没登记进 `groups`」的合法值（登记只发生在克隆成功之后），
+     * 用户刚建的名字是「还没登记进 `groups`」的合法值（登记只发生在克隆成功之后），
      * 所以这里 `groups` 是空的、却真有一个生效中的分组。只看 `groups.length` 的话，
      * 界面上「工作」三个字一处都不出现，用户以为自己在「不分组」，点下去却进了「工作」。
      */
@@ -200,6 +215,7 @@ describe('QA · prefill 回程', () => {
     expect(screen.getByRole('button', { name: NEW_ONLY_EMPTY })).toBeInTheDocument();
 
     // 显示对了，生效也得照旧：提交后真进「工作」，且此刻才登记
+    await fillUrlAndDir();
     await userEvent.click(screen.getByRole('button', { name: '开始克隆' }));
     await waitFor(() => {
       expect(useAppStore.getState().activeTab).toBe(PATH);
@@ -398,12 +414,15 @@ describe('QA · 可访问性与排版基准', () => {
     expect(keys).toEqual(['仓库地址', '克隆到（父目录）', '分组（可选）']);
   });
 
-  it('prefill.group 与已登记组大小写不同 → 菜单只出现一行，且是登记的拼写 `Work`', async () => {
+  it('新建的名字与已登记组只差大小写 → 收敛成登记的拼写 `Work`，菜单只出现一行', async () => {
     reset(['Work']);
-    // 真实链路里 `prefill.group` 一般已经是登记的拼写；这里故意造一个「大小写不同」的
-    // 回程票。登记是忽略大小写的（`sameGroupName`），下拉必须收敛成同一条，
-    // 否则菜单里会排出 `Work` 与 `work` 两行同义分组（P3 修复后的新契约）。
-    render(<CloneModal prefill={{ url: URL, dir: PARENT, group: 'work' }} />);
+    /*
+     * 真实链路里用户只能通过建组输入行产生这个名字；`normalizeTabGroup` 忽略大小写
+     * 匹配已登记的分组（`sameGroupName`），下拉必须显示登记的拼写、菜单里也不能排出
+     * `Work` 与 `work` 两行同义分组（P3 修复后的契约）。
+     */
+    render(<CloneModal />);
+    await createGroup('work');
 
     // 当前值也要显示登记的拼写：否则 `value` 在选项里匹配不到，会退化成「请选择」
     expect(screen.getByRole('button', { name: SEL_LABEL })).toHaveTextContent('Work');

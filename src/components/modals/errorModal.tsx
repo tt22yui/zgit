@@ -8,16 +8,16 @@
 import { useState, type ReactElement } from 'react';
 
 import * as ipc from '../../lib/ipc';
-import { tokenPageUrl } from '../../lib/account';
 import { copyText } from '../../lib/clipboard';
 import { AppError, errorDetail, errorInfoOf, errorText, type ErrorAction } from '../../lib/err';
+import { applyTrimmedPaste } from '../../lib/paste';
 import { openExternal } from '../../lib/external';
 import { PLATFORM } from '../../lib/platform';
 import type { CredentialProbe } from '../../lib/types';
 import { useAppStore, type ClonePrefill } from '../../store';
 import { IconWarn } from '../Icons';
 import { ModalShell } from './shell';
-import { hostFromRemoteUrl } from './remoteUrl';
+import { hostFromRemoteUrl, protocolFromRemoteUrl } from './remoteUrl';
 
 /* ==================== R-7 / R-11：按错误码渲染的弹窗 ==================== */
 
@@ -26,8 +26,9 @@ import { hostFromRemoteUrl } from './remoteUrl';
  *
  * R-7（`NON_FAST_FORWARD`）：标题「远端有你本地没有的提交，推送被拒绝」，
  * 主按钮「先拉取（--ff-only）」，可展开「查看详细输出」（`.nonff-detail` 渲染 stderr 原文）。
- * R-11（`AUTH_REQUIRED`）：主按钮「登录」就地展开「用户名 + 访问令牌」表单（v0.3.4）——
- * 填完存进系统凭据助手，然后重跑刚才失败的那次推送（`store.retryAfterAuth`）。
+ * R-11（`AUTH_REQUIRED`）：主按钮「登录」就地展开「用户名 + 密码」表单（v0.3.4）——
+ * 填完存进系统凭据助手，然后按来源收尾：clone 直接开始克隆，push 重跑刚才失败的那次推送
+ * （`store.retryAfterAuth`）。表单里只有两个输入框，不放任何说明文字（v1.2.x）。
  * SSH 的认证失败（`SSH_AUTH_REQUIRED`）不给令牌表单：那边只能换钥匙 / 补公钥。
  *
  * 表单三分支（由 `CredentialProbe` 决定，**不是**由「有没有 GCM」决定能不能存）：
@@ -56,6 +57,7 @@ export function ErrorModal({
   const setOverlay = useAppStore((state) => state.setOverlay);
   const pushToast = useAppStore((state) => state.pushToast);
   const syncPull = useAppStore((state) => state.syncPull);
+  const cloneRepo = useAppStore((state) => state.cloneRepo);
   const retryAfterAuth = useAppStore((state) => state.retryAfterAuth);
   const authRetry = useAppStore((state) => state.authRetry);
 
@@ -71,7 +73,14 @@ export function ErrorModal({
    * 只剩取消 / 打开终端 —— 那是又一个死胡同。失败要有自己的界面与出口（「重新检查」）。
    */
   const [probeFailed, setProbeFailed] = useState(false);
-  const [username, setUsername] = useState('git');
+  /**
+   * 用户名**不预填**（v1.2.x）。
+   *
+   * 原来默认 `git` —— 那是 SSH 远端约定俗成的账号名，在 HTTP(S) 这张表里几乎总是错的
+   * （GitLab 要的是登录名 / 邮箱，GitHub 是你的账号名）。预填一个错值比留空更糟：
+   * 用户不检查就直接点保存，然后拿到一次莫名其妙的 401。
+   */
+  const [username, setUsername] = useState('');
   const [token, setToken] = useState('');
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState('');
@@ -83,18 +92,39 @@ export function ErrorModal({
   const remoteName = repo?.remotes[0] ?? 'origin';
   const url = remoteUrl ?? repo?.remoteUrls?.[remoteName] ?? '';
   const host = hostFromRemoteUrl(url);
+  /** 凭据要按远端真实协议存：http 站点按 https 存会「存成功但查不到」（克隆弹窗死循环） */
+  const protocol = protocolFromRemoteUrl(url);
   /** 一个凭据助手都没有：`approve` 存不了东西，表单不该出现 */
   const noHelper = probe !== null && !probe.hasHelper;
 
   /**
+   * 提示语按**来源**说话（v1.2.x）。
+   *
+   * 码表里只有一句通用兜底，而且老文案写死「推送」—— 克隆失败时用户看到「推送需要这一站的
+   * 凭据」，说的压根不是他刚做的事；「凭据 / 远端」也是行话。这里按回程票 / 待重试的动作
+   * 补上准确的动词。
+   *
+   * 措辞里**不承诺**「以后不用再填」：这句在「没有凭据助手」的机器上是假话，而那张表单
+   * 恰恰不会渲染（v0.3.4 QA P3-3 的教训：同一屏不能自己打自己）。
+   */
+  const hintText = ((): string | undefined => {
+    if (error.code !== 'AUTH_REQUIRED') {
+      return info.hint;
+    }
+    /* 只有推送会挂 `authRetry`（拉取失败不记），三档够用：克隆 → 推送 → 继续 */
+    const verb = prefill !== undefined ? '克隆' : authRetry !== null ? '推送' : '继续';
+    return `${verb}之前要先登录这个站点。点「登录」填一下账号密码就能继续。`;
+  })();
+
+  /**
    * 主按钮文案：说清「点下去会发生什么」。
    *
-   * - clone 回来的一趟：存完凭据回到克隆框（`保存并重新克隆`）；
+   * - clone 回来的一趟：凭据存好直接开始克隆（`登录并克隆`）；
    * - 有 `authRetry`（push 失败留下的记录）：存完自动重推（`保存并重试`）；
    * - 其余（例如 pull 失败）：只存，不假装会重试（`保存`）。
    */
   const submitLabel =
-    prefill !== undefined ? '保存并重新克隆' : authRetry !== null ? '保存并重试' : '保存';
+    prefill !== undefined ? '登录并克隆' : authRetry !== null ? '保存并重试' : '保存';
 
   const openTerminal = (): void => {
     if (workDir === '') {
@@ -182,6 +212,22 @@ export function ErrorModal({
   };
 
   /**
+   * 粘贴时把前后的空白删掉（v1.2.x）。
+   *
+   * 令牌 / 密码从聊天窗口或网页复制过来，经常带着换行与空格；在密码框里它们不可见
+   * （只显示圆点），却足以让服务端核对失败 —— 用户只会以为自己密码打错了。
+   * 只在**真的有空白**时才接管（`applyTrimmedPaste` 返回 false 就放行浏览器默认行为）。
+   */
+  const pasteTrimmed = (
+    event: React.ClipboardEvent<HTMLInputElement>,
+    apply: (value: string) => void,
+  ): void => {
+    if (applyTrimmedPaste(event, apply)) {
+      setFormError('');
+    }
+  };
+
+  /**
    * 保存令牌 → 关弹窗（或回到克隆框）→ 需要时重跑刚才失败的那次操作。
    *
    * 失败**就地**显示在这张表单下面，不新开弹窗。
@@ -201,13 +247,13 @@ export function ErrorModal({
       return;
     }
     if (secret === '') {
-      setFormError('请填写访问令牌');
+      setFormError('请填写密码');
       return;
     }
     setSaving(true);
     setFormError('');
     try {
-      await ipc.saveCredential(workDir, host, user, secret);
+      await ipc.saveCredential(workDir, protocol, host, user, secret);
     } catch (e) {
       // 就地显示：凭据没存进去时用户还停在表单上，可以改完再试
       setSaving(false);
@@ -218,11 +264,26 @@ export function ErrorModal({
     setToken('');
     if (prefill !== undefined) {
       /*
-       * clone：凭据存好了，把用户刚才填的地址与父目录送回克隆框，让他再点一次
-       * 「开始克隆」。**不自动克隆** —— 那是一次会落盘、会建目录的网络写操作，
-       * 替用户重来一次太自作主张；回到填好的表单既省事又可控。
+       * clone：凭据存好就直接开始克隆（v1.2.x）。
+       *
+       * 以前是「把地址送回克隆框，让用户再点一次」，理由是「替用户重跑一次落盘操作太自作主张」。
+       * 实际用下来那一跳纯属多余：用户在这一屏已经点了「登录并克隆」，再弹一次相同表单只会
+       * 被当成没生效。失败时照样弹错误框（带同一张 `prefill` 回程票），再登录一次还是自动克隆。
        */
-      setOverlay({ kind: 'clone', prefill });
+      setOverlay(null);
+      const failure = await cloneRepo(prefill.url, prefill.dir, {
+        group: prefill.group ?? null,
+      });
+      if (failure !== null) {
+        // 带上同样的 path / remoteUrl / prefill：下一次登录仍然自动重试同一个克隆
+        setOverlay({
+          kind: 'error',
+          error: failure,
+          path: prefill.dir,
+          remoteUrl: prefill.url,
+          prefill,
+        });
+      }
       return;
     }
     setOverlay(null);
@@ -363,7 +424,7 @@ export function ErrorModal({
         )
       }
     >
-      {info.hint === undefined ? null : <div className="modal-note">{info.hint}</div>}
+      {hintText === undefined ? null : <div className="modal-note">{hintText}</div>}
       {error.message !== '' && error.message !== info.title ? (
         <div className="modal-note is-dim">{error.message}</div>
       ) : null}
@@ -413,20 +474,25 @@ export function ErrorModal({
                     setUsername(event.target.value);
                     setFormError('');
                   }}
+                  onPaste={(event) => {
+                    pasteTrimmed(event, setUsername);
+                  }}
                 />
               </label>
               <label className="field">
-                <span className="field-k">访问令牌</span>
+                <span className="field-k">密码</span>
                 <input
                   type="password"
                   value={token}
                   autoComplete="off"
                   spellCheck={false}
                   disabled={saving}
-                  placeholder="粘贴 Personal Access Token"
                   onChange={(event) => {
                     setToken(event.target.value);
                     setFormError('');
+                  }}
+                  onPaste={(event) => {
+                    pasteTrimmed(event, setToken);
                   }}
                   onKeyDown={(event) => {
                     if (event.key === 'Enter') {
@@ -436,34 +502,8 @@ export function ErrorModal({
                   }}
                 />
               </label>
-              <div className="modal-note is-dim" data-region="auth-helper-hint">
-                {probe.hasGcm
-                  ? '凭据会存进 Windows 凭据管理器，命令行 git 也能用。'
-                  : '凭据会存进你配置的凭据助手，命令行 git 也能用。'}
-              </div>
+              {/* 只留错误：校验失败必须说清楚，其余说明文字一律不进这张表单 */}
               <div className="err">{formError}</div>
-              {host === '' ? null : (
-                <div className="modal-note is-dim">
-                  将保存到 <code>{host}</code>
-                  {tokenPageUrl(host) === null ? null : (
-                    <>
-                      {' · '}
-                      <button
-                        className="text-link"
-                        type="button"
-                        onClick={() => {
-                          const page = tokenPageUrl(host);
-                          if (page !== null) {
-                            void openExternal(page);
-                          }
-                        }}
-                      >
-                        在浏览器中创建令牌
-                      </button>
-                    </>
-                  )}
-                </div>
-              )}
             </>
           )}
         </div>

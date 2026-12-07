@@ -2,7 +2,8 @@
 //!
 //! 硬约束：
 //! - **绝不拼 shell 字符串**，一律 `Command::new("git").args([...])`（R-9 中文/空格路径安全）；
-//! - 环境：`GIT_TERMINAL_PROMPT=0`（R-11 避免卡死等输入）、`LC_ALL=C`、
+//! - 环境：`GIT_TERMINAL_PROMPT=0`（R-11 避免卡死等输入）、`GCM_INTERACTIVE=never`
+//!   （v1.2.x：连 GCM 自己的 GUI 登录窗一起按住，登录只走应用内那张表单）、`LC_ALL=C`、
 //!   读操作 `GIT_OPTIONAL_LOCKS=0`（杜绝读命令触发 `index.lock` 与写操作互撞）、
 //!   `-c core.quotepath=false`（路径以 UTF-8 原样输出）；
 //!   用户在设置里指定了 SSH 私钥时，再注入 `GIT_SSH_COMMAND`（见 [`crate::ssh`]）；
@@ -335,6 +336,17 @@ impl GitRunner {
         let mut cmd = Command::new(crate::git_path::program());
         cmd.current_dir(repo);
         cmd.env("GIT_TERMINAL_PROMPT", "0");
+        /*
+         * v1.2.x：再按住 **凭据助手自己的弹窗**。
+         *
+         * `GIT_TERMINAL_PROMPT=0` 只挡「终端里问用户名」，挡不住 GCM 的 GUI 登录窗
+         * （`Git Credential Manager` 那张）。两者叠在一起就是双登录框：应用内弹一个、
+         * GCM 又弹一个，用户在 GCM 上点取消后 git 直接失败，看起来像应用坏了。
+         * `never` 只关「提示」，已保存的凭据照常取用；没有凭据时 GCM 直接返回空，
+         * git 随即报 `could not read Username … terminal prompts disabled`，
+         * 正好落进应用内那条「登录 → 存凭据 → 重试」的路。
+         */
+        cmd.env("GCM_INTERACTIVE", "never");
         cmd.env("LC_ALL", "C");
         cmd.env("GIT_OPTIONAL_LOCKS", if read_only { "0" } else { "1" });
         match ssh_override {
@@ -547,6 +559,28 @@ mod tests {
         let out = GitRunner::run(&temp_dir(), &["--version"], None, LOCAL_TIMEOUT).expect("spawn git");
         assert_eq!(out.code, 0, "git --version 应成功：{}", out.stderr);
         assert!(out.stdout.contains("git version"), "unexpected: {}", out.stdout);
+    }
+
+    /// 子进程必须拿到「两把锁」：终端提问关掉 + 凭据助手的 GUI 弹窗关掉。
+    ///
+    /// 用 git 别名跑一句 `echo`，把子进程真实继承到的环境变量读回来 ——
+    /// 这条守的是「登录框只出现一次」：`GCM_INTERACTIVE` 漏了，GCM 会自己再弹一个窗
+    /// （用户删掉凭据后就会看到它，和 ZGit 的表单抢焦点）。
+    #[test]
+    fn child_processes_never_prompt_for_credentials() {
+        let out = GitRunner::run(
+            &temp_dir(),
+            &[
+                "-c",
+                "alias.zenv=!printf '%s|%s' \"$GIT_TERMINAL_PROMPT\" \"$GCM_INTERACTIVE\"",
+                "zenv",
+            ],
+            None,
+            LOCAL_TIMEOUT,
+        )
+        .expect("spawn git");
+        assert_eq!(out.code, 0, "别名执行失败：{}", out.stderr);
+        assert_eq!(out.text(), "0|never", "凭据提示必须两把都关：{}", out.text());
     }
 
     #[test]

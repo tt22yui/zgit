@@ -3,7 +3,7 @@
  * v0.3.4 · R-11 闭环：`AUTH_REQUIRED` 弹窗里的内联令牌登录 + SSH 分流 + clone 走同一屏。
  *
  * 这一屏要回答用户的三件事，缺一条闭环就断：
- * 1. **在哪儿填令牌** —— 点「登录」展开「用户名 + 访问令牌」，提交调 `save_credential`；
+ * 1. **在哪儿填令牌** —— 点「登录」展开「用户名 + 密码」，提交调 `save_credential`；
  * 2. **填完会怎样** —— 存进系统凭据助手之后重跑刚才失败的那次推送（`retryAfterAuth`）；
  * 3. **令牌存哪去了** —— 按 `probe_credential_helper` 的 `hasGcm` 给出不同的一句话。
  *
@@ -18,6 +18,7 @@ import userEvent from '@testing-library/user-event';
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
 
 import { ModalHost, hostFromRemoteUrl } from '../Modal';
+import { protocolFromRemoteUrl } from '../modals/remoteUrl';
 import { CloneModal } from '../CloneModal';
 import { installMockGit, type MockGit } from '../../test/gitMock';
 import { AppError } from '../../lib/err';
@@ -71,6 +72,28 @@ describe('hostFromRemoteUrl', () => {
     expect(hostFromRemoteUrl('')).toBe('');
     expect(hostFromRemoteUrl('not a url')).toBe('');
   });
+
+  /**
+   * 端口只留「非默认」的那一半：默认端口 git 自己会规范掉，非默认端口必须留着，
+   * 否则自建服务（`:8080`）永远匹配不上凭据。
+   */
+  it('非默认端口保留，默认端口去掉', () => {
+    expect(hostFromRemoteUrl('http://192.168.8.160:8080/a/b.git')).toBe('192.168.8.160:8080');
+    expect(hostFromRemoteUrl('http://192.168.8.160:80/a/b.git')).toBe('192.168.8.160');
+    expect(hostFromRemoteUrl('https://github.com:443/a/b.git')).toBe('github.com');
+  });
+});
+
+describe('protocolFromRemoteUrl', () => {
+  /** 凭据按「协议 + 主机」存：http 远端拿 https 去写，就会一直弹登录（克隆死循环）。 */
+  it('http / https 各自返回，ssh 与无协议按 https 兜底', () => {
+    expect(protocolFromRemoteUrl('http://192.168.8.160/g/r.git')).toBe('http');
+    expect(protocolFromRemoteUrl('HTTP://192.168.8.160/g/r.git')).toBe('http');
+    expect(protocolFromRemoteUrl('https://github.com/a/b.git')).toBe('https');
+    expect(protocolFromRemoteUrl('git@github.com:a/b.git')).toBe('https');
+    expect(protocolFromRemoteUrl('ssh://git@github.com:22/a/b.git')).toBe('https');
+    expect(protocolFromRemoteUrl('')).toBe('https');
+  });
 });
 
 describe('AUTH_REQUIRED · 内联令牌登录', () => {
@@ -80,14 +103,14 @@ describe('AUTH_REQUIRED · 内联令牌登录', () => {
     await openRepo();
     // 模拟「刚才那次推送因认证失败中断」留下的记录
     useAppStore.setState({ authRetry: { action: 'push', repo: 'D:/tmp/fake-repo' } });
-    showError(new AppError('AUTH_REQUIRED', '需要凭据才能访问远端'));
+    showError(new AppError('AUTH_REQUIRED', '需要登录这个站点'));
 
     render(<ModalHost />);
     // 初始只有动作按钮，表单还没出现
-    expect(screen.queryByLabelText('访问令牌')).toBeNull();
+    expect(screen.queryByLabelText('密码')).toBeNull();
     await userEvent.click(screen.getByRole('button', { name: '登录' }));
 
-    const tokenInput = await screen.findByLabelText('访问令牌');
+    const tokenInput = await screen.findByLabelText('密码');
     expect(tokenInput).toHaveAttribute('type', 'password');
     expect(screen.getByLabelText('用户名')).toBeInTheDocument();
 
@@ -102,6 +125,7 @@ describe('AUTH_REQUIRED · 内联令牌登录', () => {
     // 主机名从 remoteUrls 的地址里来，令牌原样交给后端（不拼进 URL）
     expect(mock.lastArgs('save_credential')).toMatchObject({
       repo: 'D:/tmp/fake-repo',
+      protocol: 'https',
       host: 'github.com',
       username: 'me',
       password: 'ghp_token',
@@ -117,16 +141,49 @@ describe('AUTH_REQUIRED · 内联令牌登录', () => {
     expect(useAppStore.getState().authRetry).toBeNull();
   });
 
+  /**
+   * 回归（克隆弹窗无限循环）：`http://` 远端必须按 `http` 存凭据。
+   *
+   * 助手的键是「协议 + 主机」，把 http 站点按 https 存进去，git 每次 clone 都查不到，
+   * 于是「填完 → 回克隆框 → 再点又弹」，用户永远进不去。
+   * 顺带守住端口：非默认端口要原样留在 host 里（git 查凭据时是带端口的）。
+   */
+  it('http 远端（带非默认端口）：协议与端口都按远端来', async () => {
+    mock = installMockGit({
+      ahead: 2,
+      remoteUrl: 'http://192.168.8.160:8080/group/repo.git',
+    });
+    await openRepo();
+    useAppStore.setState({ authRetry: { action: 'push', repo: 'D:/tmp/fake-repo' } });
+    showError(new AppError('AUTH_REQUIRED', '需要登录这个站点'));
+
+    render(<ModalHost />);
+    await userEvent.click(screen.getByRole('button', { name: '登录' }));
+    await userEvent.type(screen.getByLabelText('用户名'), 'me');
+    await userEvent.type(await screen.findByLabelText('密码'), 'glpat_x');
+    await userEvent.click(screen.getByRole('button', { name: '保存并重试' }));
+
+    await waitFor(() => {
+      expect(mock.count('save_credential')).toBe(1);
+    });
+    expect(mock.lastArgs('save_credential')).toMatchObject({
+      protocol: 'http',
+      host: '192.168.8.160:8080',
+      password: 'glpat_x',
+    });
+  });
+
   it('保存失败时在表单下方就地报错，弹窗不关、也不重推', async () => {
     mock = installMockGit({ ahead: 2 });
     await openRepo();
     useAppStore.setState({ authRetry: { action: 'push', repo: 'D:/tmp/fake-repo' } });
     mock.failOnce('save_credential', 'GIT_FAILED', 'fatal: could not write credential');
-    showError(new AppError('AUTH_REQUIRED', '需要凭据才能访问远端'));
+    showError(new AppError('AUTH_REQUIRED', '需要登录这个站点'));
 
     render(<ModalHost />);
     await userEvent.click(screen.getByRole('button', { name: '登录' }));
-    await userEvent.type(await screen.findByLabelText('访问令牌'), 'ghp_token');
+    await userEvent.type(screen.getByLabelText('用户名'), 'me');
+    await userEvent.type(await screen.findByLabelText('密码'), 'ghp_token');
     await userEvent.click(screen.getByRole('button', { name: '保存并重试' }));
 
     // 错误对象包装后 message 是「模拟失败」（假后端统一这么抛）
@@ -146,7 +203,7 @@ describe('AUTH_REQUIRED · 内联令牌登录', () => {
   it('hasHelper=false → 不渲染令牌表单，只给安装提示与「打开终端」', async () => {
     mock = installMockGit({ credentialProbe: { helper: '', hasHelper: false, hasGcm: false } });
     await openRepo();
-    showError(new AppError('AUTH_REQUIRED', '需要凭据才能访问远端'));
+    showError(new AppError('AUTH_REQUIRED', '需要登录这个站点'));
 
     render(<ModalHost />);
     await userEvent.click(screen.getByRole('button', { name: '登录' }));
@@ -157,7 +214,7 @@ describe('AUTH_REQUIRED · 内联令牌登录', () => {
       ),
     ).toBeInTheDocument();
     // 关键判据：输入框与提交按钮都不该出现（否则就是那条假成功）
-    expect(screen.queryByLabelText('访问令牌')).toBeNull();
+    expect(screen.queryByLabelText('密码')).toBeNull();
     expect(screen.queryByLabelText('用户名')).toBeNull();
     expect(screen.queryByRole('button', { name: '保存' })).toBeNull();
     expect(screen.queryByRole('button', { name: '保存并重试' })).toBeNull();
@@ -178,14 +235,14 @@ describe('AUTH_REQUIRED · 内联令牌登录', () => {
     await openRepo();
     // 只失败一次：第一次点「登录」失败，点「重新检查」时恢复
     mock.failTimes('probe_credential_helper', 1, 'GIT_FAILED');
-    showError(new AppError('AUTH_REQUIRED', '需要凭据才能访问远端'));
+    showError(new AppError('AUTH_REQUIRED', '需要登录这个站点'));
 
     render(<ModalHost />);
     await userEvent.click(screen.getByRole('button', { name: '登录' }));
 
     expect(await screen.findByText('没能检查本机的凭据助手（探测失败）。')).toBeInTheDocument();
     // 不知道能不能存，就不该让用户白填一遍
-    expect(screen.queryByLabelText('访问令牌')).toBeNull();
+    expect(screen.queryByLabelText('密码')).toBeNull();
     expect(screen.queryByLabelText('用户名')).toBeNull();
     // 也不能停在「正在检查…」上（那正是修复前的卡死状态）
     expect(screen.queryByText('正在检查凭据助手…')).toBeNull();
@@ -198,44 +255,73 @@ describe('AUTH_REQUIRED · 内联令牌登录', () => {
       expect(mock.count('probe_credential_helper')).toBe(2);
     });
     // 恢复正常：表单回来、失败提示消失
-    expect(await screen.findByLabelText('访问令牌')).toBeInTheDocument();
+    expect(await screen.findByLabelText('密码')).toBeInTheDocument();
     expect(screen.queryByText('没能检查本机的凭据助手（探测失败）。')).toBeNull();
-    expect(
-      screen.getByText('凭据会存进 Windows 凭据管理器，命令行 git 也能用。'),
-    ).toBeInTheDocument();
   });
 
   /**
-   * 有助手但没装 GCM（`store` / `cache`）：令牌照样存得下，措辞不能再说「只保存在 ZGit 里」
-   * —— 应用里**没有**自己的存储，那句话是假的。
+   * 登录表单只剩两个输入框（v1.2.x）：不再解释凭据存哪、不再给令牌页链接。
+   * 这两句原本是「说明」，用久了全是噪音 —— 用户要的只有「填完能登进去」。
    */
-  it('hasHelper=true & hasGcm=false → 说明凭据存进所配置的助手', async () => {
-    mock = installMockGit({ credentialProbe: { helper: 'store', hasHelper: true, hasGcm: false } });
-    await openRepo();
-    showError(new AppError('AUTH_REQUIRED', '需要凭据才能访问远端'));
-
-    render(<ModalHost />);
-    await userEvent.click(screen.getByRole('button', { name: '登录' }));
-
-    expect(
-      await screen.findByText('凭据会存进你配置的凭据助手，命令行 git 也能用。'),
-    ).toBeInTheDocument();
-    // 表单照常出现（能存）
-    expect(screen.getByLabelText('访问令牌')).toBeInTheDocument();
-    expect(screen.queryByText(/只保存在 ZGit 里/)).toBeNull();
-  });
-
-  it('hasGcm=true → 说明凭据进了系统凭据管理器，命令行也能用', async () => {
+  it('登录表单只有用户名与密码，没有任何说明文字', async () => {
     mock = installMockGit({ credentialProbe: { helper: 'manager', hasHelper: true, hasGcm: true } });
     await openRepo();
-    showError(new AppError('AUTH_REQUIRED', '需要凭据才能访问远端'));
+    showError(new AppError('AUTH_REQUIRED', '需要登录这个站点'));
 
     render(<ModalHost />);
     await userEvent.click(screen.getByRole('button', { name: '登录' }));
 
-    expect(
-      await screen.findByText('凭据会存进 Windows 凭据管理器，命令行 git 也能用。'),
-    ).toBeInTheDocument();
+    expect(await screen.findByLabelText('用户名')).toBeInTheDocument();
+    expect(screen.getByLabelText('密码')).toBeInTheDocument();
+    // 三句旧提示全部退场
+    expect(screen.queryByText(/凭据会存进/)).toBeNull();
+    expect(screen.queryByText(/将保存到/)).toBeNull();
+    expect(screen.queryByText(/在浏览器中创建令牌/)).toBeNull();
+    // 输入框也不再挂占位提示
+    expect(screen.getByLabelText('密码')).not.toHaveAttribute('placeholder');
+    /*
+     * 用户名**不预填**：原来默认 `git`（SSH 的约定账号名），在 HTTP(S) 这张表里几乎总是错的
+     * ——GitLab 要登录名 / 邮箱，GitHub 要账号名。预填错值比留空更糟：用户不检查就提交，
+     * 换回一次莫名其妙的 401。
+     */
+    expect((screen.getByLabelText('用户名') as HTMLInputElement).value).toBe('');
+  });
+
+  /**
+   * 粘贴自动去掉前后空白（v1.2.x）。
+   *
+   * 令牌 / 密码从聊天或网页复制过来常带换行；在密码框里它们不可见，却足以让认证失败 ——
+   * 用户只会以为「密码打错了」，然后一遍遍重输同一个值。
+   */
+  it('粘贴时前后空白自动删掉，提交的是干净的值', async () => {
+    mock = installMockGit({ ahead: 2 });
+    await openRepo();
+    useAppStore.setState({ authRetry: { action: 'push', repo: 'D:/tmp/fake-repo' } });
+    showError(new AppError('AUTH_REQUIRED', '需要登录这个站点'));
+
+    render(<ModalHost />);
+    await userEvent.click(screen.getByRole('button', { name: '登录' }));
+
+    const user = await screen.findByLabelText('用户名');
+    await userEvent.click(user);
+    await userEvent.paste('  zhenjia.zhang@example.com\n');
+
+    const pwd = screen.getByLabelText('密码') as HTMLInputElement;
+    await userEvent.click(pwd);
+    await userEvent.paste('\r\n glpat-abc \t');
+
+    // 输入框里就是干净的值：用户看得见、也不会以为是自己打错
+    expect((user as HTMLInputElement).value).toBe('zhenjia.zhang@example.com');
+    expect(pwd.value).toBe('glpat-abc');
+
+    await userEvent.click(screen.getByRole('button', { name: '保存并重试' }));
+    await waitFor(() => {
+      expect(mock.count('save_credential')).toBe(1);
+    });
+    expect(mock.lastArgs('save_credential')).toMatchObject({
+      username: 'zhenjia.zhang@example.com',
+      password: 'glpat-abc',
+    });
   });
 
   /**
@@ -247,7 +333,7 @@ describe('AUTH_REQUIRED · 内联令牌登录', () => {
     mock = installMockGit({});
     await openRepo();
     expect(useAppStore.getState().authRetry).toBeNull();
-    showError(new AppError('AUTH_REQUIRED', '需要凭据才能访问远端'));
+    showError(new AppError('AUTH_REQUIRED', '需要登录这个站点'));
 
     render(<ModalHost />);
     await userEvent.click(screen.getByRole('button', { name: '登录' }));
@@ -270,7 +356,7 @@ describe('SSH_AUTH_REQUIRED · 不给令牌表单', () => {
     expect(screen.getByRole('button', { name: '重试' })).toBeInTheDocument();
     // 关键判据：SSH 远端上填令牌永远没用，表单不该出现
     expect(screen.queryByRole('button', { name: '登录' })).toBeNull();
-    expect(screen.queryByLabelText('访问令牌')).toBeNull();
+    expect(screen.queryByLabelText('密码')).toBeNull();
     // 探测也不该被触发（只有 HTTP 那条路需要它）
     expect(mock.count('probe_credential_helper')).toBe(0);
   });
@@ -302,19 +388,19 @@ describe('clone 遇 AUTH_REQUIRED · 走统一弹窗', () => {
 
     // 同一个 ModalHost 渲染出的是那张熟悉的认证弹窗（标题来自 ERROR_INFO）
     render(<ModalHost />);
-    expect(await screen.findByText('需要凭据才能访问远端')).toBeInTheDocument();
+    expect(await screen.findByText('需要登录这个站点')).toBeInTheDocument();
     // clone 不自动重试：认证失败不该在用户不知情时再克隆一次
     expect(mock.count('clone_repo')).toBe(1);
   });
 
   /**
-   * clone 的完整回程（v0.3.4）：登录 → 保存 → **回到克隆框且 url/dir 预填** → 用户再点一次。
+   * clone 的完整回程：登录 → 保存 → **直接开始克隆**（v1.2.x 改了这里）。
    *
-   * 为什么必须回到克隆框：`overlay` 是单槽，错误弹窗把 `CloneModal` 顶掉了 ——
-   * 若只是关掉弹窗，用户辛苦填的地址与父目录就没了。文案也不是「保存并重试」
-   * 而是「保存并重新克隆」：这里没有 `authRetry`，重试的是**克隆**这件事。
+   * 以前是「把地址送回克隆框，让用户再点一次开始克隆」。实际用下来那一跳是纯多余：
+   * 用户在这一屏点的就是「登录并克隆」，再弹一次相同表单只会被当成没生效
+   * （在 http 远端上更是表现为无限循环）。失败时照样弹错误框，仍然带着同一张回程票。
    */
-  it('保存成功后回到克隆框，地址与父目录都已预填，且不自动克隆', async () => {
+  it('保存成功后直接开始克隆，不再回到克隆框', async () => {
     mock = installMockGit({});
     mock.failOnce('clone_repo', 'AUTH_REQUIRED', 'fatal: could not read Username');
     useAppStore.setState({ overlay: { kind: 'clone' } });
@@ -330,31 +416,102 @@ describe('clone 遇 AUTH_REQUIRED · 走统一弹窗', () => {
       expect(useAppStore.getState().overlay).toMatchObject({ kind: 'error' });
     });
     await userEvent.click(screen.getByRole('button', { name: '登录' }));
-    await userEvent.type(await screen.findByLabelText('访问令牌'), 'ghp_token');
+    await userEvent.type(screen.getByLabelText('用户名'), 'me');
+    await userEvent.type(await screen.findByLabelText('密码'), 'ghp_token');
 
-    // 文案说清点下去会发生什么：回到克隆框，而不是「重试」
-    await userEvent.click(screen.getByRole('button', { name: '保存并重新克隆' }));
+    // 文案说清点下去会发生什么：直接克隆
+    await userEvent.click(screen.getByRole('button', { name: '登录并克隆' }));
+
+    // 第一次失败 + 这一次自动重试 = 2
+    await waitFor(() => {
+      expect(mock.count('clone_repo')).toBe(2);
+    });
+    // 用的正是回程票上的地址与父目录
+    expect(mock.lastArgs('clone_repo')).toMatchObject({
+      url: 'https://github.com/a/hello.git',
+      parentDir: 'D:/repo',
+    });
+    expect(mock.count('save_credential')).toBe(1);
+    // 弹窗收干净了，没有把克隆框再弹一次
+    await waitFor(() => {
+      expect(useAppStore.getState().overlay).toBeNull();
+    });
+    // clone 不记 authRetry，也不会去重推别的仓库
+    expect(mock.count('push')).toBe(0);
+    expect(useAppStore.getState().authRetry).toBeNull();
+  });
+
+  /**
+   * 自动克隆失败时必须把错误摆出来，并且**同一张回程票**留在弹窗上 ——
+   * 否则第二次登录就变成「只保存、不克隆」，用户又被弹回原地。
+   */
+  it('自动克隆失败 → 弹错误框且带着 prefill，再登录仍会重试同一个克隆', async () => {
+    mock = installMockGit({});
+    mock.failTimes('clone_repo', 2, 'AUTH_REQUIRED', 'fatal: could not read Username');
+    useAppStore.setState({
+      overlay: {
+        kind: 'error',
+        error: new AppError('AUTH_REQUIRED', '需要登录这个站点'),
+        path: 'D:/repo',
+        remoteUrl: 'https://github.com/a/hello.git',
+        prefill: { url: 'https://github.com/a/hello.git', dir: 'D:/repo' },
+      },
+    });
+
+    render(<ModalHost />);
+    await userEvent.click(screen.getByRole('button', { name: '登录' }));
+    await userEvent.type(screen.getByLabelText('用户名'), 'me');
+    await userEvent.type(await screen.findByLabelText('密码'), 'ghp_token');
+    await userEvent.click(screen.getByRole('button', { name: '登录并克隆' }));
 
     await waitFor(() => {
-      expect(mock.count('save_credential')).toBe(1);
+      expect(mock.count('clone_repo')).toBe(1);
     });
     await waitFor(() => {
       expect(useAppStore.getState().overlay).toMatchObject({
-        kind: 'clone',
+        kind: 'error',
         prefill: { url: 'https://github.com/a/hello.git', dir: 'D:/repo' },
       });
     });
-    // 关键判据：没有替用户偷偷再克隆一次（那是会落盘 / 建目录的网络写操作）
-    expect(mock.count('clone_repo')).toBe(1);
-    // 也没有去重推别的仓库（clone 不记 authRetry）
-    expect(mock.count('push')).toBe(0);
-    expect(useAppStore.getState().authRetry).toBeNull();
+  });
+});
 
-    // 克隆框带着预填内容回来：两个输入框都已经是刚才那份
-    render(<CloneModal prefill={{ url: 'https://github.com/a/hello.git', dir: 'D:/repo' }} />);
-    expect((document.getElementById('cloneUrl') as HTMLInputElement).value).toBe(
-      'https://github.com/a/hello.git',
-    );
-    expect((document.getElementById('cloneDir') as HTMLInputElement).value).toBe('D:/repo');
+/**
+ * 文案回归（v1.2.x）：提示语以前一律写「推送需要这一站的凭据」——
+ * 克隆失败时说的不是用户刚做的事，标题里的「凭据 / 远端」也是行话。
+ * 现在按来源给动词，并且把「填一次就够」说清楚。
+ */
+describe('AUTH_REQUIRED · 提示语按来源说话', () => {
+  it('克隆来源 → 「克隆之前要先登录这个站点」', async () => {
+    mock = installMockGit({});
+    await openRepo();
+    act(() => {
+      useAppStore.setState({
+        overlay: {
+          kind: 'error',
+          error: new AppError('AUTH_REQUIRED', '需要登录这个站点'),
+          path: 'D:/repo',
+          remoteUrl: 'https://github.com/a/hello.git',
+          prefill: { url: 'https://github.com/a/hello.git', dir: 'D:/repo' },
+        },
+      });
+    });
+
+    render(<ModalHost />);
+    expect(
+      await screen.findByText('克隆之前要先登录这个站点。点「登录」填一下账号密码就能继续。'),
+    ).toBeInTheDocument();
+  });
+
+  it('推送来源 → 「推送之前要先登录这个站点」', async () => {
+    mock = installMockGit({});
+    await openRepo();
+    useAppStore.setState({ authRetry: { action: 'push', repo: 'D:/tmp/fake-repo' } });
+    showError(new AppError('AUTH_REQUIRED', '需要登录这个站点'));
+
+    render(<ModalHost />);
+    expect(
+      await screen.findByText('推送之前要先登录这个站点。点「登录」填一下账号密码就能继续。'),
+    ).toBeInTheDocument();
   });
 });

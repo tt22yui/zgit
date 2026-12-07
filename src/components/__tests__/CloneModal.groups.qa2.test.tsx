@@ -86,6 +86,16 @@ async function fillUrlAndDir(): Promise<void> {
   await userEvent.type(document.getElementById('cloneDir') as HTMLElement, PARENT);
 }
 
+/**
+ * 通过界面新建一个分组 —— 「有值、但还没登记进 store.groups」的唯一真实来源
+ * （认证失败后不再回填克隆框，`prefill` 回程票已取消）。
+ */
+async function createGroup(name: string): Promise<void> {
+  await userEvent.click(screen.getByRole('button', { name: /新建分组/ }));
+  await userEvent.type(screen.getByLabelText('新分组名'), name);
+  await userEvent.click(screen.getByRole('button', { name: '确定' }));
+}
+
 describe('QA2 · P6 正对照（地址 / 父目录两个输入框）', () => {
   it('同一个框、同一次输入：composing 的 Enter 不提交，非 composing 的 Enter 必须提交', async () => {
     const mock = installMockGit({});
@@ -162,11 +172,12 @@ describe('QA2 · P4：分组涨到上限后「确定」真 disabled', () => {
   });
 });
 
-describe('QA2 · P1 的退路：回程票的组名可以改回「不分组」', () => {
-  it('0 组 + prefill.group → 下拉出现；改回「不分组」→ 下拉消失，提交后确实不分组', async () => {
+describe('QA2 · P1 的退路：新建的分组可以改回「不分组」', () => {
+  it('0 组 + 新建分组 → 下拉出现；改回「不分组」→ 下拉消失，提交后确实不分组', async () => {
     const mock = installMockGit({});
     reset([]);
-    render(<CloneModal prefill={{ url: URL, dir: PARENT, group: '工作' }} />);
+    render(<CloneModal />);
+    await createGroup('工作');
 
     const sel = screen.getByRole('button', { name: SEL_LABEL });
     expect(sel).toHaveTextContent('工作');
@@ -178,6 +189,7 @@ describe('QA2 · P1 的退路：回程票的组名可以改回「不分组」', 
     expect(screen.queryByRole('button', { name: SEL_LABEL })).toBeNull();
     expect(screen.getByRole('button', { name: NEW_ONLY_EMPTY })).toBeInTheDocument();
 
+    await fillUrlAndDir();
     await userEvent.click(screen.getByRole('button', { name: '开始克隆' }));
     await waitFor(() => {
       expect(useAppStore.getState().activeTab).toBe(PATH);
@@ -192,11 +204,12 @@ describe('QA2 · P1 的退路：回程票的组名可以改回「不分组」', 
   });
 });
 
-describe('QA2 · P1 硬化：回程票不提前登记', () => {
-  it('0 组 + prefill.group：提交之前 groups 必须还是空', async () => {
+describe('QA2 · P1 硬化：新建的分组不提前登记', () => {
+  it('0 组 + 新建分组：提交之前 groups 必须还是空', async () => {
     installMockGit({});
     reset([]);
-    render(<CloneModal prefill={{ url: URL, dir: PARENT, group: '工作' }} />);
+    render(<CloneModal />);
+    await createGroup('工作');
 
     expect(screen.getByRole('button', { name: SEL_LABEL })).toHaveTextContent('工作');
     // 界面上显示了「工作」，但它此刻只是个名字：登记推迟到克隆成功之后
@@ -207,13 +220,15 @@ describe('QA2 · P1 硬化：回程票不提前登记', () => {
 });
 
 describe('QA2 · P3 收尾：显示收敛成登记拼写，提交也落到同一份', () => {
-  it('prefill.group 大小写不同 → 按钮显示 Work，提交后 tabMeta.group 也是 Work', async () => {
+  it('新建的名字大小写不同 → 按钮显示 Work，提交后 tabMeta.group 也是 Work', async () => {
     const mock = installMockGit({});
     reset(['Work']);
-    render(<CloneModal prefill={{ url: URL, dir: PARENT, group: 'work' }} />);
+    render(<CloneModal />);
+    await createGroup('work');
 
     expect(screen.getByRole('button', { name: SEL_LABEL })).toHaveTextContent('Work');
 
+    await fillUrlAndDir();
     await userEvent.click(screen.getByRole('button', { name: '开始克隆' }));
     await waitFor(() => {
       expect(useAppStore.getState().activeTab).toBe(PATH);

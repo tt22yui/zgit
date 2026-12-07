@@ -150,7 +150,7 @@ describe('Toolbar · 推送失败走 R-7 弹窗（严禁「已推送」）', () 
     await userEvent.click(byId('pushBtn'));
 
     await waitFor(() => {
-      expect(screen.getByText('需要凭据才能访问远端')).toBeInTheDocument();
+      expect(screen.getByText('需要登录这个站点')).toBeInTheDocument();
     });
     // 工具栏上也有一个 icon-only 的「打开终端」，这里只在弹窗范围内断言
     const modal = document.querySelector('.modal');

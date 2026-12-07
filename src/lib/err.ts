@@ -160,15 +160,13 @@ export const ERROR_INFO: Record<ErrCode, ErrorInfo> = {
     showDetail: true,
   },
   AUTH_REQUIRED: {
-    title: '需要凭据才能访问远端',
     /*
-     * v0.3.4（QA P3-3）：这句话必须对**所有**分支都成立。
-     *
-     * 原来写的是「在这里填访问令牌，或去终端配置 SSH」，但 `hasHelper === false` 时
-     * 下方紧接着说「无法保存凭据」—— 同一屏自相矛盾。现在只陈述事实，
-     * 「怎么填」交给弹窗里的表单 / 安装提示去讲。
+     * v1.2.x：原来的「需要凭据才能访问远端 / 推送需要这一站的凭据」是术语堆叠，
+     * 而且写死「推送」—— 克隆失败时用户被告知推送需要凭据，说的不是他刚做的事。
+     * 现在标题只说人话，具体动词交给弹窗按来源补（`errorModal.tsx` 的 `hintText`）。
      */
-    hint: '推送需要这一站的凭据。',
+    title: '需要登录这个站点',
+    hint: '这台机器上还没有这个站点的账号密码。',
     actions: [
       { kind: 'login-credential', label: '登录', primary: true },
       { kind: 'open-terminal', label: '打开终端' },

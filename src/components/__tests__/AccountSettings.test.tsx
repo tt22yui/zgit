@@ -36,6 +36,7 @@ vi.mock('@tauri-apps/api/core', () => ({
       case 'save_credential':
         h.creds = [
           {
+            protocol: 'https',
             host: 'github.com',
             username: 'me',
             addedAt: '2026-11-28T02:00:00Z',
@@ -129,6 +130,7 @@ describe('账号 · 凭据', () => {
     await waitFor(() => {
       expect(lastCall('save_credential')?.args).toEqual({
         repo: '',
+        protocol: 'https',
         host: 'github.com',
         username: 'me',
         password: 'ghp_test',
@@ -141,6 +143,7 @@ describe('账号 · 凭据', () => {
   it('测试连接：状态从未验证变成已连接', async () => {
     h.creds = [
       {
+        protocol: 'https',
         host: 'github.com',
         username: 'me',
         addedAt: '2026-11-28T02:00:00Z',
@@ -158,6 +161,7 @@ describe('账号 · 凭据', () => {
     });
     expect(lastCall('check_credential')?.args).toEqual({
       repo: null,
+      protocol: 'https',
       host: 'github.com',
       username: 'me',
     });
@@ -166,6 +170,7 @@ describe('账号 · 凭据', () => {
   it('断开要二次确认，确认后删元数据并回到空态', async () => {
     h.creds = [
       {
+        protocol: 'https',
         host: 'github.com',
         username: 'me',
         addedAt: '2026-11-28T02:00:00Z',
@@ -185,6 +190,7 @@ describe('账号 · 凭据', () => {
     await waitFor(() => {
       expect(lastCall('forget_credential')?.args).toEqual({
         repo: null,
+        protocol: 'https',
         host: 'github.com',
         username: 'me',
       });
@@ -195,6 +201,7 @@ describe('账号 · 凭据', () => {
   it('重新登录：表单预填该站点的 host / 用户名，令牌留空', async () => {
     h.creds = [
       {
+        protocol: 'https',
         host: 'github.com',
         username: 'me',
         addedAt: '2026-11-28T02:00:00Z',

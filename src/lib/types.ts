@@ -127,6 +127,9 @@ export type CredentialStatus = 'ok' | 'expired' | 'unknown' | 'none';
  * V1 每站一把：`host` 是唯一键，重新登录会覆盖同站点的记录。
  */
 export interface CredentialMeta {
+  /** `http` / `https`：助手里按「协议 + 主机」匹配，两条互不相通 */
+  protocol: string;
+  /** 归一化后的主机名；非默认端口会带上（`192.168.8.160:8080`） */
   host: string;
   username: string;
   /** RFC3339 */

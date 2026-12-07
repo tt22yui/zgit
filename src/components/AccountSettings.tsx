@@ -22,10 +22,12 @@ import {
 import { AppError, errorDetail, errorText } from '../lib/err';
 import { openExternal } from '../lib/external';
 import * as ipc from '../lib/ipc';
+import { applyTrimmedPaste } from '../lib/paste';
 import { shortTime } from '../lib/time';
 import type { CredentialMeta, CredentialProbe, GitIdentity } from '../lib/types';
 import { useAppStore } from '../store';
 import { IconWarn } from './Icons';
+import { protocolFromRemoteUrl } from './modals/remoteUrl';
 
 /** 把 IPC 异常拼成一行可读文案（与错误弹窗同一口径）。 */
 function describe(error: unknown): string {
@@ -127,7 +129,14 @@ export function AccountSettings(): ReactElement {
     setSavingCred(true);
     setFormError('');
     try {
-      await ipc.saveCredential(repoPath, draft.host, draft.username, draft.token);
+      // 站点栏允许填 `github.com` 或 `https://github.com`：协议跟着输入走，默认 https
+      await ipc.saveCredential(
+        repoPath,
+        protocolFromRemoteUrl(draft.host),
+        draft.host,
+        draft.username,
+        draft.token,
+      );
       setAdding(false);
       setDraft(EMPTY_DRAFT);
       await reloadCreds();
@@ -142,7 +151,7 @@ export function AccountSettings(): ReactElement {
   const checkCredential = async (meta: CredentialMeta): Promise<void> => {
     setBusyHost(meta.host);
     try {
-      const result = await ipc.checkCredential(repoPath, meta.host, meta.username);
+      const result = await ipc.checkCredential(repoPath, meta.protocol, meta.host, meta.username);
       await reloadCreds();
       const kind = result.status === 'ok' ? 'ok' : result.status === 'expired' ? 'warn' : 'info';
       const title =
@@ -168,7 +177,7 @@ export function AccountSettings(): ReactElement {
     }
     setBusyHost(meta.host);
     try {
-      setCreds(await ipc.forgetCredential(repoPath, meta.host, meta.username));
+      setCreds(await ipc.forgetCredential(repoPath, meta.protocol, meta.host, meta.username));
       pushToast('ok', '已断开', `${meta.host} 的凭据已从系统助手删除`);
     } catch (error) {
       pushToast('error', '断开失败', describe(error));
@@ -449,6 +458,14 @@ export function AccountSettings(): ReactElement {
                     setDraft((prev) => ({ ...prev, username: event.target.value }));
                     setFormError('');
                   }}
+                  onPaste={(event) => {
+                    // 粘进来的账号常带前后空白：看不见，却会让认证失败（同登录表单）
+                    if (applyTrimmedPaste(event, (username) => {
+                      setDraft((prev) => ({ ...prev, username }));
+                    })) {
+                      setFormError('');
+                    }
+                  }}
                 />
               </label>
             </div>
@@ -464,6 +481,14 @@ export function AccountSettings(): ReactElement {
                 onChange={(event) => {
                   setDraft((prev) => ({ ...prev, token: event.target.value }));
                   setFormError('');
+                }}
+                onPaste={(event) => {
+                  // 令牌从网页 / 聊天里复制常带换行：这行是「看不见的密码错误」的最大来源
+                  if (applyTrimmedPaste(event, (token) => {
+                    setDraft((prev) => ({ ...prev, token }));
+                  })) {
+                    setFormError('');
+                  }
                 }}
                 onKeyDown={(event) => {
                   if (event.key === 'Enter') {

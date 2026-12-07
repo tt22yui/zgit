@@ -31,8 +31,7 @@
  * - 点建组入口 → **就地**把那一行换成输入行（不弹第二个对话框、不关弹窗）：
  *   回车 = 确定、Esc = 取消。确定后下拉的值变成新组名，但**先不落 store** ——
  *   克隆失败不该在标签条上留下一个空分组，登记发生在 `store.addTab` 里；
- * - 默认恒为「不分组」，**不记忆上次选择**（`prefill.group` 是唯一例外：那是同一次
- *   克隆被认证失败打断后回来的回程票，不是「记住上次」）。
+ * - 默认恒为「不分组」，**不记忆上次选择**。
  */
 import {
   useEffect,
@@ -48,7 +47,7 @@ import { remoteAllowed, remoteHint } from '../lib/cloneUrl';
 import { PLATFORM, type Platform } from '../lib/platform';
 import { MAX_SESSION_TABS } from '../lib/session';
 import { GROUP_COLORS, MAX_GROUPS, normalizeTabGroup, sameGroupName } from '../lib/tabs';
-import { useAppStore, type ClonePrefill } from '../store';
+import { useAppStore } from '../store';
 import { IconWarn } from './Icons';
 import { Select } from './Select';
 import { tip } from './Tooltip';
@@ -119,7 +118,7 @@ export function parentDirOf(path: string, platform: Platform = PLATFORM): string
   return platform === 'mac' ? withSep(parent, '/') : withSep(parent, '\\');
 }
 
-export function CloneModal({ prefill }: { prefill?: ClonePrefill } = {}): ReactElement {
+export function CloneModal(): ReactElement {
   const setOverlay = useAppStore((state) => state.setOverlay);
   const cloneRepo = useAppStore((state) => state.cloneRepo);
   const busy = useAppStore((state) => state.busy);
@@ -134,16 +133,13 @@ export function CloneModal({ prefill }: { prefill?: ClonePrefill } = {}): ReactE
   /*
    * 懒初始化：默认值只算一次，挂载后用户改过的内容不会被后面几次 store 更新覆盖回去。
    *
-   * `prefill`（v0.3.4）只在「认证失败 → 登录 → 保存」回来那一趟有值：错误弹窗替换了
-   * 克隆框（overlay 单槽），`CloneModal` 被卸载过，用户填的地址与父目录只存在于
-   * overlay 的 `prefill` 里 —— 用它们初始化，用户回来就能直接点「开始克隆」。
+   * 没有「回程票」这回事了（v1.2.x）：认证失败后凭据存好会**直接开始克隆**，
+   * 不会再弹一次这个框让用户重填。
    */
   const [dir, setDir] = useState(
-    () =>
-      (prefill !== undefined && prefill.dir !== '' ? prefill.dir : null) ??
-      parentDirOf(useAppStore.getState().recentRepos[0]?.path ?? ''),
+    () => parentDirOf(useAppStore.getState().recentRepos[0]?.path ?? ''),
   );
-  const [url, setUrl] = useState(() => prefill?.url ?? '');
+  const [url, setUrl] = useState('');
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   /** 目标目录非空 → 停下来问一次，而不是直接失败（`TARGET_NOT_EMPTY` 不是终态） */
@@ -151,10 +147,9 @@ export function CloneModal({ prefill }: { prefill?: ClonePrefill } = {}): ReactE
   /**
    * 分组（v0.3.20）：`''` = 不分组（**默认值，不记忆上次选择**）。
    *
-   * 初值只认 `prefill.group`：那是「同一次克隆被认证失败打断 → 登录 → 回来」的回程票，
-   * 不是偏好。下一次打开克隆框仍然是 `''`。
+   * 下一次打开克隆框仍然是 `''`。
    */
-  const [group, setGroup] = useState(() => prefill?.group ?? '');
+  const [group, setGroup] = useState('');
   /** 建组输入行是否展开（就地展开，不弹第二个对话框） */
   const [newOpen, setNewOpen] = useState(false);
   /** 建组输入框的内容（点开入口时带上当前选中的组名，方便「建一个差不多的」） */
@@ -185,7 +180,7 @@ export function CloneModal({ prefill }: { prefill?: ClonePrefill } = {}): ReactE
    * 下拉的**当前值**：把状态里的拼写换成登记过的那一份。
    *
    * 登记忽略大小写（`sameGroupName`），而 `Select` 的 value 匹配是逐个 `===`。
-   * 回程票里的 `prefill.group` 可能是 `work`、登记的是 `Work` —— 不换的话
+   * 用户刚新建的名字可能是 `work`、登记的是 `Work` —— 不换的话
    * `value` 在 `options` 里找不到，按钮会退化成「请选择」（明明有值却显示没值）。
    * 提交时仍交给 `normalizeTabGroup` 收敛，这里只是让**显示**与登记一致。
    */
@@ -198,9 +193,9 @@ export function CloneModal({ prefill }: { prefill?: ClonePrefill } = {}): ReactE
    * 下拉选项：首项恒为「不分组」，其余按 `groups` 的登记顺序排（顺序 = 创建顺序，
    * 与标签条上的色号 `index % 6` 同源，所以色标在菜单里和标签条上是同一个颜色）。
    *
-   * 第三段是**本地临时项**：用户刚在弹窗里新建、还没登记进 store 的组（以及 prefill
-   * 从认证失败那一趟带回来、当时还没登记的名字）。没有它的话，下拉显示不出这个名字
-   * （`value` 不在 `options` 里 → 退化成「请选择」），看起来像「建组没成功」。
+   * 第三段是**本地临时项**：用户刚在弹窗里新建、还没登记进 store 的组。没有它的话，
+   * 下拉显示不出这个名字（`value` 不在 `options` 里 → 退化成「请选择」），
+   * 看起来像「建组没成功」。
    * 判据用 `sameGroupName` 而不是 `groups.includes`：登记是忽略大小写的，
    * 用 `includes` 会在菜单里排出 `Work` 与 `work` 两行同义分组。
    */
@@ -374,9 +369,9 @@ export function CloneModal({ prefill }: { prefill?: ClonePrefill } = {}): ReactE
      * （登录表单 → 存凭据 → 重试），clone 没有理由自己再造一套文案。
      * 带上 `path`（父目录）与 `remoteUrl`（待克隆地址）：clone 还没有仓库，
      * 弹窗里的「打开终端」「保存到哪个主机」只能靠这两个值。
-     * `prefill` 是回程票：overlay 是单槽，克隆框会被错误弹窗替换掉（本组件被卸载），
-     * 凭据存好之后靠它把用户填过的地址 / 父目录送回克隆框。**不自动克隆** ——
-     * 那是一次会落盘、会建目录的网络写操作，让用户自己再点一次更稳。
+     * `prefill` 是「登录后自动克隆」的回程票：错误弹窗（overlay 单槽）会顶掉克隆框，
+     * 用户填的地址 / 父目录 / 分组只在这一份上；凭据存好后 `errorModal` 直接拿它克隆。
+     * 失败时也要带上（见 `errorModal.submitLogin`），否则第二次登录会退化成「只保存不克隆」。
      */
     if (failure.code === 'AUTH_REQUIRED' || failure.code === 'SSH_AUTH_REQUIRED') {
       setOverlay({
@@ -502,9 +497,9 @@ export function CloneModal({ prefill }: { prefill?: ClonePrefill } = {}): ReactE
         <div className="field">
           <span className="field-k">分组（可选）</span>
           {/*
-           * `group !== ''` 不能省：0 个分组 + 认证失败回来的回程票（`prefill.group`）
-           * 就是「有值、但一个组都还没登记」的合法状态。只看 `groups.length` 的话
-           * 下拉不画，用户看不到「工作」这两个字，点「开始克隆」却真的进了「工作」——
+           * `group !== ''` 不能省：用户刚新建了一个组、store 里一个组都还没登记时，
+           * 这就是「有值、但 `groups` 还是空」的合法状态。只看 `groups.length` 的话
+           * 下拉不画，用户看不到刚建的名字，点「开始克隆」却真的进了那个组 ——
            * 他以为自己在「不分组」。
            */}
           {groups.length > 0 || group !== '' ? (

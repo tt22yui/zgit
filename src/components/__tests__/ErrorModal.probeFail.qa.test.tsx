@@ -52,7 +52,7 @@ describe('probe 失败时的降级（P3-1 修复后）', () => {
         repo: null,
         overlay: {
           kind: 'error',
-          error: new AppError('AUTH_REQUIRED', '需要凭据才能访问远端'),
+          error: new AppError('AUTH_REQUIRED', '需要登录这个站点'),
           path: 'D:/repo',
           remoteUrl: 'https://github.com/a/hello.git',
         },
@@ -69,7 +69,7 @@ describe('probe 失败时的降级（P3-1 修复后）', () => {
     expect(await screen.findByText('没能检查本机的凭据助手（探测失败）。')).toBeInTheDocument();
     expect(screen.queryByText('正在检查凭据助手…')).toBeNull();
     // 不知道能不能存 → 输入框一个都不给（否则就是无助手机器上的假成功）
-    expect(screen.queryByLabelText('访问令牌')).toBeNull();
+    expect(screen.queryByLabelText('密码')).toBeNull();
     expect(screen.queryByLabelText('用户名')).toBeNull();
     expect(mock.count('save_credential')).toBe(0);
     // 出路：重新检查 / 打开终端（取消还在）
@@ -85,7 +85,7 @@ describe('probe 失败时的降级（P3-1 修复后）', () => {
         repo: null,
         overlay: {
           kind: 'error',
-          error: new AppError('AUTH_REQUIRED', '需要凭据才能访问远端'),
+          error: new AppError('AUTH_REQUIRED', '需要登录这个站点'),
           path: 'D:/repo',
           remoteUrl: 'https://github.com/a/hello.git',
         },
@@ -101,7 +101,7 @@ describe('probe 失败时的降级（P3-1 修复后）', () => {
     await waitFor(() => {
       expect(mock.count('probe_credential_helper')).toBe(2);
     });
-    expect(await screen.findByLabelText('访问令牌')).toBeInTheDocument();
+    expect(await screen.findByLabelText('密码')).toBeInTheDocument();
     expect(screen.queryByText('没能检查本机的凭据助手（探测失败）。')).toBeNull();
   });
 });

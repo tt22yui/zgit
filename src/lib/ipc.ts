@@ -159,14 +159,18 @@ export function probeCredentialHelper(repo: string | null = null): Promise<Crede
  * 不联网（`approve` 只写本地助手），令牌只走 stdin：不进日志、不进错误的 `detail`。
  * `repo` 只作为子进程的工作目录（能顺带命中仓库级 `credential.*` 配置）；
  * clone 场景传父目录，空串则由后端退回临时目录。
+ *
+ * `protocol` 必须是远端地址里的那个（`http` / `https`）：助手的键是「协议 + 主机」，
+ * 传错协议就等于写进一条没人会查的记录。
  */
 export function saveCredential(
   repo: string,
+  protocol: string,
   host: string,
   username: string,
   password: string,
 ): Promise<void> {
-  return call<void>('save_credential', { repo, host, username, password });
+  return call<void>('save_credential', { repo, protocol, host, username, password });
 }
 
 /**
@@ -193,11 +197,13 @@ export function listCredentials(): Promise<CredentialMeta[]> {
 /** #90 `forget_credential` —— 从系统凭据助手删除一条并移除元数据，返回新列表。 */
 export function forgetCredential(
   repo: string | null,
+  protocol: string,
   host: string,
   username: string,
 ): Promise<CredentialMeta[]> {
   return call<CredentialMeta[]>('forget_credential', {
     repo: repo === null || repo.trim() === '' ? null : repo,
+    protocol,
     host,
     username,
   });
@@ -206,11 +212,13 @@ export function forgetCredential(
 /** #91 `check_credential` —— 测试连接（助手是否有记录 + 站点令牌是否有效）。 */
 export function checkCredential(
   repo: string | null,
+  protocol: string,
   host: string,
   username: string,
 ): Promise<CredentialCheck> {
   return call<CredentialCheck>('check_credential', {
     repo: repo === null || repo.trim() === '' ? null : repo,
+    protocol,
     host,
     username,
   });
