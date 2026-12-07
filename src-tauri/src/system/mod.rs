@@ -2,6 +2,7 @@
 
 pub mod credential;
 pub mod git_path;
+pub mod github_device;
 pub mod identity;
 pub mod prefs;
 pub mod shell;

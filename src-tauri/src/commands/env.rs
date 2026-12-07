@@ -14,6 +14,7 @@ use crate::prefs;
 use crate::repo;
 use crate::ssh;
 use crate::state::AppState;
+use crate::system::github_device::{self, DeviceCode, DevicePoll};
 
 use super::{off_thread, require_dir};
 
@@ -206,6 +207,23 @@ pub async fn check_credential(
         ::log::warn!("校验结果没能写盘：{}", e.message);
     }
     Ok(result)
+}
+
+/// #92 `github_device_start` —— 申请 GitHub 设备码（登录弹窗「使用网页授权」第一步）。
+///
+/// 返回里有给用户看的 8 位码与要打开的页面；`device_code` 只在后续轮询里用。
+#[tauri::command]
+pub async fn github_device_start() -> Result<DeviceCode, AppError> {
+    off_thread(github_device::start_device_flow).await
+}
+
+/// #93 `github_device_poll` —— 轮询一次「网页上授权好了吗」。
+///
+/// **不报错**：`pending` 是正常中间态，网络抖动也该由前端决定「再问一次」，
+/// 而不是弹一个错误框把整屏清掉。
+#[tauri::command]
+pub async fn github_device_poll(device_code: String) -> Result<DevicePoll, AppError> {
+    off_thread(move || Ok(github_device::poll_device_flow(&device_code))).await
 }
 
 /// #4 `list_recent_repos` —— 最近打开列表（`exists` 实时校正）。

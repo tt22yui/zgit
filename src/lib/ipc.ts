@@ -15,6 +15,8 @@ import type {
   ConflictVersions,
   CredentialCheck,
   CredentialMeta,
+  DeviceCodeInfo,
+  DevicePollInfo,
   CredentialProbe,
   DataDirInfo,
   RemoteTags,
@@ -222,6 +224,26 @@ export function checkCredential(
     host,
     username,
   });
+}
+
+/**
+ * #92 `github_device_start` —— 申请 GitHub 设备码（登录弹窗「使用网页授权」第一步）。
+ *
+ * 返回给用户看的 8 位码与要打开的页面；`deviceCode` 留给轮询。
+ * 不联网失败会抛 `GIT_FAILED`（常见：OAuth App 没开 Device Flow）。
+ */
+export function githubDeviceStart(): Promise<DeviceCodeInfo> {
+  return call<DeviceCodeInfo>('github_device_start');
+}
+
+/**
+ * #93 `github_device_poll` —— 问一次「网页上授权好了吗」。
+ *
+ * `pending` 是**正常**中间态（不是错误），`slow-down` 表示该放慢轮询；
+ * 后端把这两者都当正常返回，前端据此继续等，不弹错误框。
+ */
+export function githubDevicePoll(deviceCode: string): Promise<DevicePollInfo> {
+  return call<DevicePollInfo>('github_device_poll', { deviceCode });
 }
 
 /**

@@ -65,6 +65,14 @@ export type ErrorActionKind =
    * 只有 `AUTH_REQUIRED` 用它：那是**唯一**一种「填一次就能在应用内自己解决」的认证失败。
    */
   | 'login-credential'
+  /**
+   * v1.2.x：到站点网页上授权 / 建令牌（GitHub、Gitee）。
+   *
+   * 只对认得的托管站点有意义：GitHub 打开带 scope 的令牌页、Gitee 打开私人令牌页。
+   * 认不出的站点（自建 GitLab 等）由弹窗**退回**成「打开终端」——
+   * 那条路对任何远端都成立，所以按钮不会变成死胡同。
+   */
+  | 'web-authorize'
   /** v0.3.4：复制打印公钥的命令（SSH 认证失败时把公钥贴到站点用） */
   | 'copy-public-key'
   | 'open-download-page'
@@ -169,7 +177,7 @@ export const ERROR_INFO: Record<ErrCode, ErrorInfo> = {
     hint: '这台机器上还没有这个站点的账号密码。',
     actions: [
       { kind: 'login-credential', label: '登录', primary: true },
-      { kind: 'open-terminal', label: '打开终端' },
+      { kind: 'web-authorize', label: '使用网页授权' },
     ],
     showDetail: true,
   },

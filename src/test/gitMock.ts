@@ -58,6 +58,13 @@ export interface MockGitOptions {
   /** R-5：是否有 remote */
   hasRemote?: boolean;
   /**
+   * GitHub Device Flow 的轮询状态序列（`github_device_poll` 依次返回，用完后重复最后一个）。
+   *
+   * 默认 `['ok']`：一次就拿到令牌。用例可以给 `['pending','ok']` 验证「等待中不弹错」，
+   * 或 `['expired']` 验证「码过期后给重新获取的入口」。
+   */
+  devicePolls?: Array<'pending' | 'slow-down' | 'ok' | 'expired' | 'denied' | 'error'>;
+  /**
    * 远端地址（默认 `https://github.com/example/fake-repo.git`）。
    *
    * 登录表单要按远端真实协议写凭据：`http` 站点按 `https` 存会「存成功但查不到」，
@@ -471,6 +478,11 @@ export function installMockGit(options: MockGitOptions = {}): MockGit {
     return parts.length === 0 ? path : (parts[parts.length - 1] as string);
   };
 
+  /* Device Flow 的轮询队列：每次 `github_device_poll` 取一个，取完停在最后一个。 */
+  const devicePolls: Array<'pending' | 'slow-down' | 'ok' | 'expired' | 'denied' | 'error'> = [
+    ...(options.devicePolls ?? ['ok' as const]),
+  ];
+
   const snapshot = (path: string = repoPath): RepoSnapshot => ({
     path,
     name: nameOf(path),
@@ -814,6 +826,40 @@ export function installMockGit(options: MockGitOptions = {}): MockGit {
         }
       }
       return { files: chosen, stashIndex: 0 };
+    },
+    /*
+     * GitHub Device Flow（v1.2.x）。interval 故意给 0.02 秒：前端按它定时轮询，
+     * 用真实默认值 5 秒会让用例白等 5 秒。
+     */
+    github_device_start: () => ({
+      userCode: 'WDJB-MJHT',
+      verificationUri: 'https://github.com/login/device',
+      deviceCode: 'device-code',
+      interval: 0.02,
+      expiresIn: 900,
+    }),
+    github_device_poll: () => {
+      const status = devicePolls.length > 1 ? (devicePolls.shift() as string) : (devicePolls[0] ?? 'ok');
+      const base = { status, token: null, username: null, interval: null } as Record<string, unknown>;
+      switch (status) {
+        case 'ok':
+          return {
+            ...base,
+            token: 'gho_test_token',
+            username: 'tt22yui',
+            detail: '授权成功',
+          };
+        case 'pending':
+          return { ...base, detail: '等待你在网页上确认' };
+        case 'slow-down':
+          return { ...base, detail: '轮询太快，已放慢', interval: 5 };
+        case 'expired':
+          return { ...base, detail: '这个码过期了，重新获取一个' };
+        case 'denied':
+          return { ...base, detail: '你取消了授权，可以重新来一次' };
+        default:
+          return { ...base, detail: '授权失败' };
+      }
     },
     clone_repo: (args) => {
       const parent = String(args?.['parentDir'] ?? '');

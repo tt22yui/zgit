@@ -58,8 +58,30 @@ export function tokenPageUrl(host: string): string | null {
   return null;
 }
 
-/** 列表左侧那块方形头像里的字：host 的首字母（大写）。 */
-export function hostInitial(host: string): string {
+/**
+ * 登录弹窗里「使用网页授权」要打开的页面（v1.2.x）。
+ *
+ * 只认 **GitHub / Gitee** 两家：
+ * - GitHub：带 `repo` 与 `read:user` 范围的令牌创建页（描述写 ZGit，方便日后辨认）；
+ * - Gitee：私人令牌页。
+ *
+ * 其它站点返回 `null` —— 自建 GitLab / 内网服务的令牌页路径各不相同，猜一个打开只会
+ * 让用户对着 404 发呆；调用方据此把按钮退回成「打开终端」，那条路对任何远端都成立。
+ *
+ * 注意这**不是** OAuth：真正的 OAuth 需要注册应用拿 client_id（GitHub 的 device flow）
+ * 或 client_secret（Gitee 的授权码流程，不能放进开源客户端），见 `docs` 里的说明。
+ * 这里做的是「把人送到正确的那一页，回来接着填」，一行代码就能跑，且不会因为
+ * 应用没注册而失败。
+ */
+export function webAuthPageUrl(host: string): string | null {
+  const normalized = host.trim().toLowerCase();
+  if (normalized === 'github.com' || normalized === 'gitee.com') {
+    return tokenPageUrl(normalized);
+  }
+  return null;
+}
+
+/** 列表左侧那块方形头像里的字：host 的首字母（大写）。 */export function hostInitial(host: string): string {
   const first = host.trim().charAt(0);
   return first === '' ? '?' : first.toUpperCase();
 }

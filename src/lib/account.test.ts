@@ -11,6 +11,7 @@ import {
   credentialStatusTone,
   hostInitial,
   tokenPageUrl,
+  webAuthPageUrl,
 } from './account';
 
 describe('tokenPageUrl', () => {
@@ -41,6 +42,21 @@ describe('tokenPageUrl', () => {
   it('未知站点返回 null（不猜路径）', () => {
     expect(tokenPageUrl('git.example.com')).toBeNull();
     expect(tokenPageUrl('')).toBeNull();
+  });
+});
+
+describe('webAuthPageUrl', () => {
+  /** 「使用网页授权」只认 GitHub / Gitee：其余站点宁可退回「打开终端」，也不打开 404。 */
+  it('只认 GitHub 与 Gitee', () => {
+    expect(webAuthPageUrl('github.com')).toContain('github.com/settings/tokens');
+    expect(webAuthPageUrl('gitee.com')).toBe('https://gitee.com/profile/personal_access_tokens');
+  });
+
+  it('GitLab（含自建）与未知站点 → null', () => {
+    expect(webAuthPageUrl('gitlab.com')).toBeNull();
+    expect(webAuthPageUrl('gitlab.corp.example.com')).toBeNull();
+    expect(webAuthPageUrl('192.168.8.160')).toBeNull();
+    expect(webAuthPageUrl('')).toBeNull();
   });
 });
 

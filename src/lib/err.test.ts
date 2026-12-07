@@ -25,6 +25,7 @@ const VALID_ACTION_KINDS: readonly ErrorActionKind[] = [
   'retry',
   'pull-ff-only',
   'open-terminal',
+  'web-authorize',
   'copy-remote',
   'login-credential',
   'copy-public-key',
@@ -89,11 +90,16 @@ describe('ERROR_INFO · 全部错误码全覆盖（P0-13）', () => {
    * 预期行为变更（不是放宽断言）：原来两个动作都做不成那件事 ——
    * 应用内没有任何地方能填令牌，「复制地址」复制的东西还得用户自己拿去终端再用一次。
    * 现在主按钮就地展开令牌表单，填完直接重跑推送。
+   *
+   * v1.2.x：第二个动作换成「使用网页授权」（GitHub / Gitee 打开站点令牌页）。
+   * 「打开终端」不再是表里的固定项，而是**弹窗按站点决定**的退路
+   * （认不出的站点 / 本机存不住凭据时露出来），所以这里断言的是一对：
+   * 表里给 `web-authorize`，且弹窗实现在没有网页授权时会退回终端。
    */
-  it('R-11：AUTH_REQUIRED 的主按钮是「登录」，并保留「打开终端」', () => {
+  it('R-11：AUTH_REQUIRED 的主按钮是「登录」，第二个动作是「使用网页授权」', () => {
     const kinds = ERROR_INFO.AUTH_REQUIRED.actions.map((action) => action.kind);
     expect(kinds).toContain('login-credential');
-    expect(kinds).toContain('open-terminal');
+    expect(kinds).toContain('web-authorize');
     const primary = ERROR_INFO.AUTH_REQUIRED.actions.find((action) => action.primary === true);
     expect(primary?.kind).toBe('login-credential');
     expect(primary?.label).toBe('登录');

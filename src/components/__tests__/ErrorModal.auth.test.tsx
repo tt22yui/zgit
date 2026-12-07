@@ -16,12 +16,15 @@ import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
+// 「使用网页授权」要调系统浏览器：替换掉，断言 URL 而不是真的开窗
+vi.mock('../../lib/external', () => ({ openExternal: vi.fn(async () => undefined) }));
 
 import { ModalHost, hostFromRemoteUrl } from '../Modal';
 import { protocolFromRemoteUrl } from '../modals/remoteUrl';
 import { CloneModal } from '../CloneModal';
 import { installMockGit, type MockGit } from '../../test/gitMock';
 import { AppError } from '../../lib/err';
+import { openExternal } from '../../lib/external';
 import { useAppStore } from '../../store';
 
 function reset(): void {
@@ -513,5 +516,151 @@ describe('AUTH_REQUIRED · 提示语按来源说话', () => {
     expect(
       await screen.findByText('推送之前要先登录这个站点。点「登录」填一下账号密码就能继续。'),
     ).toBeInTheDocument();
+  });
+});
+
+/**
+ * 「使用网页授权」（v1.2.x）。
+ *
+ * 真 OAuth 需要注册应用（GitHub 的 device flow 要 client_id、Gitee 的授权码流程要
+ * client_secret），开源客户端做不了。这里做的是**能立刻跑通的那半段**：
+ * 把人送到站点的令牌页，回来时焦点已经落在密码框，粘上就能继续。
+ *
+ * 两条约束必须守住：
+ * 1. 认不出的站点（自建 GitLab 等）不能给一个打开 404 的按钮 —— 退回「打开终端」；
+ * 2. 本机存不住凭据时也不能送人去网页（拿回来没地方放）。
+ */
+describe('登录弹窗 · 使用网页授权', () => {
+  beforeEach(() => {
+    mock = installMockGit({});
+  });
+
+  /**
+   * GitHub 走 **Device Flow**（v1.2.x）：不用创建令牌、不用复制粘贴。
+   * 用户只需要在浏览器里输一次 8 位码、点一次 Authorize，令牌由后端轮询拿回来。
+   */
+  it('GitHub 远端 → Device Flow：打开授权页、显示 8 位码、轮询到令牌后存成凭据', async () => {
+    // 先 pending 再 ok：验证「等待中不弹错」
+    mock = installMockGit({ devicePolls: ['pending', 'ok'] });
+    await openRepo();
+    showError(new AppError('AUTH_REQUIRED', '需要登录这个站点'));
+
+    render(<ModalHost />);
+    // 默认假仓库的远端就是 github.com/example/fake-repo
+    expect(screen.queryByRole('button', { name: '打开终端' })).toBeNull();
+    await userEvent.click(screen.getByRole('button', { name: '使用网页授权' }));
+
+    // 打开的是设备授权页，不是令牌创建页
+    expect(openExternal).toHaveBeenCalledWith('https://github.com/login/device');
+    const code = await screen.findByLabelText('授权码');
+    expect((code as HTMLInputElement).value).toBe('WDJB-MJHT');
+    // 8 位码要用户手输，所以顺手复制一份
+    expect(screen.getByText(/等待你在网页上确认/)).toBeInTheDocument();
+
+    await waitFor(() => {
+      expect(mock.count('save_credential')).toBe(1);
+    });
+    expect(mock.lastArgs('save_credential')).toMatchObject({
+      protocol: 'https',
+      host: 'github.com',
+      username: 'tt22yui',
+      password: 'gho_test_token',
+    });
+  });
+
+  /** 过期 / 被拒不是死胡同：给一条「重新获取授权码」的路。 */
+  it('授权码过期 → 显示原因并给「重新获取授权码」', async () => {
+    mock = installMockGit({ devicePolls: ['expired'] });
+    await openRepo();
+    showError(new AppError('AUTH_REQUIRED', '需要登录这个站点'));
+
+    render(<ModalHost />);
+    await userEvent.click(screen.getByRole('button', { name: '使用网页授权' }));
+
+    expect(await screen.findByText('这个码过期了，重新获取一个')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '重新获取授权码' })).toBeInTheDocument();
+  });
+
+  /** Gitee 没有 device flow（换令牌要 client_secret）：仍然打开令牌页。 */
+  it('Gitee 远端 → 打开私人令牌页，回来手填', async () => {
+    mock = installMockGit({});
+    await openRepo();
+    act(() => {
+      useAppStore.setState({
+        overlay: {
+          kind: 'error',
+          error: new AppError('AUTH_REQUIRED', '需要登录这个站点'),
+          path: '',
+          remoteUrl: 'https://gitee.com/a/b.git',
+        },
+      });
+    });
+
+    render(<ModalHost />);
+    await userEvent.click(screen.getByRole('button', { name: '使用网页授权' }));
+
+    expect(openExternal).toHaveBeenCalledWith('https://gitee.com/profile/personal_access_tokens');
+    expect(await screen.findByLabelText('密码')).toBeInTheDocument();
+    // 没有设备码面板
+    expect(screen.queryByLabelText('授权码')).toBeNull();
+  });
+
+  /**
+   * 手填那条路（Gitee / GitHub 授权失败退回令牌页）才有「切回来粘令牌」这一步：
+   * 焦点自动落到密码框，省得用户自己找。
+   */
+  it('切回窗口 → 焦点自动落在密码框（用户手里正拿着刚复制的令牌）', async () => {
+    await openRepo();
+    act(() => {
+      useAppStore.setState({
+        overlay: {
+          kind: 'error',
+          error: new AppError('AUTH_REQUIRED', '需要登录这个站点'),
+          path: '',
+          remoteUrl: 'https://gitee.com/a/b.git',
+        },
+      });
+    });
+
+    render(<ModalHost />);
+    await userEvent.click(screen.getByRole('button', { name: '使用网页授权' }));
+    const pwd = await screen.findByLabelText('密码');
+
+    act(() => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    expect(document.activeElement).toBe(pwd);
+  });
+
+  it('自建站点（认不出）→ 没有网页授权，退回「打开终端」', async () => {
+    await openRepo();
+    act(() => {
+      useAppStore.setState({
+        overlay: {
+          kind: 'error',
+          error: new AppError('AUTH_REQUIRED', '需要登录这个站点'),
+          path: '',
+          remoteUrl: 'http://192.168.8.160/group/repo.git',
+        },
+      });
+    });
+
+    render(<ModalHost />);
+    expect(screen.queryByRole('button', { name: '使用网页授权' })).toBeNull();
+    expect(screen.getByRole('button', { name: '打开终端' })).toBeInTheDocument();
+  });
+
+  it('本机存不住凭据（没有助手）→ 同样退回「打开终端」', async () => {
+    mock = installMockGit({ credentialProbe: { helper: '', hasHelper: false, hasGcm: false } });
+    await openRepo();
+    showError(new AppError('AUTH_REQUIRED', '需要登录这个站点'));
+
+    render(<ModalHost />);
+    await userEvent.click(screen.getByRole('button', { name: '登录' }));
+    // 探测完成后 noHelper 生效：网页授权退场
+    await waitFor(() => {
+      expect(screen.queryByRole('button', { name: '使用网页授权' })).toBeNull();
+    });
+    expect(screen.getByRole('button', { name: '打开终端' })).toBeInTheDocument();
   });
 });

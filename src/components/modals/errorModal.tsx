@@ -5,21 +5,33 @@
  * `ErrorAction`，还带着内联登录表单（v0.3.4）。单独成文件，是为了让「按错误码
  * 渲染」这件事有一处完整的上下文可读。
  */
-import { useState, type ReactElement } from 'react';
+import { useEffect, useRef, useState, type ReactElement } from 'react';
 
 import * as ipc from '../../lib/ipc';
 import { copyText } from '../../lib/clipboard';
 import { AppError, errorDetail, errorInfoOf, errorText, type ErrorAction } from '../../lib/err';
 import { applyTrimmedPaste } from '../../lib/paste';
+import { webAuthPageUrl } from '../../lib/account';
 import { openExternal } from '../../lib/external';
 import { PLATFORM } from '../../lib/platform';
-import type { CredentialProbe } from '../../lib/types';
+import type { CredentialProbe, DeviceCodeInfo, DevicePollInfo } from '../../lib/types';
 import { useAppStore, type ClonePrefill } from '../../store';
 import { IconWarn } from '../Icons';
 import { ModalShell } from './shell';
 import { hostFromRemoteUrl, protocolFromRemoteUrl } from './remoteUrl';
 
 /* ==================== R-7 / R-11：按错误码渲染的弹窗 ==================== */
+
+/**
+ * 取不到令牌归属时用的用户名。
+ *
+ * GitHub 的 HTTP 认证**只校验令牌**，用户名那栏不参与比对（`x-access-token` 是官方给的
+ * 占位写法）。取得到 `login` 时当然用真名，看起来更可信。
+ */
+const DEVICE_FALLBACK_USER = 'x-access-token';
+
+/** Device Flow 的过程态与终态（终态才能「重新获取」）。 */
+type DeviceStatus = 'waiting' | 'saving' | 'expired' | 'denied' | 'error';
 
 /**
  * 通用错误弹窗：文案与动作全部来自 `lib/err.ts` 的 `ERROR_INFO`（错误码是唯一契约）。
@@ -84,6 +96,13 @@ export function ErrorModal({
   const [token, setToken] = useState('');
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState('');
+  /** 刚把用户送去网页授权：等他切回窗口时把焦点放回密码框，省得再点一次 */
+  const [webAuthOpened, setWebAuthOpened] = useState(false);
+  const passwordRef = useRef<HTMLInputElement | null>(null);
+  /** GitHub Device Flow 的设备码（非 null = 正在等用户在网页上授权） */
+  const [device, setDevice] = useState<DeviceCodeInfo | null>(null);
+  const [deviceStatus, setDeviceStatus] = useState<DeviceStatus>('waiting');
+  const [deviceDetail, setDeviceDetail] = useState('');
 
   const info = errorInfoOf(error);
   const detail = errorDetail(error);
@@ -96,6 +115,18 @@ export function ErrorModal({
   const protocol = protocolFromRemoteUrl(url);
   /** 一个凭据助手都没有：`approve` 存不了东西，表单不该出现 */
   const noHelper = probe !== null && !probe.hasHelper;
+
+  /**
+   * 「使用网页授权」的目标页（v1.2.x）。
+   *
+   * 只有 GitHub / Gitee 有；自建 GitLab 等返回 `null`，按钮退回「打开终端」——
+   * 宁可退回一个一定有用的动作，也不给一个只会打开 404 的按钮。
+   *
+   * `noHelper` / `probeFailed` 时同样退回：这两态下应用**存不住**凭据，
+   * 把人送去网页拿令牌等于让他白跑一趟（拿回来也没地方放）。
+   */
+  const authPage = webAuthPageUrl(host);
+  const showWebAuth = authPage !== null && !noHelper && !probeFailed;
 
   /**
    * 提示语按**来源**说话（v1.2.x）。
@@ -212,6 +243,157 @@ export function ErrorModal({
   };
 
   /**
+   * 「使用网页授权」：打开站点的令牌页，同时把表单展开。
+   *
+   * 为什么连表单一起展开：网页上拿到令牌之后，用户要有个地方粘 —— 提前展开，
+   * 切回来时焦点正好落在密码框（见下面的 `focus` 监听），粘完按回车就走。
+   */
+  const startWebAuth = (): void => {
+    if (host === 'github.com') {
+      // GitHub 有 Device Flow：浏览器里点一下授权，令牌自动回来，不用手粘
+      void startDeviceAuth();
+      return;
+    }
+    if (authPage === null) {
+      return;
+    }
+    // Gitee 只有授权码流程（要 client_secret，进不了开源客户端）：打开令牌页，回来粘
+    openLogin();
+    setWebAuthOpened(true);
+    void openExternal(authPage);
+  };
+
+  /**
+   * GitHub Device Flow：申请设备码 → 打开浏览器 → 轮询到令牌。
+   *
+   * 申请失败（常见：OAuth App 没勾「Enable Device Flow」、代理改了响应）不弹死胡同：
+   * 把原因写在表单里，并退回「打开令牌页手填」那条一定走得通的路。
+   */
+  const startDeviceAuth = async (): Promise<void> => {
+    openLogin();
+    setDeviceStatus('waiting');
+    setDeviceDetail('');
+    try {
+      const info = await ipc.githubDeviceStart();
+      setDevice(info);
+      // 8 位码要用户手输到网页里：先放进剪贴板，省一次手工选中
+      void copyText(info.userCode);
+      void openExternal(info.verificationUri);
+    } catch (e) {
+      setDevice(null);
+      setFormError(e instanceof AppError ? errorText(e) : String(e));
+      if (authPage !== null) {
+        void openExternal(authPage);
+      }
+    }
+  };
+
+  /** 拿到令牌之后：存进凭据助手，然后接上「克隆 / 重试」的收尾。 */
+  const finishDevice = async (result: DevicePollInfo): Promise<void> => {
+    if (result.token === null) {
+      setDeviceStatus('error');
+      setDeviceDetail('GitHub 没有返回令牌，重新获取一个试试');
+      return;
+    }
+    setDeviceStatus('saving');
+    setDeviceDetail('授权成功，正在保存凭据…');
+    try {
+      await ipc.saveCredential(
+        workDir,
+        protocol,
+        host,
+        result.username ?? DEVICE_FALLBACK_USER,
+        result.token,
+      );
+    } catch (e) {
+      setDeviceStatus('error');
+      setDeviceDetail(e instanceof AppError ? errorText(e) : String(e));
+      return;
+    }
+    await finishAfterSaved();
+  };
+
+  /*
+   * 从浏览器切回应用时，把焦点送回密码框：用户手里正拿着刚复制的令牌，
+   * 少点一次就少一次「粘贴到哪儿」的犹豫。
+   */
+  useEffect(() => {
+    if (!webAuthOpened) {
+      return;
+    }
+    const focusPassword = (): void => {
+      passwordRef.current?.focus();
+    };
+    window.addEventListener('focus', focusPassword);
+    return () => {
+      window.removeEventListener('focus', focusPassword);
+    };
+  }, [webAuthOpened]);
+
+  /*
+   * Device Flow 的轮询：每隔 `interval` 秒问一次「授权好了吗」。
+   *
+   * 三条原则：
+   * 1. `pending` 是正常中间态 —— 继续问，不弹错；
+   * 2. 网络抖动也不打断（下一次接着问），否则手机热点闪一下就把授权页废了；
+   * 3. 本地也守一个 `expiresIn` 的截止时间：GitHub 会先说过期，但万一响应丢了，
+   *    不该让这个弹窗永远转下去。
+   */
+  useEffect(() => {
+    if (device === null || deviceStatus !== 'waiting') {
+      return;
+    }
+    let cancelled = false;
+    let handle = 0;
+    // GitHub 给的是秒；异常值（0 / 负数）退回 5 秒，别把轮询打成死循环
+    let intervalMs = device.interval > 0 ? device.interval * 1000 : 5000;
+    const deadline = Date.now() + device.expiresIn * 1000;
+
+    const ask = async (): Promise<void> => {
+      if (cancelled) {
+        return;
+      }
+      if (Date.now() > deadline) {
+        setDeviceStatus('expired');
+        setDeviceDetail('这个码过期了，重新获取一个');
+        return;
+      }
+      let result: DevicePollInfo;
+      try {
+        result = await ipc.githubDevicePoll(device.deviceCode);
+      } catch {
+        handle = window.setTimeout(() => void ask(), intervalMs);
+        return;
+      }
+      if (cancelled) {
+        return;
+      }
+      if (result.status === 'ok') {
+        void finishDevice(result);
+        return;
+      }
+      if (result.status === 'slow-down') {
+        // GitHub 要求把间隔再加 5 秒，照做，别把它惹毛
+        intervalMs += (result.interval ?? 5) * 1000;
+      }
+      if (result.status !== 'pending' && result.status !== 'slow-down') {
+        setDeviceStatus(result.status);
+        setDeviceDetail(result.detail);
+        return;
+      }
+      handle = window.setTimeout(() => void ask(), intervalMs);
+    };
+
+    handle = window.setTimeout(() => void ask(), intervalMs);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(handle);
+    };
+    // finishDevice 每次渲染都是新的，但它只依赖 props/state 的快照，这里刻意不放进依赖
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [device, deviceStatus]);
+
+  /**
    * 粘贴时把前后的空白删掉（v1.2.x）。
    *
    * 令牌 / 密码从聊天窗口或网页复制过来，经常带着换行与空格；在密码框里它们不可见
@@ -261,15 +443,19 @@ export function ErrorModal({
       return;
     }
     setSaving(false);
+    await finishAfterSaved();
+  };
+
+  /**
+   * 凭据进系统助手之后的共同收尾（手填密码与网页授权拿到令牌，走同一条路）。
+   *
+   * - clone 来的：直接开始克隆（v1.2.x；以前会把地址送回克隆框让用户再点一次，
+   *   那一跳纯属多余，失败时仍带着同一张 `prefill` 回程票）；
+   * - 其它（推送失败留下的记录）：关窗并重跑那次操作。
+   */
+  const finishAfterSaved = async (): Promise<void> => {
     setToken('');
     if (prefill !== undefined) {
-      /*
-       * clone：凭据存好就直接开始克隆（v1.2.x）。
-       *
-       * 以前是「把地址送回克隆框，让用户再点一次」，理由是「替用户重跑一次落盘操作太自作主张」。
-       * 实际用下来那一跳纯属多余：用户在这一屏已经点了「登录并克隆」，再弹一次相同表单只会
-       * 被当成没生效。失败时照样弹错误框（带同一张 `prefill` 回程票），再登录一次还是自动克隆。
-       */
       setOverlay(null);
       const failure = await cloneRepo(prefill.url, prefill.dir, {
         group: prefill.group ?? null,
@@ -307,6 +493,10 @@ export function ErrorModal({
         return;
       case 'login-credential':
         openLogin();
+        return;
+      case 'web-authorize':
+        // 认不出的站点由渲染处退回「打开终端」，这里只有「认得」的情况会进来
+        startWebAuth();
         return;
       case 'show-detail':
         setShowDetail(true);
@@ -348,14 +538,35 @@ export function ErrorModal({
             >
               取消
             </button>
-            {probeFailed ? (
-              /*
-               * 探测失败（P3-1）：给两条出路，绝不留在「正在检查」上。
-               * 「重新检查」重跑 `probeCredentialHelper`；「打开终端」是任何凭据问题的保底。
-               */
-              <>
+            {device === null ? (
+              probeFailed ? (
+                /*
+                 * 探测失败（P3-1）：给两条出路，绝不留在「正在检查」上。
+                 * 「重新检查」重跑 `probeCredentialHelper`；「打开终端」是任何凭据问题的保底。
+                 */
+                <>
+                  <button
+                    className="btn"
+                    type="button"
+                    onClick={() => {
+                      openTerminal();
+                    }}
+                  >
+                    打开终端
+                  </button>
+                  <button
+                    className="btn primary"
+                    type="button"
+                    onClick={() => {
+                      runProbe();
+                    }}
+                  >
+                    重新检查
+                  </button>
+                </>
+              ) : noHelper ? (
                 <button
-                  className="btn"
+                  className="btn primary"
                   type="button"
                   onClick={() => {
                     openTerminal();
@@ -363,39 +574,20 @@ export function ErrorModal({
                 >
                   打开终端
                 </button>
+              ) : (
                 <button
                   className="btn primary"
                   type="button"
+                  // 探测还没回来时先别让人提交：否则可能是「无助手机器上的假成功」
+                  disabled={saving || probe === null}
                   onClick={() => {
-                    runProbe();
+                    void submitLogin();
                   }}
                 >
-                  重新检查
+                  {saving ? '保存中…' : submitLabel}
                 </button>
-              </>
-            ) : noHelper ? (
-              <button
-                className="btn primary"
-                type="button"
-                onClick={() => {
-                  openTerminal();
-                }}
-              >
-                打开终端
-              </button>
-            ) : (
-              <button
-                className="btn primary"
-                type="button"
-                // 探测还没回来时先别让人提交：否则可能是「无助手机器上的假成功」
-                disabled={saving || probe === null}
-                onClick={() => {
-                  void submitLogin();
-                }}
-              >
-                {saving ? '保存中…' : submitLabel}
-              </button>
-            )}
+              )
+            ) : null}
           </>
         ) : (
           <>
@@ -408,18 +600,47 @@ export function ErrorModal({
             >
               关闭
             </button>
-            {actions.map((action) => (
-              <button
-                key={`${action.kind}-${action.label}`}
-                className={`btn ${action.primary === true ? 'primary' : ''}`}
-                type="button"
-                onClick={() => {
-                  runAction(action);
-                }}
-              >
-                {action.label}
-              </button>
-            ))}
+            {actions.map((action) => {
+              /*
+               * 「使用网页授权」只在认得的站点、且这台机器存得住凭据时才成立；
+               * 其余情况退回「打开终端」—— 同一个位置，永远有一个真的能用的动作。
+               */
+              if (action.kind === 'web-authorize') {
+                return showWebAuth ? (
+                  <button
+                    key="web-authorize"
+                    className="btn"
+                    type="button"
+                    onClick={() => {
+                      startWebAuth();
+                    }}
+                  >
+                    {action.label}
+                  </button>
+                ) : (
+                  <button
+                    key="web-authorize-fallback"
+                    className="btn"
+                    type="button"
+                    onClick={openTerminal}
+                  >
+                    打开终端
+                  </button>
+                );
+              }
+              return (
+                <button
+                  key={`${action.kind}-${action.label}`}
+                  className={`btn ${action.primary === true ? 'primary' : ''}`}
+                  type="button"
+                  onClick={() => {
+                    runAction(action);
+                  }}
+                >
+                  {action.label}
+                </button>
+              );
+            })}
           </>
         )
       }
@@ -444,7 +665,51 @@ export function ErrorModal({
          * 只是把 401 推迟到下一次重试。复用 `.field` / `.err` 已有样式，不新增 CSS。
          */
         <div data-region="auth-login">
-          {probeFailed ? (
+          {device !== null ? (
+            /* GitHub Device Flow：显示 8 位码 + 等待状态。用户只需要在网页里点一次 Authorize。 */
+            <div data-region="auth-device">
+              <div className="modal-note">
+                浏览器已打开。在网页里输入下面这串码，再点 Authorize：
+              </div>
+              <label className="field">
+                <span className="field-k">授权码（已复制）</span>
+                <input
+                  type="text"
+                  value={device.userCode}
+                  readOnly
+                  aria-label="授权码"
+                  spellCheck={false}
+                  onFocus={(event) => {
+                    // 只读框：点一下就全选，方便手动再复制一次
+                    event.currentTarget.select();
+                  }}
+                />
+              </label>
+              <div
+                className={`modal-note${deviceStatus === 'waiting' ? ' is-dim' : ''}`}
+                data-region="auth-device-status"
+              >
+                {deviceStatus === 'waiting'
+                  ? `等待你在网页上确认…（${Math.max(1, Math.round(device.expiresIn / 60))} 分钟内有效）`
+                  : deviceStatus === 'saving'
+                    ? '授权成功，正在保存凭据…'
+                    : deviceDetail}
+              </div>
+              {deviceStatus === 'expired' ||
+              deviceStatus === 'denied' ||
+              deviceStatus === 'error' ? (
+                <button
+                  className="btn"
+                  type="button"
+                  onClick={() => {
+                    void startDeviceAuth();
+                  }}
+                >
+                  重新获取授权码
+                </button>
+              ) : null}
+            </div>
+          ) : probeFailed ? (
             <div className="modal-note" data-region="auth-probe-failed">
               <IconWarn />
               <span className="modal-note-body">
@@ -482,6 +747,7 @@ export function ErrorModal({
               <label className="field">
                 <span className="field-k">密码</span>
                 <input
+                  ref={passwordRef}
                   type="password"
                   value={token}
                   autoComplete="off"

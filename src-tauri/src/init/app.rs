@@ -216,6 +216,9 @@ pub fn run() {
             commands::env::list_credentials,
             commands::env::forget_credential,
             commands::env::check_credential,
+            // 92~93 v1.2.x GitHub Device Flow（登录弹窗「使用网页授权」）
+            commands::env::github_device_start,
+            commands::env::github_device_poll,
             // 44~50 侧栏右键：标签检出 / 推送 / 删除，分支改名 / 删除 / 检出远端
             commands::branch::checkout_tag,
             commands::branch::push_tag,

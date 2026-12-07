@@ -139,8 +139,36 @@ export interface CredentialMeta {
   status: CredentialStatus;
 }
 
-/** `check_credential` 的返回（测试连接）。 */
-export interface CredentialCheck {
+/**
+ * `github_device_start` 的返回（GitHub Device Flow）。
+ *
+ * 用户要做的只有一件事：在 `verificationUri` 里输入 `userCode` 并点授权。
+ * `deviceCode` 是给我们轮询用的长码，**不显示**。
+ */
+export interface DeviceCodeInfo {
+  userCode: string;
+  verificationUri: string;
+  deviceCode: string;
+  /** 建议轮询间隔（秒），GitHub 目前给 5 */
+  interval: number;
+  /** 设备码有效期（秒），GitHub 目前给 900 */
+  expiresIn: number;
+}
+
+/** `github_device_poll` 的返回（轮询一次的结果）。 */
+export interface DevicePollInfo {
+  status: 'ok' | 'pending' | 'slow-down' | 'expired' | 'denied' | 'error';
+  /** 拿到令牌时才有；只在内存里转，随即交给凭据助手 */
+  token: string | null;
+  /** 令牌属于谁；取不到时为 null（调用方退回 `x-access-token`） */
+  username: string | null;
+  /** 给用户看的一句话 */
+  detail: string;
+  /** `slow-down` 时服务端要求的新间隔（秒） */
+  interval: number | null;
+}
+
+/** `check_credential` 的返回（测试连接）。 */export interface CredentialCheck {
   /** 系统助手里是否还存着这条 */
   found: boolean;
   status: CredentialStatus;
