@@ -1,11 +1,15 @@
 /**
  * 设置弹窗（v0.3 T13 / S-01~S-06，替代一期的「快捷键帮助」弹窗）。
  *
- * 左分组右内容（按同类客户端布局）：`外观 / 账号 / 列表 / 提交 / 工具 / Git / 快捷键 / 关于`。
+ * 左分组右内容（按同类客户端布局）：`外观 / 列表 / 提交 / 工具 / Git / 快捷键 / 关于`。
  * - 切分组只重渲右侧（`section` 是组件局部 state，不必进 store）；
  * - 每一项改动**当场生效 + 当场写盘**（`setPref` 内部完成）；
  * - 「恢复默认」全部回默认 + toast；
  * - 首页尺寸按 R-7 的口径：宽 780、左列 168、内容区 `min-height 432 / max-height 66vh`、底部常驻。
+ *
+ * 账号（署名 / 各站点凭据）已经不在这里：它是标题栏那颗账号键打开的**独立弹窗**
+ * （`components/AccountModal.tsx` → `Overlay{kind:'account'}`），理由见那个文件的头注释。
+ * 这一页因此只剩七组，「装好就不动」的偏好与「会反复回访」的账号分开。
  */
 import { useEffect, useState, type ReactElement, type ReactNode } from 'react';
 
@@ -28,7 +32,6 @@ import {
 } from '../lib/tools';
 import type { LogLevel } from '../lib/types';
 import { useAppStore, type SettingsSection } from '../store';
-import { AccountSettings } from './AccountSettings';
 import { IconClose } from './Icons';
 import { Select, type SelectOption } from './Select';
 import { tip, tipIcon } from './Tooltip';
@@ -36,10 +39,9 @@ import { tip, tipIcon } from './Tooltip';
 /** 分组键（v0.3.9：类型搬到 store.ts 的 `SettingsSection`，`Overlay.section` 也用它）。 */
 type Section = SettingsSection;
 
-/** 八个分组（顺序即左侧导航顺序）。 */
+/** 七个分组（顺序即左侧导航顺序）。 */
 const SECTIONS: { key: Section; label: string }[] = [
   { key: 'appearance', label: '外观' },
-  { key: 'account', label: '账号' },
   { key: 'list', label: '列表' },
   { key: 'commit', label: '提交' },
   { key: 'tools', label: '工具' },
@@ -471,10 +473,19 @@ export function SettingsModal({ initialSection }: { initialSection?: Section } =
     }
   };
 
+  /**
+   * 右侧内容区。
+   *
+   * ⚠️ 这个函数**没有兜底分支**：`about` 是末尾那个裸 `return`，不是
+   * `if (section === 'about')`。所以「`SECTIONS` / `SettingsSection` 里加了新分组，
+   * 这里忘了加分支」不会报错也不会崩 —— 用户点进新分组会**静默看到「关于」页**
+   * （数据目录、日志级别、版本号），看起来像点错了。
+   *
+   * 新增分组时两处一起改：`SECTIONS` 加一项 + 这里加一条 `if`，并且**加在
+   * `about` 那个裸 return 之前**。删分组则两处一起删 —— 只删 `if`、留着 `SECTIONS`
+   * 那一项的话，用户点进去会看到「关于」页，而界面上一句提示都没有。
+   */
   const pane = (): ReactElement => {
-    if (section === 'account') {
-      return <AccountSettings />;
-    }
     if (section === 'appearance') {
       return (
         <>

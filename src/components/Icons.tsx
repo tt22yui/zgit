@@ -796,6 +796,32 @@ export function IconSettings(props: IconProps): ReactElement {
   );
 }
 
+/**
+ * 账号（头像剪影：一颗头 + 一道肩弧）。
+ *
+ * 与 `IconSettings` 严格同族：同一个 16 viewBox、同一条 1.4 描边、同样的圆端点 ——
+ * 两颗键在标题栏里紧挨着排成一行，笔画粗细或坐标尺度差一点就会看成两套图标。
+ * 所以这里不追求「更像某个现成图标库的头像」，只保证与齿轮同一只手画的。
+ *
+ * 几何上的两个数（16px 下是唯一要过的关）：
+ * - 头 `r=2.4`（实心齿轮的滑片是 `r=1.6` 的空心圆）—— 空心小圆在这里会缩成一个点；
+ * - 肩弧是**正好半圆**（半径 4.7 = 两端点距 9.4 的一半），顶端落在 y=8.5，
+ *   与头底 7.8 留 0.7 的空隙：贴上去的话 16px 下两道笔画像糊成一坨。
+ */
+export function IconUser(props: IconProps): ReactElement {
+  return (
+    <svg viewBox="0 0 16 16" fill="none" aria-hidden="true" {...props}>
+      <circle cx="8" cy="5.4" r="2.4" stroke="currentColor" strokeWidth="1.4" />
+      <path
+        d="M3.3 13.2a4.7 4.7 0 0 1 9.4 0"
+        stroke="currentColor"
+        strokeWidth="1.4"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
 /** 视图切换 · 变更（照原型 `.vs-btn[data-view=changes]`）。 */
 export function IconChanges(props: IconProps): ReactElement {
   return (

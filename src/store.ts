@@ -183,10 +183,13 @@ export interface ClonePrefill {
  * 与侧栏的 [`Section`]（local / remote / tags / stash）**不是一回事** —— 两者同名但
  * 语义完全不同，`Overlay.section` 要的是这一套。放在 store 里是因为
  * `Overlay` 定义在这里，反向从组件 import 会绕出一圈。
+ *
+ * 原来的 `'account'` 已移出：账号设置从设置弹窗里剥离成了独立弹窗
+ * （`Overlay` 的 `{ kind: 'account' }`，外壳见 `components/AccountModal.tsx`），
+ * 内容仍是同一个 `AccountSettings`。这里少一组，左侧导航就少一行。
  */
 export type SettingsSection =
   | 'appearance'
-  | 'account'
   | 'list'
   | 'commit'
   | 'tools'
@@ -207,6 +210,16 @@ export type Overlay =
    * 省略时仍是 `appearance`（标题栏齿轮、首启页底部链接都走这条）。
    */
   | { kind: 'settings'; section?: SettingsSection }
+  /**
+   * 账号弹窗（账号设置从设置弹窗的某个分组升成独立入口）。
+   *
+   * 它与 `{ kind: 'settings' }` **共用同一个单槽**：两者互斥替换 —— 打开一个就把
+   * 另一个关掉。这也正是「再点一次同一颗标题栏键 = 关闭」的实现方式：`Titlebar`
+   * 按当前 `kind` 取反，不给弹窗另留一份开关状态（多一份状态就多一种关闭语义）。
+   *
+   * 没有参数：内容是一个固定的 `<AccountSettings />`，不存在「落到某个分组」的需求。
+   */
+  | { kind: 'account' }
   | { kind: 'diff'; path: string; context: string }
   /** R-4：游离 HEAD 上提交前的确认弹窗 */
   | { kind: 'detachedCommit' }

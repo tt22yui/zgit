@@ -7150,19 +7150,28 @@ body.is-col-resizing { cursor: col-resize; user-select: none; }
 .modal-set .modal-h { padding: 16px 20px 0; }
 .modal-set .modal-f { padding: 12px 20px 16px; }
 /*
- * 设置弹窗的右上角关闭键 + 左下角的「恢复默认」（v0.3.8）。
+ * 弹窗的右上角关闭键（v0.3.8）+ 设置弹窗左下角的「恢复默认」。
  *
- * 三条都**只作用域到 `.modal-set`**：`.modal-h` / `.modal-f` 是全站共用的弹窗骨架，
- * 往上面写通用规则会把「重置提交」「合并分支」那些没有这颗 × 的弹窗一起改掉
+ * 关闭键的三条都**只作用域到 `.modal-set` / `.modal-acct`**（设置 / 账号两个弹窗，
+ * 它们共用同一颗 ×）：`.modal-h` / `.modal-f` 是全站共用的弹窗骨架，往上面写通用规则
+ * 会把「重置提交」「合并分支」那些没有这颗 × 的弹窗一起改掉
  * （标题右侧突然空出一条 48px 的留白）。
+ *
+ * 为什么是**合并选择器**而不是给账号弹窗再抄一份：这两颗 × 必须一模一样
+ * （同样是 24px、同样 top/right 12px、同样 hover），抄两份的下一步就是
+ * 「改了一处忘了另一处」。`.modal-set` / `.modal-acct` 都不被 CSS 契约测试点名
+ * （`ModalOverflow.wrap.css.test.ts` 只查 `.modal` / `.modal-h` / `.modal-b`），
+ * 合并安全。
  *
  * - `padding-right: 48px`：给 24px 的按钮留出 24 + 12(右偏移) + 12(间距) 的位置，
  *   标题再长也不会钻到 × 底下（`.modal-h .sub` 是块级副标题，跟着一起收窄）；
  * - 「恢复默认」用 `margin-right: auto` 推到最左，与「完成」分列两端 ——
  *   它是这个弹窗里唯一可能「弄坏点什么」的动作，离主行动键远一点。
  */
-.modal-set .modal-h { position: relative; padding-right: 48px; }
-.modal-set .modal-x {
+.modal-set .modal-h,
+.modal-acct .modal-h { position: relative; padding-right: 48px; }
+.modal-set .modal-x,
+.modal-acct .modal-x {
   position: absolute;
   top: 12px;
   right: 12px;
@@ -7179,8 +7188,10 @@ body.is-col-resizing { cursor: col-resize; user-select: none; }
   cursor: pointer;
   transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
 }
-.modal-set .modal-x:hover { background: var(--bg-hover); color: var(--text); }
-.modal-set .modal-x svg { width: 10px; height: 10px; }
+.modal-set .modal-x:hover,
+.modal-acct .modal-x:hover { background: var(--bg-hover); color: var(--text); }
+.modal-set .modal-x svg,
+.modal-acct .modal-x svg { width: 10px; height: 10px; }
 .modal-set .set-reset { margin-right: auto; }
 
 .set-wrap {
@@ -7389,9 +7400,11 @@ body.is-col-resizing { cursor: col-resize; user-select: none; }
 .set-twarn { margin: 4px 0 0 1px; font-size: var(--fs-2xs); color: var(--warn); }
 
 /* ==========================================================================
-   设置 → 账号（v0.3.18 · 账号管理 V1）
+   账号（v0.3.18 · 账号管理 V1；入口已从「设置 → 账号」剥离成独立弹窗）
    一行一个站点的凭据列表 + 两行署名输入；输入框复用 `.field` 的标签语义，
-   但尺寸/焦点环在这里补齐（`.modal-b .field input` 只作用域到弹窗正文）。
+   但尺寸/焦点环由本节自己的 `.acct .field input` 补齐（**不**依赖克隆弹窗那套
+   `.modal-clone .field input`，那一批已经收窄到 `.modal-clone` 作用域里了）。
+   外壳（宽度 / 右上角关闭键 / 正文滚动）见下面「账号弹窗」那一节。
    ========================================================================== */
 .text-link {
   all: unset;
@@ -7530,7 +7543,19 @@ body.is-col-resizing { cursor: col-resize; user-select: none; }
 }
 /* 「从系统凭据导入」的勾选行：整行就是 label，点哪儿都能勾 */
 label.acct-row { cursor: pointer; user-select: none; }
-.acct-pick {
+/*
+ * 勾选框写成 `.acct .acct-pick`（0,2,0）而不是裸 `.acct-pick`（0,1,0）。
+ *
+ * 账号内容现在住在 `.modal-b` 里，而 `.modal-b input`（0,1,1，见 3664 行那批
+ * **克隆弹窗**的后代规则）会压过裸类名：勾选框被撑成 `width:100% / height:32px`，
+ * `.acct-row` 于是整排崩掉（一行一个站点变成一块 32px 高的整行方块）。
+ * 这是「账号从 `.set-pane` 搬进 `.modal-b`」带出来的唯一真实视觉回归。
+ *
+ * 为什么是加一个 `.acct` 祖先，而不是把 `.modal-b input` 收窄成 `.modal-clone input`：
+ * 那条规则还有别的弹窗在用（输入框的通用外观都在它身上），收窄的风险面更大；
+ * 而这里只是「这一颗控件没理由吃弹窗级 input 样式」，就地抬特异性最省。
+ */
+.acct .acct-pick {
   flex: none;
   width: 15px;
   height: 15px;
@@ -7592,6 +7617,50 @@ label.acct-row { cursor: pointer; user-select: none; }
 .modal > .modal-b { overflow-y: auto; min-height: 0; }
 .modal > .modal-f { flex: none; }
 
+/* ---------- 账号弹窗（账号设置从设置弹窗剥离出来的独立弹窗） ----------
+   尺寸按 `.modal-set` 同一套体系收一档：设置是 780（左列 168 导航 + 内容区），
+   账号没有导航，640 就够放下「姓名 / 邮箱」两列与一行一个站点的凭据表。
+
+   ⚠️ 这一节**必须**排在上面 `.modal > .modal-b { min-height: 0 }` 之后：
+   `.modal-acct > .modal-b` 与它**特异性相同**（都是 0,2,0），谁在后面谁生效。
+   挪到前面去，`min-height` 会被压成 0 —— 表现是「读凭据那一瞬间弹窗缩成一条，
+   数据回来再弹开」。`.modal-set` 走的是自己的 `.set-wrap`，没这个约束。
+
+   正文（`.acct`）自带 18px 的分段间距，所以这里的上内边距比 `.modal-b` 的默认 12
+   略大一点；长凭据列表在 `.modal-b` 里滚（`overflow-y: auto` 由上面的共用规则给），
+   弹窗本身不撑破 —— 底部「完成」常驻。 */
+.modal-acct { width: 640px; }
+/*
+ * 标题的左右内边距跟正文对齐（正文这里是 20px）。只写 `padding-top` / `padding-left`
+ * 两个**长写**，不写 `padding` 简写：右上角那颗 × 的 `padding-right: 48px` 在
+ * 上面那组共享规则里，简写会把 20px 重新盖回去（标题就会钻到 × 底下）。
+ */
+.modal-acct > .modal-h {
+  padding-top: 16px;
+  padding-left: 20px;
+}
+.modal-acct > .modal-b {
+  /*
+   * `min(320px, 58vh)` 而不是死的 320：窗口最小高是 480，`.modal` 上限 88vh ≈ 422，
+   * 而「标题 51 + 正文 320 + 底栏 58 ≈ 429」已经超了 —— `.modal { overflow: hidden }`
+   * 会直接裁掉底栏的下内边距（「完成」贴着窗口下沿）。58vh 在 480 高的窗口里是 278，
+   * 加 109 刚好 387，留出了余量；窗口够高时仍然是 320 那一档。
+   */
+  min-height: min(320px, 58vh);
+  max-height: 66vh;
+  padding: 14px 20px 8px;
+}
+.modal-acct > .modal-f { padding: 12px 20px 16px; }
+/*
+ * 空错误行不占位（照 `.modal-clone .err:empty` 的先例）。
+ *
+ * `.modal-b .err` 给了 `min-height: 15px` + `margin-top: 6px` = 21px，那是给
+ * 「错误信息随时可能出现」的多行表单留的。`AccountSettings` 的
+ * `<div className="err">{formError}</div>` 是**恒渲染**的，没填错时它也占着 21px，
+ * 把「保存凭据 / 取消」整整顶下一行的高度。
+ */
+.modal-acct .err:empty { display: none; }
+
 /* ---------- 11. 克隆弹窗：两行表单（v0.3.3 重排） ----------
    旧版把「选择目录…」按钮和回显文字塞进同一个 flex 行，按钮占掉左侧固定宽度后，
    回显只剩半行，长路径被压成两截并折行；回显又是 `父目录 + '/' + 仓库名` 硬拼，
@@ -7599,15 +7668,28 @@ label.acct-row { cursor: pointer; user-select: none; }
    现在：输入框与按钮同行、回显独占一行、分隔符由 JS 按平台算好（见 CloneModal）。
    宽度单开 480：地址与路径都是长等宽串，420 下必然只看得见一截。 */
 .modal-clone { width: 480px; }
-.modal-b .field { display: block; margin-bottom: 10px; }
-.modal-b .field:last-of-type { margin-bottom: 2px; }
+/*
+ * 三条 `.field` 规则都只作用域到 `.modal-clone`（原来写的是 `.modal-b .field`）。
+ *
+ * 为什么必须收窄：`.modal-b` 是**全站弹窗骨架**的正文层，写它下面等于对
+ * 「所有把内容放进 .modal-b 的弹窗」生效。账号弹窗是第一个受害者 ——
+ * `.acct-id` 里那两个 `<label class="field">` 被塞了 `margin-bottom: 10px`，
+ * 最后一个（邮箱）还被 `:last-of-type` 压成 2px，两列署名框一高一矮。
+ * `.field` 的完整用法清单：`AccountSettings.tsx`（不想要这些边距，自己
+ * 用 `.acct-form .field` 管）与 `CloneModal.tsx`（要的就是这一套）。
+ *
+ * 以后再加「用 `.field` 的弹窗」，请**同时**把它的边距写在自己的作用域里，
+ * 不要再往 `.modal-b` 上挂 —— 那正是这条回归的成因。
+ */
+.modal-clone .field { display: block; margin-bottom: 10px; }
+.modal-clone .field:last-of-type { margin-bottom: 2px; }
 .field-k {
   display: block;
   margin-bottom: 5px;
   font-size: var(--fs-sm);
   color: var(--text-3);
 }
-.modal-b .field input {
+.modal-clone .field input {
   width: 100%;
   height: 32px;
   padding: 0 9px;
@@ -7629,18 +7711,21 @@ label.acct-row { cursor: pointer; user-select: none; }
 /* 占位符跟着主题走（其余输入框都显式写了这条，这里原先漏掉，
    深色下用的是 WebView 的默认灰，比 --text-3 亮，容易被当成已填的值） */
 .modal-clone .field input::placeholder { color: var(--text-3); }
-/* 输入框吃掉剩余宽度，按钮不缩；高度与输入框对齐 */
-.modal-b .field-row {
+/* 输入框吃掉剩余宽度，按钮不缩；高度与输入框对齐。
+   作用域同样收到 `.modal-clone`：`.field-row` 目前只有 `CloneModal.tsx` 在用
+   （`grep 'field-row' src --include=*.tsx` 只命中它），但「只有一家在用」不等于
+   「可以挂在 `.modal-b` 上」—— 见上面 `.field` 那段的回归成因。 */
+.modal-clone .field-row {
   display: flex;
   align-items: center;
   gap: 8px;
 }
-.modal-b .field-row input {
+.modal-clone .field-row input {
   flex: 1 1 auto;
   width: auto;
   min-width: 0;
 }
-.modal-b .field-row .btn {
+.modal-clone .field-row .btn {
   flex: none;
   height: 32px;
   padding: 0 12px;
@@ -7670,7 +7755,7 @@ label.acct-row { cursor: pointer; user-select: none; }
 .modal-clone .clone-group-sel { height: 32px; }
 /* 建组入口：一行文字按钮，不是 `.btn`（那一排按钮在这一屏里表示「提交 / 取消」，
    入口混进去会被当成主操作）。22px 高 = 一行小字 + 上下呼吸，几乎不占高度 ——
-   它换成的输入行是 32px（`.modal-b .field-row`），所以展开时弹窗只涨 4px
+   它换成的输入行是 32px（`.modal-clone .field-row`），所以展开时弹窗只涨 4px
    （有下拉：6 + 22 → 32）；0 个分组时入口没有 `margin-top`，涨 10px（22 → 32）。 */
 .modal-clone .clone-group-new {
   display: inline-flex;

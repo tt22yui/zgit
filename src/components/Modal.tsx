@@ -18,6 +18,7 @@ import type { ReactElement } from 'react';
 
 import { useAppStore } from '../store';
 import { usePresence } from '../hooks/usePresence';
+import { AccountModal } from './AccountModal';
 import { CloneModal } from './CloneModal';
 import { PullBlockedModal } from './PullBlockedModal';
 import { SettingsModal } from './SettingsModal';
@@ -84,6 +85,13 @@ export function ModalHost(): ReactElement | null {
   } else if (typeof overlay === 'object' && overlay.kind === 'settings') {
     // v0.3.9：入口可以指定分组（「未找到 Git」页要求直接落到 Git）
     content = <SettingsModal initialSection={overlay.section} />;
+  } else if (typeof overlay === 'object' && overlay.kind === 'account') {
+    /*
+     * 账号弹窗：从设置弹窗的「账号」分组剥离出来的独立入口（标题栏那颗账号键）。
+     * 它是 `overlay` 单槽上的**另一种**取值，不是设置弹窗的一种分组 ——
+     * 所以这里和 settings 平级，且两者天然互斥（打开一个就替换掉另一个）。
+     */
+    content = <AccountModal />;
   } else if (typeof overlay === 'object' && overlay.kind === 'clone') {
     content = <CloneModal />;
   } else if (typeof overlay === 'object' && overlay.kind === 'confirmDiscard') {
