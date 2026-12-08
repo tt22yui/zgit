@@ -184,7 +184,7 @@ export function saveCredential(
 }
 
 /**
- * #87 `read_git_identity` —— 全局署名 + 当前仓库的局部覆盖（设置 → 账号）。
+ * #87 `read_git_identity` —— 全局署名 + 当前仓库的局部覆盖（账号设置弹窗）。
  *
  * `repo` 为空时只读全局值；非空时会额外读该仓库的 `--local` 覆盖，供界面提示。
  */
@@ -235,7 +235,7 @@ export function checkCredential(
 }
 
 /**
- * #94 `scan_system_credentials` —— 扫系统凭据库里的 git 记录（设置 → 账号「从系统凭据导入」）。
+ * #94 `scan_system_credentials` —— 扫系统凭据库里的 git 记录（账号设置「从系统凭据导入」）。
  *
  * **只读、不联网**：只回答「本机还存着哪些站点」，令牌不会返回前端。
  * `readable: false` 表示凭据管理器里有这个目标名、但读不出内容（换了助手就会这样），
