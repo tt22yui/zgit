@@ -382,8 +382,21 @@
   顺带把 `memo` 那条也记准（2026-11 纠正过一次，旧写法会挡死正确做法）：
   **不能把 `tip()` 的 handler 当 props 传给** memo 组件（每次渲染新建 5 个函数对象，
   浅比较必失效）；但组件**内部**给自己的 DOM spread `{...tip()}` 是安全的 ——
-  `memo` 只看父传的 props。`HistoryRow` / `FileRow` / `DirRow` 现在都走后者：
+  `memo` 只看父传的 props。  `HistoryRow` / `FileRow` / `DirRow` 现在都走后者：
   `title` 这个 **字符串 prop** 的 API 不变，气泡在组件内部渲染时才展开。
+
+- **焦点切回窗口时冒出「莫名其妙」的气泡**（2026-12-08，截图里它落在窗口左上角）
+  → 现象：切回窗口偶尔弹一个跟哪个元素都对不上的 tip，位置在左上角、箭头指空气。
+  原因两条：① 焦点刷新 / 切标签会重建列表（`switchEpoch` 连容器都换），React 卸载元素
+  **不派发 `mouseleave`**，排队中的 480ms timer 照常到点 → 拿**已卸载元素**的
+  `getBoundingClientRect()`（全 0）定位；② 窗口重新激活时浏览器会补发合成鼠标事件恢复
+  hover 态，配合同一次刷新换掉光标底下的 DOM，用户一动没动就弹一个。
+  做法：emit 前校验 `anchorUsable()`（`isConnected` + `checkVisibility()`，隐藏子树里
+  前者仍为真、矩形却全是 0）；气泡挂着期间每 250ms 复核一次并在锚点消失时自己收；
+  窗口 `focus` / `visibilitychange:hidden` 也收气泡（WebView2 的 `blur` 不可靠）；
+  鼠标触发的气泡要求「激活后有过真实 `pointermove`/`pointerdown`」才认。
+  **别用「矩形全 0」做判据** —— jsdom 里所有元素矩形都是 0，整套单测会一起红。
+  收气泡的那段复检要避开「有新气泡在排队」（`hideTip()` 会连 pending timer 一起清）。
 
 - **「错峰循环结束」≠「最后一片落定」（v0.4.7 三段式聚集段）** → 收拢循环是
   `for (…) { 起动画; await wait(stagger) }`，循环退出时最后一片才刚起飞；

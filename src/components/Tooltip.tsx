@@ -37,6 +37,18 @@
  * 上会静默覆盖拖拽 —— JSX spread 在前、显式 prop 在后，谁在后面谁赢，改一处 tooltip
  * 就悄悄弄坏一处拖拽。现在改由 `TooltipLayer` 在 window 上以 capture 模式监听
  * `pointerdown`：全局收气泡，与触发元素解耦，也不可能和任何元素自己的 handler 打架。
+ *
+ * ## 「莫名其妙弹出来」的两条防线（2026-12-08）
+ *
+ * 症状：焦点切回窗口时，偶尔在别处（甚至窗口左上角）冒出一个跟任何元素都对不上的气泡。
+ * 成因是两条独立的：
+ * 1. **锚点没了**：焦点刷新 / 切标签会重建列表（`switchEpoch` 连容器都换），React 卸载
+ *    元素不派发 `mouseleave`，排队中的 timer 照常到点 → 拿一个**已卸载元素**的矩形（全 0）
+ *    定位 → 气泡落在左上角。现在 emit 前校验 `anchorUsable()`，挂着期间也每 250ms 复核一次。
+ * 2. **`mouseover` 是浏览器补发的**：窗口重新激活时浏览器会补一次合成鼠标事件恢复 hover
+ *    态，焦点刷新又把光标底下那块 DOM 换掉，两件事凑一起就足以让刚回来的窗口自己弹一个
+ *    气泡，而用户一动没动。判据是 `syntheticAfterActivation()`：激活后有过真实指针活动
+ *    才认这次 `mouseover`；键盘 `onFocus` 不设这道门槛。
  */
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactElement } from 'react';
 
@@ -57,18 +69,43 @@ export type TipLabel = string | TipSpec;
 
 interface TipState {
   spec: TipSpec;
-  /** 触发元素的视口矩形（在 `show` 时快照，不持有元素引用，避免卸载后泄漏） */
+  /** 触发元素的视口矩形（在 `show` 时快照） */
   anchor: { left: number; top: number; width: number; height: number };
+  /**
+   * 触发元素本身，**弱引用**：只用来在气泡挂着的这段时间里判断「它还在不在 DOM 里」。
+   *
+   * 为什么需要它（2026-12-08 修）：列表刷新 / 切标签会把整块行换掉，`switchEpoch`
+   * 一换连容器都重建，React 卸载元素**不会派发 `mouseleave`** —— 于是气泡既不会收，
+   * 也拿不到新的锚点，就孤零零停在原地。弱引用不持有元素，卸载后自然可回收。
+   */
+  el: WeakRef<HTMLElement>;
 }
 
 /** 悬停多久之后弹出。原生 `title` 是 ~1000ms，太快会跟着鼠标乱闪，这里取一半。 */
 const DELAY = 480;
 /** 气泡距离触发元素（上方弹出时）的间距，也是贴窗口边的最小留白。 */
 const GAP = 8;
+/** 气泡挂着期间校验锚点是否还在的间隔（`isConnected` 一次读取，代价可忽略）。 */
+const ANCHOR_CHECK = 250;
+/**
+ * 窗口刚重新激活后的这段时间里，鼠标触发的气泡要「用户真的动过指针」才认。
+ *
+ * 480ms 的等待期内，浏览器会**自己补发** `mouseover`：窗口重新激活时它会补一次合成
+ * 鼠标事件恢复 hover 态，焦点刷新又把光标底下那块 DOM 换掉，两件事凑一起就足以让
+ * 一个刚回来的窗口自己弹出一个气泡 —— 用户一动没动，看到的就是「莫名其妙的 tip」。
+ *
+ * 判据取「激活后有没有真实指针活动」（`lastPointerAt >= activatedAt`），不用固定时长截断
+ * 鼠标移动：只要动过就放行，所以正常悬停（先移动再停住）永远不受影响。
+ */
+const REACTIVATION_GUARD = 1200;
 
 let current: TipState | null = null;
 const listeners = new Set<() => void>();
 let timer: number | null = null;
+/** 最近一次**真实**指针活动（移动 / 按下）的 `performance.now()`；`0` = 本次会话还没见过。 */
+let lastPointerAt = 0;
+/** 最近一次窗口重新激活的 `performance.now()`；`0` = 还没激活过（首次加载 / 单测环境）。 */
+let activatedAt = 0;
 
 function emit(next: TipState | null): void {
   current = next;
@@ -130,7 +167,7 @@ export function hideTip(): void {
   }
 }
 
-function schedule(spec: TipSpec | null, el: HTMLElement): void {
+function schedule(spec: TipSpec | null, el: HTMLElement, from: 'pointer' | 'focus'): void {
   if (spec === null) {
     return;
   }
@@ -139,9 +176,54 @@ function schedule(spec: TipSpec | null, el: HTMLElement): void {
   }
   timer = window.setTimeout(() => {
     timer = null;
+    // 鼠标触发的：刚切回窗口、用户还没动过指针 → 这次 `mouseover` 是浏览器补发的
+    if (from === 'pointer' && syntheticAfterActivation()) {
+      return;
+    }
+    // 触发元素已经不在了（或整块被 `display:none` 藏起来）：此时矩形全是 0，
+    // 气泡会定位到窗口左上角、箭头指着空气 —— 用户看到的就是「莫名其妙弹一下」。
+    if (!anchorUsable(el)) {
+      return;
+    }
     const box = el.getBoundingClientRect();
-    emit({ spec, anchor: { left: box.left, top: box.top, width: box.width, height: box.height } });
+    emit({
+      spec,
+      el: new WeakRef(el),
+      anchor: { left: box.left, top: box.top, width: box.width, height: box.height },
+    });
   }, DELAY);
+}
+
+/**
+ * 锚点还能不能挂气泡：必须还在文档里，且**真的被渲染**（`display:none` 的子树里
+ * `isConnected` 仍为真，矩形却全是 0）。
+ *
+ * `checkVisibility` 是 Chromium 105+ 的 API，WebView2 有；jsdom 没有 —— 缺它就当作
+ * 可见，因为 jsdom 里所有元素的矩形都是 0，不能拿矩形判死，否则整个测试套件全红。
+ */
+function anchorUsable(el: HTMLElement): boolean {
+  if (!el.isConnected) {
+    return false;
+  }
+  return typeof el.checkVisibility === 'function' ? el.checkVisibility() : true;
+}
+
+/**
+ * 这次鼠标触发的气泡，是否属于「刚回到窗口、用户一动没动」时浏览器补发的那一类。
+ *
+ * 三道放行条件，任意一条成立就照常弹（宁可多弹，不可漏弹）：
+ * 1. 还没见过窗口激活（首帧、单测、浏览器预览）—— 没有「切回来」这件事可言；
+ * 2. 激活之后有过真实指针活动（`pointermove` / `pointerdown`）—— 用户的意图；
+ * 3. 已经过了 `REACTIVATION_GUARD` —— 补发只发生在刚激活的那一下，之后一律当真的。
+ */
+function syntheticAfterActivation(): boolean {
+  if (activatedAt === 0) {
+    return false;
+  }
+  if (lastPointerAt >= activatedAt) {
+    return false;
+  }
+  return performance.now() - activatedAt < REACTIVATION_GUARD;
 }
 
 /** `tip()` / `tipIcon()` 返回的 props。 */
@@ -165,7 +247,7 @@ function handlers(label: TipLabel): Omit<TipProps, 'aria-label'> {
   const spec = normalize(label);
   return {
     onMouseEnter: (event) => {
-      schedule(spec, event.currentTarget);
+      schedule(spec, event.currentTarget, 'pointer');
     },
     /**
      * `onMouseEnter` 的兜底，**不是冗余**。
@@ -181,12 +263,12 @@ function handlers(label: TipLabel): Omit<TipProps, 'aria-label'> {
       if (related instanceof Node && el.contains(related)) {
         return;
       }
-      schedule(spec, el);
+      schedule(spec, el, 'pointer');
     },
     onMouseLeave: hideTip,
-    // 键盘 Tab 过来也要能看到（原生 title 在这种情况下根本不出）
+    // 键盘 Tab 过来也要能看到（原生 title 在这种情况下根本不出）：不设「重新激活」门槛
     onFocus: (event) => {
-      schedule(spec, event.currentTarget);
+      schedule(spec, event.currentTarget, 'focus');
     },
     onBlur: hideTip,
   };
@@ -254,16 +336,71 @@ export function TooltipLayer(): ReactElement | null {
   // 滚动之后气泡就跟元素脱节了：直接收掉，不重算（用户已经在移动视口了）。
   // `pointerdown` 用 capture：任何元素按下都先收气泡，与元素自身的 handler 无冲突
   // （旧实现把 `hideTip` 注入成每个元素的 `onPointerDown`，会盖掉列宽手柄的拖拽）。
+  //
+  // `focus` / `visibilitychange` 是「切窗口」的两个通道（2026-12-08 补）：WebView2 的
+  // DOM `blur` 并不总在失焦时派发（见 `useFocusRefresh` 顶部那段），只靠它会让气泡
+  // 跟着窗口一起「藏起来又露出来」。window 的 `focus` 只在窗口激活时派发，元素自身
+  // 获得焦点不会冒到 window，所以不会误伤键盘路径。
   useEffect(() => {
+    const onPointer = (): void => {
+      lastPointerAt = performance.now();
+    };
+    const onPointerDown = (): void => {
+      // 按下既是「真实指针活动」，也照旧立刻收气泡（capture，不影响元素自己的 handler）
+      lastPointerAt = performance.now();
+      hideTip();
+    };
+    const onWindowFocus = (): void => {
+      // 记下激活时刻：`mouseover` 是否属于浏览器补发，就看激活后动没动过指针
+      activatedAt = performance.now();
+      hideTip();
+    };
+    const onVisibility = (): void => {
+      if (document.visibilityState === 'hidden') {
+        hideTip();
+      }
+    };
+    window.addEventListener('pointermove', onPointer, { capture: true, passive: true });
     window.addEventListener('scroll', hideTip, true);
     window.addEventListener('blur', hideTip);
-    window.addEventListener('pointerdown', hideTip, true);
+    window.addEventListener('focus', onWindowFocus);
+    window.addEventListener('pointerdown', onPointerDown, true);
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
+      window.removeEventListener('pointermove', onPointer, true);
       window.removeEventListener('scroll', hideTip, true);
       window.removeEventListener('blur', hideTip);
-      window.removeEventListener('pointerdown', hideTip, true);
+      window.removeEventListener('focus', onWindowFocus);
+      window.removeEventListener('pointerdown', onPointerDown, true);
+      document.removeEventListener('visibilitychange', onVisibility);
     };
   }, []);
+
+  /*
+   * 气泡挂着期间盯着锚点：列表刷新 / 切标签会把行整块换掉（React 卸载元素不派发
+   * `mouseleave`），气泡会停在一个已经不存在的元素上方。定时校验 `isConnected`
+   * 把它收掉 —— 250ms 一次、只读一个布尔值，比在 `body` 上挂 MutationObserver 便宜得多。
+   */
+  useEffect(() => {
+    if (state === null) {
+      return;
+    }
+    const id = window.setInterval(() => {
+      // 只在「它还是当前这颗气泡、且没有新气泡在排队」时才敢收：
+      // `hideTip()` 会连 pending timer 一起清掉，若此时用户已经把鼠标挪到别的元素上
+      // （新气泡正在 480ms 倒计时里），这里一收就把它连根拔掉，表现是「hover 了却不出」。
+      if (getSnapshot() !== state || timer !== null) {
+        return;
+      }
+      const el = state.el.deref();
+      if (el === undefined || !anchorUsable(el)) {
+        hideTip();
+      }
+    }, ANCHOR_CHECK);
+    return () => {
+      window.clearInterval(id);
+    };
+  }, [state]);
 
   if (state === null) {
     return null;
