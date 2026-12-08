@@ -2,9 +2,9 @@
 /**
  * 设置弹窗（v0.3 T13 / S-01~S-06）。
  *
- * 覆盖：8 个左侧分组、切分组只换右侧、快捷键恰好 5 行（+1 行灰色说明）、
- * 改主题立即写 `localStorage['zgit.prefs.v1']`、「恢复默认」全部回默认、
- * 「自动」时显示系统当前色。
+ * 覆盖：7 个左侧分组（「账号」已剥离成独立弹窗）、切分组只换右侧、
+ * 快捷键恰好 5 行（+1 行灰色说明）、改主题立即写 `localStorage['zgit.prefs.v1']`、
+ * 「恢复默认」全部回默认、「自动」时显示系统当前色。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -54,20 +54,20 @@ function rowButton(label: string): HTMLButtonElement {
 }
 
 describe('SettingsModal · 结构与分组', () => {
-  it('左列恰好 8 项，默认停在「外观」', () => {
+  /*
+   * 「账号」已从设置弹窗里剥离成独立弹窗（标题栏那颗账号键 → `AccountModal`）。
+   *
+   * 这条用例同时钉两件事：① 左列确实是 7 项且**不含**「账号」—— 只删渲染、
+   * 把 `SECTIONS` 里的那一项留着，用户会点进一片空白；② 其余 7 项的顺序没被
+   * 顺手打乱（顺序是「最常改的排前面」，不是随便的集合）。
+   */
+  it('左列恰好 7 项（不含「账号」，它已独立成弹窗），默认停在「外观」', () => {
     const { container } = render(<SettingsModal />);
     const nav = container.querySelectorAll('.set-nav-item');
-    expect(nav).toHaveLength(8);
-    expect([...nav].map((item) => item.textContent)).toEqual([
-      '外观',
-      '账号',
-      '列表',
-      '提交',
-      '工具',
-      'Git',
-      '快捷键',
-      '关于',
-    ]);
+    expect(nav).toHaveLength(7);
+    const labels = [...nav].map((item) => item.textContent);
+    expect(labels).toEqual(['外观', '列表', '提交', '工具', 'Git', '快捷键', '关于']);
+    expect(labels).not.toContain('账号');
     expect(container.querySelector('.set-nav-item.is-on')?.textContent).toBe('外观');
   });
 

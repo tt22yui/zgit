@@ -9,7 +9,9 @@
  * 4. `isMaximized()` 返回 true → 渲染「向下还原」+ 还原图标（两个方框）；
  * 5. 双击 `.grow`（拖拽区）→ `toggleMaximize()`；
  * 6. 双击三键按钮**不**触发 `toggleMaximize()`（避免误最大化）；
- * 7. 组件卸载时退订 `onResized`（不泄漏监听）。
+ * 7. 组件卸载时退订 `onResized`（不泄漏监听）；
+ * 8. 账号入口：在设置键左侧、`aria-expanded` 跟随 `overlay`、两颗键互相替换
+ *    （账号开着点齿轮 → `{kind:'account'}` 变成 `{kind:'settings'}`，反之亦然）。
  *
  * `@tauri-apps/api/window` 整体 mock：jsdom 里没有 `__TAURI_INTERNALS__`，
  * 真实 `getCurrentWindow()` 会抛错。
@@ -186,5 +188,102 @@ describe('Titlebar · 最大化时标题栏仍可拖', () => {
     expect(container.querySelector('.titlebar')?.getAttribute('data-tauri-drag-region')).toBe('');
     expect(container.querySelector('.brand')?.getAttribute('data-tauri-drag-region')).toBe('deep');
     expect(growArea().getAttribute('data-tauri-drag-region')).toBe('');
+  });
+});
+
+/**
+ * 账号入口（v0.3.19：账号设置从设置弹窗里剥离，标题栏多一颗键）。
+ *
+ * 三件事必须钉住，都是「改一行就静默坏掉」的那种：
+ * 1. **位置**：在设置齿轮**左侧**。这里用 `compareDocumentPosition` 断 DOM 顺序，
+ *    不是断像素 —— 两个平台各有一套边距，像素判据只会在其中一套上红；
+ * 2. **语义**：`aria-haspopup="dialog"` + `aria-expanded` 跟随当前 overlay。
+ *    写成 `overlay !== null` 的话，打开错误弹窗时它也会报「已展开」；
+ * 3. **开关**：再点一次要关掉（`overlay` 是单槽，关闭就是把它置 null）。
+ */
+describe('Titlebar · 账号入口', () => {
+  it('账号键在设置键左边，且带 dialog 语义', () => {
+    const { container } = render(<Titlebar />);
+    const account = screen.getByLabelText('账号');
+    const settings = screen.getByLabelText('设置');
+
+    expect(account.id).toBe('accountBtn');
+    expect(account.getAttribute('aria-haspopup')).toBe('dialog');
+    expect(account.getAttribute('aria-expanded')).toBe('false');
+
+    // DOM 顺序：账号在前（FOLLOWING 位说明 settings 排在 account 之后）
+    const relation = account.compareDocumentPosition(settings);
+    expect((relation & Node.DOCUMENT_POSITION_FOLLOWING) !== 0).toBe(true);
+
+    // 标题栏里现在恰好两颗 icon-btn（账号 + 设置），别再多出第三颗
+    expect(container.querySelectorAll('.icon-btn')).toHaveLength(2);
+  });
+
+  it('点账号键 → overlay 是 { kind: "account" }；aria-expanded 跟随', async () => {
+    render(<Titlebar />);
+    await userEvent.click(screen.getByLabelText('账号'));
+
+    expect(useAppStore.getState().overlay).toEqual({ kind: 'account' });
+    await waitFor(() => {
+      expect(screen.getByLabelText('账号').getAttribute('aria-expanded')).toBe('true');
+    });
+  });
+
+  it('账号弹窗开着时再点一次 → 关掉（overlay 变 null）', async () => {
+    useAppStore.setState({ overlay: { kind: 'account' } });
+    render(<Titlebar />);
+
+    const account = screen.getByLabelText('账号');
+    expect(account.getAttribute('aria-expanded')).toBe('true');
+
+    await userEvent.click(account);
+    expect(useAppStore.getState().overlay).toBeNull();
+  });
+
+  it('别的弹窗开着时账号键不报「已展开」（判据不是 overlay !== null）', () => {
+    useAppStore.setState({ overlay: { kind: 'settings' } });
+    render(<Titlebar />);
+
+    expect(screen.getByLabelText('账号').getAttribute('aria-expanded')).toBe('false');
+    expect(screen.getByLabelText('设置').getAttribute('aria-expanded')).toBe('true');
+  });
+
+  /*
+   * 两颗键是**互斥替换**，不是两个独立开关（`overlay` 单槽）。
+   *
+   * 这条用例存在的理由：两颗键各自的 `onClick` 写的是 `xxxOpen ? null : {…}`，
+   * 如果哪天有人把判据写成「点齿轮 = 关掉齿轮」，账号开着时点齿轮会先变成
+   * `{kind:'settings'}` 再被自己关掉 —— 用户看到的是「点了一下，弹窗没了」。
+   * 顺带钉住反向的 aria：账号开着时齿轮必须是 `false`（别两颗一起亮）。
+   */
+  it('账号开着点齿轮 → overlay 从 account 换成 settings（不是关掉）', async () => {
+    useAppStore.setState({ overlay: { kind: 'account' } });
+    render(<Titlebar />);
+
+    const settings = screen.getByLabelText('设置');
+    expect(settings.getAttribute('aria-expanded')).toBe('false');
+    expect(screen.getByLabelText('账号').getAttribute('aria-expanded')).toBe('true');
+
+    await userEvent.click(settings);
+
+    expect(useAppStore.getState().overlay).toEqual({ kind: 'settings' });
+    await waitFor(() => {
+      expect(screen.getByLabelText('设置').getAttribute('aria-expanded')).toBe('true');
+    });
+    // 反向：齿轮亮起来的同时账号必须灭掉
+    expect(screen.getByLabelText('账号').getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('设置开着点账号键 → overlay 从 settings 换成 account', async () => {
+    useAppStore.setState({ overlay: { kind: 'settings' } });
+    render(<Titlebar />);
+
+    await userEvent.click(screen.getByLabelText('账号'));
+
+    expect(useAppStore.getState().overlay).toEqual({ kind: 'account' });
+    await waitFor(() => {
+      expect(screen.getByLabelText('账号').getAttribute('aria-expanded')).toBe('true');
+    });
+    expect(screen.getByLabelText('设置').getAttribute('aria-expanded')).toBe('false');
   });
 });
