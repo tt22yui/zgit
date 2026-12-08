@@ -203,6 +203,34 @@ describe('CloneModal · 成功 / 失败', () => {
   });
 
   /*
+   * v1.2.x：网络层失败（`NETWORK`）说人话，不把 SSL 原文糊进红字。
+   *
+   * 用户报的场景：私有仓库克隆报 `OpenSSL SSL_read: SSL_ERROR_SYSCALL, errno 0`，
+   * 那一大段英文让他以为「我没登录」。这行必须明确「不是账号密码的问题」。
+   */
+  it('网络层失败 → 说人话（不是账号密码问题），不出现 SSL 原文', async () => {
+    const mock = installMockGit({});
+    mock.failOnce(
+      'clone_repo',
+      'NETWORK',
+      "fatal: unable to access 'https://github.com/a/b.git/': OpenSSL SSL_read: SSL_ERROR_SYSCALL, errno 0",
+    );
+    render(<CloneModal />);
+    await userEvent.type(document.getElementById('cloneUrl') as HTMLElement, 'https://github.com/a/hello-zgit.git');
+    await userEvent.type(document.getElementById('cloneDir') as HTMLElement, 'D:/repo/clone');
+    await userEvent.click(screen.getByRole('button', { name: '开始克隆' }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/不是账号密码的问题/)).toBeInTheDocument();
+    });
+    // 关键：不再把 stderr 原文拼进这行红字（mock 的 message 是「模拟失败」，
+    // 真实后端 `NETWORK` 的 message 是空串，这里只守「detail 不再上屏」）
+    expect(screen.queryByText(/SSL_ERROR_SYSCALL/)).toBeNull();
+    // 失败仍不留残标签
+    expect(useAppStore.getState().openTabs).toHaveLength(0);
+  });
+
+  /*
    * v0.1.5：目标目录非空**不是失败**。
    * `git clone` 自己会拒绝（destination path already exists...），但 ZGit 能做
    * 合并式克隆。所以后端先回 `TARGET_NOT_EMPTY` 当作一次问句，前端换成确认态；

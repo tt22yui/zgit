@@ -1804,15 +1804,21 @@ mod tests {
 
     /// 与工作区无关的失败不能被误判成脏工作区，否则前端会弹一个「贮藏并更新」，
     /// 而这个按钮解决不了任何问题。
+    ///
+    /// v1.2.x：这条从 `GitFailed` 改判 `Network` —— 「解析不了域名」不是 git 用法问题，
+    /// 是网络问题。前端对这两类的提示完全不同（前者「展开看原文」，后者
+    /// 「不是账号密码的问题，检查网络或代理」），私有仓库克隆失败时尤其容易混淆。
     #[test]
-    fn pull_failure_keeps_generic_errors_generic() {
+    fn pull_failure_classifies_dns_failure_as_network() {
         let out = crate::git_runner::GitOutput {
             stdout: String::new(),
             stderr: "fatal: unable to access 'https://example.com/repo.git/': Could not resolve host: example.com\n".to_string(),
             code: 128,
         };
         let err = pull_failure(&out);
-        assert_eq!(err.code, ErrCode::GitFailed);
+        assert_eq!(err.code, ErrCode::Network);
+        // 原文进 detail（前端「查看详细输出」用），只是不再决定错误码
+        assert!(err.detail.unwrap_or_default().contains("Could not resolve host"));
     }
 
     /// rebase 路径的脏检查也不能掉进「命令执行失败」。

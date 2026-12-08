@@ -7,5 +7,6 @@ pub mod git_runner;
 pub mod paths;
 pub mod platform;
 pub mod progress;
+pub mod proxy;
 pub mod single_instance;
 pub mod window_fit;

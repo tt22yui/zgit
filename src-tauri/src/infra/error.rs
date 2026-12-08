@@ -98,6 +98,15 @@ pub enum ErrCode {
     ///
     /// 后端**不自动 abort**：冲突现场是用户资产，交给用户决定「去终端解决」还是「放弃」。
     OperationConflict,
+    /// v1.2.x：**连不上远端**（网络 / 代理层断了，请求根本没到对端）。
+    ///
+    /// 为什么不并进 `GitFailed`：那个码的兜底文案是「git 命令执行失败 + 展开看原文」，
+    /// 而这类失败的用户下一步完全不是「看英文原文」，是「再试一次 / 检查代理」。
+    /// 私有仓库尤其容易被误判：`SSL_ERROR_SYSCALL` 发生在认证之前，用户会以为自己没登录，
+    /// 于是反复去填账号密码 —— 填一百次也过不去（TLS 就没建起来）。
+    ///
+    /// 触发特征见 `classify_stderr` 里那张网络表（含 schannel / OpenSSL 两套措辞）。
+    Network,
     /// 其它 git 失败
     GitFailed,
 }
@@ -148,6 +157,39 @@ impl AppError {
             .with_detail(path.as_ref().to_string_lossy().to_string())
     }
 }
+
+/// 网络层失败的 stderr 特征表（`classify_stderr` 与测试共用）。
+///
+/// 只收「连不上 / 连上了又被掐断」这一类，不收证书错误：证书问题（`certificate verify
+/// failed` / `SSL certificate problem`）的下一步是「换 CA 或关掉公司代理的 TLS 拦截」，
+/// 说成「网络断了」会把人引到错误方向。
+pub const NETWORK_SIGNS: &[&str] = &[
+    // OpenSSL 后端：对端一个字节没回就关闭（`errno 0`）
+    "ssl_error_syscall",
+    // schannel 后端（Windows 默认）
+    "recv failure",
+    "connection was reset",
+    "connection reset by peer",
+    "schannel: failed to receive handshake",
+    "gnutls_handshake() failed",
+    // 连不上 / 解析不了
+    "could not resolve host",
+    "temporary failure in name resolution",
+    "failed to connect",
+    "connection refused",
+    "connection timed out",
+    "operation timed out",
+    "timeout was reached",
+    "no route to host",
+    "network is unreachable",
+    // 传一半断了
+    "early eof",
+    "unexpected eof",
+    "remote end hung up unexpectedly",
+    "rpc failed",
+    "http2 error",
+    "http/2 stream",
+];
 
 /// stderr 关键字分类表（`sync.rs` / `diff.rs` / 各读命令共用，见 §A3.0）。
 ///
@@ -200,6 +242,22 @@ pub fn classify_stderr(stderr: &str) -> Option<ErrCode> {
         || text.contains("returned error:401")
     {
         return Some(ErrCode::AuthRequired);
+    }
+    /*
+     * v1.2.x：**网络层失败**（连不上 / 连接被掐断），单独成码。
+     *
+     * 放在认证判定**之后**：`could not read Username` 是「要凭据」，而这里说的是
+     * 「TLS/TCP 就没通」。两者在用户眼里都像「登录出问题」，但下一步完全相反 ——
+     * 前者该填账号密码，后者该检查网络或代理（填一百次也过不去）。
+     *
+     * 措辞有两套，必须都收：
+     * - OpenSSL 后端：`OpenSSL SSL_read: SSL_ERROR_SYSCALL, errno 0`（errno 0 = 对端
+     *   一个字节没回就关了，GFW / 代理节点重置的典型特征）；
+     * - schannel 后端（Windows 默认）：`Recv failure: Connection was reset`。
+     * 同一个故障，两套文案；只认一套就会有一半用户继续落在 `GitFailed` 的兜底里。
+     */
+    if NETWORK_SIGNS.iter().any(|sign| text.contains(sign)) {
+        return Some(ErrCode::Network);
     }
     if text.contains("not possible to fast-forward") || text.contains("diverging branches") {
         return Some(ErrCode::Diverged);
@@ -270,7 +328,7 @@ pub fn is_operation_conflict(stderr: &str) -> bool {
 /// 把「某个读命令失败」翻译成用户可见的错误：分类 + 一句中文 + stderr 原文。
 ///
 /// v0.3.17：`NotARepo` / `AuthRequired` / `SshAuthRequired` / `NonFastForward` /
-/// `Diverged` / `GitFailed` 这 6 条的文案与前端 `src/lib/err.ts::ERROR_INFO.title`
+/// `Diverged` / `Network` / `GitFailed` 这 7 条的文案与前端 `src/lib/err.ts::ERROR_INFO.title`
 /// 逐字重复（两份表迟早会漂），所以**后端只传空串**，由前端 `errorText()` 兜底到
 /// 表里的 title。字段保留（IPC 形状不变），前端 Modal 早就靠
 /// `error.message !== ''` 决定是否多渲染一行。
@@ -307,6 +365,11 @@ pub fn failed_command(command: &str, stderr: &str) -> AppError {
          */
         ErrCode::LeaseOutdated => "",
         ErrCode::Diverged => "",
+        /*
+         * 网络层失败同样只留空串：前端 `ERROR_INFO.NETWORK` 那屏要说的是
+         * 「再试一次 / 检查代理」，比后端任何一句都具体，两边都写必然漂。
+         */
+        ErrCode::Network => "",
         ErrCode::GitFailed => "",
         // 其余码（`StashConflict` / `OperationConflict` 等）保持原文案不变
         _ => "git 命令执行失败",
@@ -360,6 +423,71 @@ mod tests {
         );
     }
 
+    /// v1.2.x：网络层失败单独成码。
+    ///
+    /// 这条守的是「私有仓库报 SSL 错误被当成登录问题」那个坑：`SSL_ERROR_SYSCALL`
+    /// 发生在认证之前，用户反复填账号密码也过不去。归到 `NETWORK` 才能把话说到
+    /// 「检查网络或代理，再试一次」上。
+    #[test]
+    fn classifies_network_failures() {
+        // 用户实际遇到的那句（OpenSSL 后端，私有仓库克隆）
+        assert_eq!(
+            classify_stderr(
+                "Cloning into 'C:\\Users\\me\\Desktop\\yodaar'...\nfatal: unable to access \
+                 'https://github.com/tt22yui/yodaar.git/': OpenSSL SSL_read: SSL_ERROR_SYSCALL, errno 0"
+            ),
+            Some(ErrCode::Network)
+        );
+        // 同一个故障的 schannel 措辞
+        assert_eq!(
+            classify_stderr(
+                "fatal: unable to access 'https://github.com/a/b.git/': Recv failure: Connection was reset"
+            ),
+            Some(ErrCode::Network)
+        );
+        assert_eq!(
+            classify_stderr("fatal: unable to access 'https://x/a.git/': Could not resolve host: x"),
+            Some(ErrCode::Network)
+        );
+        assert_eq!(
+            classify_stderr(
+                "fatal: unable to access 'https://x/a.git/': Failed to connect to 127.0.0.1 port 7897 after 0 ms: Could not connect to server"
+            ),
+            Some(ErrCode::Network)
+        );
+        assert_eq!(
+            classify_stderr("error: RPC failed; curl 56 Recv failure: Connection was reset"),
+            Some(ErrCode::Network)
+        );
+        // 客户端超时（大仓库传一半卡住）
+        assert_eq!(
+            classify_stderr("error: RPC failed; curl 28 Failed to recv: Operation timed out"),
+            Some(ErrCode::Network)
+        );
+        /*
+         * 反向断言：证书错误**不能**归到网络。
+         *
+         * 证书问题的下一步是「换 CA / 关掉公司代理的 TLS 拦截」，说成「网络断了」
+         * 会把人引去反复重试。这条同时锁住 `NETWORK_SIGNS` 里别顺手加 `ssl` 关键字。
+         */
+        assert_eq!(
+            classify_stderr(
+                "fatal: unable to access 'https://x/a.git/': SSL certificate problem: unable to get local issuer certificate"
+            ),
+            None
+        );
+        // 认证失败的判定优先级仍在网络之前（两句同时出现时按认证处理）
+        assert_eq!(
+            classify_stderr("fatal: could not read Username for 'https://x': terminal prompts disabled"),
+            Some(ErrCode::AuthRequired)
+        );
+        let err = failed_command("clone", "fatal: unable to access 'https://x/a.git/': OpenSSL SSL_read: SSL_ERROR_SYSCALL, errno 0");
+        assert_eq!(err.code, ErrCode::Network);
+        // 文案留空，由前端 `ERROR_INFO.NETWORK` 唯一持有
+        assert_eq!(err.message, "");
+        assert_eq!(serde_json::to_value(&err).expect("serialize")["code"], "NETWORK");
+    }
+
     /// v0.3.4：SSH 的「钥匙不被接受」不再和 HTTP 的「要令牌」共用一个码。
     ///
     /// 预期行为变更（不是放宽断言）：两者的下一步动作相反 —— 前者要去终端 / 站点换钥匙，
@@ -411,7 +539,7 @@ mod tests {
         assert_eq!(classify_stderr("nothing interesting"), None);
     }
 
-    /// v0.3.17：这 6 条的文案与前端 `ERROR_INFO.title` 重复，后端只传**空串**。
+    /// v0.3.17：这 7 条的文案与前端 `ERROR_INFO.title` 重复，后端只传**空串**。
     ///
     /// 前端 `errorText()` 在 `message` 为空时回落到文案表里的 title，所以用户看到的
     /// 那句话一个字都没变；重复的那份却没了。谁把文案写回后端，这条就会红。
@@ -420,12 +548,13 @@ mod tests {
     /// 更具体的建议（「换一把或在服务端补登记」），那句必须留着。
     #[test]
     fn deduplicated_messages_are_empty() {
-        let cases: [(&str, ErrCode); 6] = [
+        let cases: [(&str, ErrCode); 7] = [
             ("fatal: not a git repository (or any of the parent directories): .git", ErrCode::NotARepo),
             ("fatal: Authentication failed for 'https://example.com/a/b.git/'", ErrCode::AuthRequired),
             ("git@github.com: Permission denied (publickey).", ErrCode::SshAuthRequired),
             (" ! [rejected]        main -> main (non-fast-forward)", ErrCode::NonFastForward),
             ("fatal: Not possible to fast-forward, aborting.", ErrCode::Diverged),
+            ("fatal: unable to access 'https://x/a.git/': OpenSSL SSL_read: SSL_ERROR_SYSCALL, errno 0", ErrCode::Network),
             ("something git says that nobody classified", ErrCode::GitFailed),
         ];
         // 进程级全局槽，读一次就够（避免循环里被别的用例改掉导致误判）

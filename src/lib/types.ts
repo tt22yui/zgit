@@ -58,6 +58,14 @@ export const ERR_CODES = [
    * 这个码对应的话是「重新打开『强制推送』看新的远端版本」。
    */
   'LEASE_OUTDATED',
+  /**
+   * v1.2.x：连不上远端（TLS/TCP 就没通，请求没到对端）。
+   *
+   * 与 `AUTH_REQUIRED` 分清：那个是「站点要账号密码」，这个是「压根没连上」。
+   * 私有仓库最容易撞在一起 —— `SSL_ERROR_SYSCALL` 发生在认证之前，
+   * 用户会以为没登录，反复填账号密码也过不去。
+   */
+  'NETWORK',
   'GIT_FAILED',
 ] as const;
 

@@ -7,6 +7,7 @@
 //!   读操作 `GIT_OPTIONAL_LOCKS=0`（杜绝读命令触发 `index.lock` 与写操作互撞）、
 //!   `-c core.quotepath=false`（路径以 UTF-8 原样输出）；
 //!   用户在设置里指定了 SSH 私钥时，再注入 `GIT_SSH_COMMAND`（见 [`crate::ssh`]）；
+//!   开了 Windows 系统代理时再注入 `HTTP(S)_PROXY` / `NO_PROXY`（见 [`crate::proxy`]）；
 //! - Windows 下 `CREATE_NO_WINDOW`，不闪黑框；
 //! - 超时 kill 子进程：本地 30s / 网络 120s（§B5-1）；
 //! - stdout/stderr 用 lossy 兜底解码，中文不丢。
@@ -355,6 +356,17 @@ impl GitRunner {
             }
             None => crate::ssh::apply(&mut cmd),
         }
+        /*
+         * v1.2.x：跟随 Windows 系统代理。
+         *
+         * git 的 libcurl 不读 WinINET 的「系统代理」，浏览器能上网、git 却直连 ——
+         * 国内最常见的后果就是克隆 / 拉取时报 `SSL_ERROR_SYSCALL, errno 0`，
+         * 用户还以为是私有仓库要登录。细节（优先级、`ProxyOverride` → `NO_PROXY`
+         * 的换算、TUN 模式为什么不能注入）见 [`crate::proxy`]。
+         *
+         * 只影响子进程，不动本进程也不动 git 全局配置。
+         */
+        crate::proxy::apply(&mut cmd);
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;

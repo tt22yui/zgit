@@ -42,7 +42,7 @@ import {
 } from 'react';
 
 import { pickFolder } from '../lib/folder';
-import { errorDetail, errorText } from '../lib/err';
+import { errorDetail, errorInfoOf, errorText } from '../lib/err';
 import { remoteAllowed, remoteHint } from '../lib/cloneUrl';
 import { PLATFORM, type Platform } from '../lib/platform';
 import { MAX_SESSION_TABS } from '../lib/session';
@@ -386,6 +386,18 @@ export function CloneModal(): ReactElement {
           group: picked === '' ? undefined : picked,
         },
       });
+      return;
+    }
+    /*
+     * v1.2.x：网络层失败**不把 stderr 原文糊进这行红字**。
+     *
+     * 用户遇到的就是这条：私有仓库克隆时 `OpenSSL SSL_read: SSL_ERROR_SYSCALL, errno 0`
+     * 占了小半个弹窗，读完只会以为「我没登录」。这行要说的是「去检查网络或代理」，
+     * 原文留给设置里的日志（要深挖再去翻），弹窗本身只需要一句能行动的话。
+     */
+    if (failure.code === 'NETWORK') {
+      const hint = errorInfoOf(failure).hint ?? '';
+      setError([errorText(failure), hint].filter((text) => text !== '').join(' · '));
       return;
     }
     setError(

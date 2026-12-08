@@ -38,9 +38,9 @@ const VALID_ACTION_KINDS: readonly ErrorActionKind[] = [
 ];
 
 describe('ERROR_INFO · 全部错误码全覆盖（P0-13）', () => {
-  it('ERR_CODES 恰好 26 个且无重复', () => {
-    expect(ERR_CODES).toHaveLength(26);
-    expect(new Set(ERR_CODES).size).toBe(26);
+  it('ERR_CODES 恰好 27 个且无重复', () => {
+    expect(ERR_CODES).toHaveLength(27);
+    expect(new Set(ERR_CODES).size).toBe(27);
   });
 
   it('ERROR_INFO 的键集合与 ERR_CODES 完全一致（不多不少）', () => {
@@ -136,9 +136,9 @@ describe('errorText / errorDetail / errorInfoOf', () => {
   });
 
   /**
-   * v0.3.17：后端 `error.rs::failed_command` 里这 6 条 message 已置空
+   * v0.3.17：后端 `error.rs::failed_command` 里这 7 条 message 已置空
    * （文案只在 `ERROR_INFO` 里留一份）。这里锁住「空 message → 表里的 title」
-   * 这条兜底路径 —— 谁把这 6 条的后端文案重新写回去，那条重复就会复活；
+   * 这条兜底路径 —— 谁把这 7 条的后端文案重新写回去，那条重复就会复活；
    * 谁把 `errorText` 的兜底删掉，弹窗会变成空标题。
    */
   it('后端 message 为空 → 显示文案表里的 title（v0.3.17 去重后的依赖）', () => {
@@ -148,6 +148,7 @@ describe('errorText / errorDetail / errorInfoOf', () => {
       'SSH_AUTH_REQUIRED',
       'NON_FAST_FORWARD',
       'DIVERGED',
+      'NETWORK',
       'GIT_FAILED',
     ] as const;
     for (const code of deduped) {

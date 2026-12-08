@@ -77,6 +77,8 @@ pub use infra::paths;
 /// 运行平台判定（`Platform::current()` + `is_mac()`），供本机打开 / 占位符按平台分叉。
 pub use infra::platform;
 pub use infra::progress;
+/// v1.2.x：系统代理 → git 子进程环境变量（`ProxyOverride` → `NO_PROXY` 的换算在这里）。
+pub use infra::proxy;
 /// v0.3.17：单实例约束（锁文件 + 聚焦信号）。
 pub use infra::single_instance;
 /// DPI 适配：把配置里的逻辑像素尺寸收进当前显示器工作区（`fit()` 为纯函数，带单测）。

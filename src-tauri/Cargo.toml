@@ -52,9 +52,11 @@ ureq = "3"
 # 自动更新的替换器进程要有三件事：等旧进程退出（Threading）、
 # 失败时弹系统消息框（WindowsAndMessaging）。本来就在 tauri 的依赖树里，
 # 这里只是显式提上来并打开需要的 feature，不增加下载量。
+# `Win32_System_Registry`：读系统代理（`infra/proxy.rs`），同样是已有依赖加 feature。
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
+    "Win32_System_Registry",
     "Win32_System_Threading",
     "Win32_UI_WindowsAndMessaging",
 ] }

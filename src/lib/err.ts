@@ -292,6 +292,22 @@ export const ERROR_INFO: Record<ErrCode, ErrorInfo> = {
     actions: [{ kind: 'retry', label: '重新判断', primary: true }, { kind: 'show-detail', label: '查看详细输出' }],
     showDetail: true,
   },
+  /*
+   * v1.2.x：网络层失败单独一条。
+   *
+   * 以前这类失败落在 `GIT_FAILED`（「git 命令执行失败 · 展开看原文」），用户在私有仓库
+   * 克隆失败时看到的是一大段英文 SSL 报错，第一反应是「我没登录」——方向完全错了。
+   * 这句只说两件事：**不是登录问题**，以及**先重试 / 再看代理**。
+   */
+  NETWORK: {
+    title: '连不上远端',
+    hint: '不是账号密码的问题 —— 连接在认证之前就断了（公司网络 / 代理 / 节点把 TLS 掐了）。点「重试」再来一次；一直失败就换个节点或关掉代理再试。',
+    actions: [
+      { kind: 'retry', label: '重试', primary: true },
+      { kind: 'show-detail', label: '查看详细输出' },
+    ],
+    showDetail: true,
+  },
   GIT_FAILED: {
     title: 'git 命令执行失败',
     hint: '展开详细输出可以看到 git 的原始报错。',
