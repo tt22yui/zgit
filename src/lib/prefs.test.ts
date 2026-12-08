@@ -259,10 +259,27 @@ describe('跨平台偏好迁移（v0.8）', () => {
     expect(prefs.editorPath).toBe('/Applications/Sublime Text.app');
   });
 
-  it('同平台手填的非默认路径原样保留（含 homebrew 里的 code）', () => {
+  it('同平台手填的非默认路径 → 路径原样保留，但改判「自定义」（v1.3）', () => {
+    /*
+     * v1.3 之前这里断言 `editor` 仍是 `vscode`。新规则下「预设」的语义变成
+     * 「用它装在该在的地方」—— 设置页里预设态**不许改路径**，所以
+     * 「preset + 非标准路径」这个组合必须落到 `custom`：
+     * 用户的行为一点不变（还是那个 `/opt/homebrew/bin/code`），
+     * 只是下拉里从「Visual Studio Code」变成「自定义」。
+     */
     const prefs = sanitizePrefs({ v: 1, editor: 'vscode', editorPath: '/opt/homebrew/bin/code' }, 'mac');
-    expect(prefs.editor).toBe('vscode');
+    expect(prefs.editor).toBe('custom');
     expect(prefs.editorPath).toBe('/opt/homebrew/bin/code');
+  });
+
+  it('预设 + 标准候选路径（含 alt 里的备选位置）→ 保留预设，不改判自定义', () => {
+    // ALT：mac 的 `%HOME%/Applications/...` 是候选表里的第二条，也算「装在该在的地方」
+    const prefs = sanitizePrefs(
+      { v: 1, editor: 'vscode', editorPath: '/Users/zhang/Applications/Visual Studio Code.app' },
+      'mac',
+    );
+    expect(prefs.editor).toBe('vscode');
+    expect(prefs.editorPath).toBe('/Users/zhang/Applications/Visual Studio Code.app');
   });
 
   it('空串路径（= 系统默认程序）不算外来路径，不会被改写', () => {

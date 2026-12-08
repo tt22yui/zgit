@@ -206,6 +206,8 @@ pub fn run() {
             commands::env::set_ssh_key,
             commands::env::set_git_path,
             commands::env::test_ssh_key,
+            // 42b v1.3 设置 → 工具：批量探测本机装了哪些预设程序（只读，不取锁）
+            commands::system::probe_tools,
             // 74~75 v0.3.4 凭据登录（AUTH_REQUIRED 弹窗里的内联表单：
             //        探测助手 → 存令牌 → 重跑刚才失败的那次推送）
             commands::env::probe_credential_helper,

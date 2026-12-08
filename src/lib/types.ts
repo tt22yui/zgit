@@ -566,6 +566,32 @@ export interface MergeResult {
  */
 export type ShellKind = 'dir' | 'term' | 'editor' | 'reveal' | 'openFile';
 
+/**
+ * 「工具」页的安装探测（v1.3，与 Rust `ToolProbeRequest` / `ToolProbeResult` 逐字对应）。
+ *
+ * 候选表在**前端**（`lib/tools.ts`），后端只负责「按这张表去文件系统里问一遍」：
+ * 这样新增一个预设 / 多一个安装位置不用动 Rust，而「路径存不存在」这件必须碰盘的事
+ * 也不会被搬到 WebView 里（前端根本没有文件系统）。
+ *
+ * `candidates` 里的 `%USER%` / `%HOME%` 由后端替换（与启动外部程序时同一套 `expand_placeholders`），
+ * 所以前端传原样字符串即可。
+ */
+export interface ToolProbeRequest {
+  /** `editor` / `filesMgr` / `shell` */
+  kind: string;
+  /** 预设 key（`vscode` / `cmd`…） */
+  key: string;
+  candidates: string[];
+}
+
+/** 一项探测结果：`path` 为空串 = 本机没找到（不是错误）。 */
+export interface ToolProbeResult {
+  kind: string;
+  key: string;
+  /** 命中的路径（与候选表里那一项**逐字相同**；PATH 命中时是绝对路径） */
+  path: string;
+}
+
 /* ==================== v0.3.1：文件内容预览（变更区右栏） ==================== */
 
 /**

@@ -10,16 +10,26 @@ import { describe, expect, it } from 'vitest';
 
 import { platformOf, PLATFORM } from './platform';
 import {
+  CUSTOM_KEY,
   EDITORS,
   FILESMGR,
   MAC_EDITORS,
   MAC_FILESMGR,
   MAC_SHELLS,
   SHELLS,
+  candidatesOf,
   defaultKeyOf,
   defaultPathOf,
+  isCustomKey,
   isForeignPath,
+  isSamePath,
+  isStandardPath,
+  normalizePath,
+  probeKey,
+  probeRequest,
+  probedPath,
   progOf,
+  toolInstalled,
   toolKeys,
   toolList,
 } from './tools';
@@ -146,5 +156,112 @@ describe('isForeignPath', () => {
     expect(isForeignPath('/Applications/Cursor.app', 'windows')).toBe(true);
     expect(isForeignPath('C:\\Windows\\explorer.exe', 'windows')).toBe(false);
     expect(isForeignPath('', 'windows')).toBe(false);
+  });
+});
+
+describe('tools · 候选路径表（v1.3 安装探测）', () => {
+  it('candidatesOf = 默认路径 + alt，丢掉空串', () => {
+    expect(candidatesOf({ k: 'x', n: 'X', p: '/a/x.exe' })).toEqual(['/a/x.exe']);
+    expect(candidatesOf({ k: 'x', n: 'X', p: '/a/x.exe', alt: ['/b/x.exe', '/c/x.exe'] })).toEqual([
+      '/a/x.exe',
+      '/b/x.exe',
+      '/c/x.exe',
+    ]);
+    // 「系统默认程序」：没有可探的位置，候选表必须是空数组（调用方据此判断「永远在」）
+    expect(candidatesOf({ k: 'system', n: '系统默认程序', p: '' })).toEqual([]);
+  });
+
+  it('probeRequest 覆盖三类工具、跳过没有路径的项、保持占位符原样', () => {
+    const items = probeRequest('windows');
+    const keys = items.map((item) => `${item.kind}:${item.key}`);
+    // 三组都在
+    expect(items.some((item) => item.kind === 'editor')).toBe(true);
+    expect(items.some((item) => item.kind === 'filesMgr')).toBe(true);
+    expect(items.some((item) => item.kind === 'shell')).toBe(true);
+    // 「系统默认程序」没有默认路径 → 不进请求（否则它会被判「没装」而从下拉里消失）
+    expect(keys).not.toContain('editor:system');
+    // alt 里的常见位置也进候选表
+    const sublime = items.find((item) => item.kind === 'editor' && item.key === 'sublime');
+    expect(sublime?.candidates).toContain('C:\\Program Files\\Sublime Text 3\\sublime_text.exe');
+    // `%USER%` 由后端替换，前端不能自己展开
+    const vscode = items.find((item) => item.kind === 'editor' && item.key === 'vscode');
+    expect(vscode?.candidates.join('|')).toContain('%USER%');
+  });
+
+  it('probeKey 带 kind：同一个 key 在两组里互不干扰', () => {
+    expect(probeKey('editor', 'custom')).toBe('editor:custom');
+    expect(probeKey('shell', 'custom')).toBe('shell:custom');
+    expect(probeKey('editor', 'custom')).not.toBe(probeKey('shell', 'custom'));
+  });
+
+  it('toolInstalled：还没探完一律当真、探到才真、没有候选的永远真', () => {
+    const sublime = progOf(EDITORS, 'sublime');
+    const system = progOf(EDITORS, 'system');
+    // `null` = 还不知道：此时一律当「装了」，避免打开设置页时下拉先塌一下再长回来
+    expect(toolInstalled(null, 'editor', sublime)).toBe(true);
+    expect(toolInstalled({}, 'editor', sublime)).toBe(false);
+    expect(toolInstalled({ 'editor:sublime': 'C:\\x\\sublime_text.exe' }, 'editor', sublime)).toBe(true);
+    // 后端用 `''` / `null` 表示「没找到」，两种都要认
+    expect(toolInstalled({ 'editor:sublime': '' }, 'editor', sublime)).toBe(false);
+    expect(toolInstalled({ 'editor:sublime': null }, 'editor', sublime)).toBe(false);
+    // 系统默认程序不靠路径工作，任何情况下都必须在
+    expect(toolInstalled({}, 'editor', system)).toBe(true);
+  });
+
+  it('probedPath：探到用探到的，没探到退回表里的默认值', () => {
+    const sublime = progOf(EDITORS, 'sublime');
+    expect(probedPath(null, 'editor', sublime)).toBe(sublime.p);
+    expect(probedPath({}, 'editor', sublime)).toBe(sublime.p);
+    expect(probedPath({ 'editor:sublime': 'D:\\App\\sublime_text.exe' }, 'editor', sublime)).toBe(
+      'D:\\App\\sublime_text.exe',
+    );
+  });
+});
+
+describe('tools · 路径比较（v1.3 迁移判据）', () => {
+  it('normalizePath 统一分隔符 / 尾部斜杠 / 大小写', () => {
+    expect(normalizePath('C:\\Program Files\\X\\')).toBe('c:/program files/x');
+    expect(normalizePath('  D:/Tools  ')).toBe('d:/tools');
+  });
+
+  it('isSamePath 大小写与分隔符都不敏感', () => {
+    expect(isSamePath('C:\\Windows\\cmd.exe', 'c:/windows/CMD.EXE')).toBe(true);
+    expect(isSamePath('C:\\Windows\\cmd.exe', 'C:\\Windows\\pwsh.exe')).toBe(false);
+  });
+
+  it('isStandardPath：默认路径与 alt 里的位置都算「装在该在的地方」', () => {
+    expect(isStandardPath('editor', 'vscode', 'C:\\Program Files\\Microsoft VS Code\\bin\\code.cmd', 'windows')).toBe(
+      true,
+    );
+    expect(
+      isStandardPath(
+        'editor',
+        'vscode',
+        'C:\\Users\\%USER%\\AppData\\Local\\Programs\\Microsoft VS Code\\bin\\code.cmd',
+        'windows',
+      ),
+    ).toBe(true);
+    // 便携版 / 装在别处 → 不算标准位置（迁移时改判 custom 的依据）
+    expect(isStandardPath('editor', 'vscode', 'D:\\App\\CodeBuddy\\CodeBuddy.exe', 'windows')).toBe(false);
+    // 空串 = 「系统默认程序」，不是标准位置（也不能当成「路径跑到别处」）
+    expect(isStandardPath('editor', 'system', '', 'windows')).toBe(false);
+    // 表里没有这个 key
+    expect(isStandardPath('editor', 'nope', 'C:\\x\\y.exe', 'windows')).toBe(false);
+  });
+});
+
+describe('tools · 「自定义」这一档', () => {
+  it('CUSTOM_KEY 不在任何一张预设表里', () => {
+    expect(isCustomKey(CUSTOM_KEY)).toBe(true);
+    for (const kind of ['editor', 'filesMgr', 'shell'] as const) {
+      for (const platform of ['windows', 'mac'] as const) {
+        expect(toolKeys(kind, platform)).not.toContain(CUSTOM_KEY);
+      }
+    }
+  });
+
+  it('isCustomKey 只认自己', () => {
+    expect(isCustomKey('vscode')).toBe(false);
+    expect(isCustomKey('')).toBe(false);
   });
 });

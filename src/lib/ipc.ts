@@ -49,6 +49,8 @@ import type {
   StatusSnapshot,
   SyncOutcome,
   TabsSession,
+  ToolProbeRequest,
+  ToolProbeResult,
   UndoCommitResult,
   UpdateAllReport,
   UpdateInfo,
@@ -946,6 +948,20 @@ export function cloneRepo(
  */
 export function appVersion(): Promise<string> {
   return call<string>('app_version');
+}
+
+/**
+ * #42 `probe_tools` —— 「工具」页：一次批量问「本机装了什么」（v1.3）。
+ *
+ * 为什么是**一条**命令而不是三个 `probe_editor` / `probe_files_mgr` / `probe_shell`：
+ * 设置页一打开就要知道三组的结果，拆成三条只会多两次 IPC 往返与三份几乎相同的
+ * 错误处理。请求里带着候选表（前端是唯一真相源），后端只做「碰盘 + 逐条回答」。
+ *
+ * 永远不 reject（后端保证）：探不到就是 `path: ''`。「没装某个编辑器」是正常结论，
+ * 不是错误 —— 让它抛错会让设置页因为一个没装的 Sublime 而整页空白。
+ */
+export function probeTools(items: ToolProbeRequest[]): Promise<ToolProbeResult[]> {
+  return call<ToolProbeResult[]>('probe_tools', { items });
 }
 
 /**

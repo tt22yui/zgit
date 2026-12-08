@@ -7,9 +7,10 @@
 //! - `quit_app`：交棒给替换器。
 
 use crate::error::AppError;
-use crate::models::{DataDirInfo, ShellKind};
+use crate::models::{DataDirInfo, ShellKind, ToolProbeRequest, ToolProbeResult};
 use crate::paths;
 use crate::shell;
+use crate::system::tools;
 use crate::update;
 
 use super::off_thread;
@@ -25,6 +26,18 @@ pub async fn open_in_shell(
     program: Option<String>,
 ) -> Result<(), AppError> {
     off_thread(move || shell::open(&path, kind, program.as_deref())).await
+}
+
+/// #42 `probe_tools` —— 「工具」页：一次批量问「本机装了什么」（v1.3）。
+///
+/// 入参是前端算好的候选表（`src/lib/tools.ts::probeRequest`），这里只负责碰盘。
+/// 走 `off_thread`：每条候选都要 `stat` 一次，动辄几十次，不能在异步线程上做同步 IO。
+///
+/// 只有**进程级**失败（`spawn_blocking` 挂了）才返回 Err —— 前端拿到 Err 会保持
+/// 「还没探过」的状态（三组照旧全列），而不是把下拉清空。没装某个程序不是错误。
+#[tauri::command]
+pub async fn probe_tools(items: Vec<ToolProbeRequest>) -> Result<Vec<ToolProbeResult>, AppError> {
+    off_thread(move || Ok(tools::probe(&items))).await
 }
 
 /// #36 `get_data_dir` —— 程序数据实际落在哪（便携模式自检 / 设置 → 关于显示）。

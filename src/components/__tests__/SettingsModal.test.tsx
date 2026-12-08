@@ -7,7 +7,7 @@
  * 「自动」时显示系统当前色。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
@@ -184,25 +184,95 @@ describe('SettingsModal · 主题与偏好写盘', () => {
 });
 
 describe('SettingsModal · 工具分组', () => {
-  it('换编辑器下拉 → 自动填该程序默认路径', async () => {
-    const { container } = render(<SettingsModal />);
+  /**
+   * 打开「工具」页，并等 `probe_tools` 的响应**落进 state**。
+   *
+   * v1.3 起下拉只列本机探到的程序（`probeRequest()` → `ipc.probeTools`），
+   * 探完之前 `probes === null`，语义是「还不知道 → 全列」。不等这一帧就点菜单，
+   * 看到的还是「全列」那一版 —— 测的根本不是过滤后的形态。
+   *
+   * 这里等两拍：先等 IPC 发出去（`count`），再用一个 0ms 定时器把 `then` 里的
+   * `setProbes` 连同重渲染一起冲掉（微任务队列排空后定时器才触发）。
+   */
+  async function openTools(
+    container: HTMLElement,
+    mock: ReturnType<typeof installMockGit>,
+  ): Promise<void> {
     await userEvent.click(screen.getByRole('button', { name: '工具' }));
-    // v0.1.9：`.set-select` 从原生 `<select>` 换成自绘下拉（按钮 + FloatingMenu）
-    await userEvent.click(container.querySelector('.set-select-btn') as HTMLButtonElement);
-    await userEvent.click(screen.getByRole('button', { name: 'Sublime Text' }));
+    await waitFor(() => {
+      expect(mock.count('probe_tools')).toBe(1);
+    });
+    await act(async () => {
+      await new Promise((resolve) => {
+        setTimeout(resolve, 0);
+      });
+    });
+    expect(container.querySelectorAll('.set-trow')).toHaveLength(3);
+  }
+
+  it('换编辑器下拉 → 写 key + 该程序探到的实际路径', async () => {
+    const mock = installMockGit();
+    const { container } = render(<SettingsModal />);
+    await openTools(container, mock);
+    // v0.1.9：`.set-select` 从原生 `<select>` 换成自绘下拉（按钮 + FloatingMenu）；
+    // v1.3 起按钮类名是 `.set-chip`，三组各一个，第一个就是「外部编辑器」
+    await userEvent.click(container.querySelector('.set-chip') as HTMLButtonElement);
+    // 菜单项现在带一行路径副行，可访问名是「程序名 + 路径」，只能模糊匹配
+    await userEvent.click(screen.getByRole('button', { name: /Sublime Text/ }));
     expect(useAppStore.getState().prefs.editor).toBe('sublime');
     expect(useAppStore.getState().prefs.editorPath).toContain('sublime_text.exe');
   });
 
-  it('编辑器选「系统默认程序」→ 路径置空 + disabled + 占位文案（Q-9）', async () => {
+  it('选「系统默认程序」→ 路径清空，且**不渲染**路径输入框（预设不许改路径）', async () => {
+    const mock = installMockGit();
     const { container } = render(<SettingsModal />);
-    await userEvent.click(screen.getByRole('button', { name: '工具' }));
-    await userEvent.click(container.querySelector('.set-select-btn') as HTMLButtonElement);
-    await userEvent.click(screen.getByRole('button', { name: '系统默认程序' }));
-    const input = container.querySelector('.set-input') as HTMLInputElement;
-    expect(input.value).toBe('');
-    expect(input.disabled).toBe(true);
-    expect(input.placeholder).toBe('系统默认程序（无固定路径）');
+    await openTools(container, mock);
+    await userEvent.click(container.querySelector('.set-chip') as HTMLButtonElement);
+    await userEvent.click(screen.getByRole('button', { name: /系统默认程序/ }));
+    expect(useAppStore.getState().prefs.editor).toBe('system');
+    // 「系统默认程序」没有固定路径：路径留空 = 交给后端按文件关联打开
+    expect(useAppStore.getState().prefs.editorPath).toBe('');
+    /*
+     * v1.3 的核心改动：预设态**连输入框都不渲染**（不是置灰）。
+     * 置灰的框仍然在说「这里能改」，而预设的语义就是「用它装在该在的地方」。
+     */
+    expect(container.querySelector('.set-tedit')).toBeNull();
+    expect(container.querySelector('.set-trow .set-input')).toBeNull();
+  });
+
+  it('选「自定义…」→ 才出现路径输入框，且刚选中的路径不被清掉', async () => {
+    const mock = installMockGit();
+    const { container } = render(<SettingsModal />);
+    await openTools(container, mock);
+    const before = useAppStore.getState().prefs.editorPath;
+    expect(before).not.toBe('');
+    await userEvent.click(container.querySelector('.set-chip') as HTMLButtonElement);
+    await userEvent.click(screen.getByRole('button', { name: /自定义…/ }));
+    expect(useAppStore.getState().prefs.editor).toBe('custom');
+    // 刻意不清空：起点就是刚才那个程序的路径，就地改成便携版比重新挑文件省事
+    expect(useAppStore.getState().prefs.editorPath).toBe(before);
+    const input = container.querySelector('.set-tedit .set-input') as HTMLInputElement;
+    expect(input).not.toBeNull();
+    expect(input.value).toBe(before);
+    // 自定义态才给 `%USER%` / `%HOME%` 的说明（预设用不上占位符）
+    expect(container.querySelector('.set-trow')?.textContent).toContain('%USER%');
+  });
+
+  it('下拉只列本机探到的程序：没装的不出现，「系统默认程序」永远在', async () => {
+    const mock = installMockGit({
+      toolProbes: [
+        { kind: 'editor', key: 'notepadpp', path: 'C:\\Program Files\\Notepad++\\notepad++.exe' },
+      ],
+    });
+    const { container } = render(<SettingsModal />);
+    await openTools(container, mock);
+    await userEvent.click(container.querySelector('.set-chip') as HTMLButtonElement);
+    expect(screen.getByRole('button', { name: /Notepad\+\+/ })).toBeInTheDocument();
+    // 这台机器上只探到 Notepad++：Sublime 不该在菜单里
+    expect(screen.queryByRole('button', { name: /Sublime Text/ })).toBeNull();
+    // 当前值探不到时仍要留住（否则用户的选择凭空消失），所以 VS Code 那条会带「未找到」
+    expect(screen.getByRole('button', { name: /Visual Studio Code/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /系统默认程序/ })).toBeInTheDocument();
   });
 });
 

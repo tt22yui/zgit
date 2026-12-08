@@ -7,4 +7,5 @@ pub mod identity;
 pub mod prefs;
 pub mod shell;
 pub mod ssh;
+pub mod tools;
 pub mod update;

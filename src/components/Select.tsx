@@ -13,7 +13,7 @@
  */
 import { useRef, useState, type ReactElement } from 'react';
 
-import { FloatingMenu } from './FloatingMenu';
+import { FloatingMenu, type MenuItem } from './FloatingMenu';
 import { IconChevron } from './Icons';
 
 export interface SelectOption {
@@ -28,6 +28,31 @@ export interface SelectOption {
    * 具体画法见 `FloatingMenu` 的 `swatchEmpty`。
    */
   swatch?: string;
+  /**
+   * 主行下方的第二行小字（v1.3，设置 → 工具）：显示该程序的实际路径。
+   *
+   * 为什么需要：`.set-chip` 只显示程序名，而「预设」按定义不许改路径 ——
+   * 用户要看得到**到底拉的是哪个 exe**，否则出问题时无从下手。
+   */
+  desc?: string;
+  /** `desc` 用警示色（`未找到 · <path>`）。 */
+  descWarn?: boolean;
+  /** 这一项**前面**画一条分隔线（v1.3：把「自定义…」与预设列表隔开）。 */
+  sep?: boolean;
+  /**
+   * 不可点的说明行（v1.3）：`value` 忽略，只渲染一行 `.menu-foot` 灰字。
+   *
+   * 放在 `options` 里而不是另开 `footer` 属性，是因为它要**夹在**列表与「自定义…」
+   * 之间 —— 一个有序数组就能表达，两个属性则要额外约定拼接顺序。
+   */
+  note?: boolean;
+  /**
+   * 按钮上显示的文字（缺省用 `label`）。
+   *
+   * 「自定义…」这种项：菜单里带省略号表示「点了还要再填一步」，按钮上那三个点却像
+   * 一颗「去自定义」的按钮 —— 当前值只想说「现在是自定义档」。
+   */
+  chip?: string;
 }
 
 export interface SelectProps {
@@ -61,7 +86,7 @@ export function Select({
     height: number;
   } | null>(null);
 
-  const current = options.find((option) => option.value === value);
+  const current = options.find((option) => option.note !== true && option.value === value);
   /**
    * 这一组选项里有没有**色标列**。
    *
@@ -72,6 +97,44 @@ export function Select({
   const swatchColumn = options.some((option) => option.swatch !== undefined);
   /** 当前值有没有颜色（`current` 为空时按「没有」处理：占位文案不该带色标） */
   const currentSwatch = current?.swatch;
+
+  /**
+   * 菜单项：`options` 原序摊平，`sep` / `note` 这两个「不是值」的项在摊平时展开。
+   *
+   * 为什么不用 `withGroups`：那个是「组与组之间插线」，而这里要的是
+   * 「列表 → 说明 → 线 → 自定义」，线与说明的位置由数据自身的顺序决定，中间还夹着
+   * 一个不可点的说明行 —— 摊平一次比绕两层分组清楚。
+   */
+  const items: MenuItem[] = [];
+  options.forEach((option, index) => {
+    if (option.note === true) {
+      items.push({ key: `__note-${index}`, label: option.label, note: true });
+      return;
+    }
+    if (option.sep === true) {
+      items.push({ key: `__sep-${index}`, label: '', sep: true });
+    }
+    items.push({
+      key: option.value,
+      label: option.label,
+      desc: option.desc,
+      descWarn: option.descWarn,
+      checked: option.value === value,
+      swatch: option.swatch,
+      // 这一层有色标列、这行却没有颜色（「不分组」）→ 占住槽位，文字才与上下对齐
+      swatchEmpty: swatchColumn && option.swatch === undefined,
+    });
+  });
+
+  /**
+   * 面板宽度：有路径副行时不能跟按钮同宽。
+   *
+   * `.set-chip` 只有 ~150px（一个程序名），而副行是一条完整路径 —— 同宽会把路径截成
+   * 一截 `C:\Program Files\M…`，等于没显示。这里给一个下限 340px，并且**右对齐到
+   * 按钮右缘**（面板比按钮宽时向左长出去，不然会捅出弹窗右边界）。
+   */
+  const hasDesc = options.some((option) => option.desc !== undefined);
+  const menuWidth = hasDesc ? Math.max(anchor?.width ?? 0, 340) : (anchor?.width ?? 0);
 
   return (
     <>
@@ -107,25 +170,23 @@ export function Select({
             /* 有颜色列、但当前值没有颜色 → 虚线空槽（与菜单里那一行同形） */
             <span className="sel-swatch is-empty" aria-hidden="true" />
           ) : null}
-          <span className="set-select-label">{current?.label ?? placeholder}</span>
+          <span className="set-select-label">{current?.chip ?? current?.label ?? placeholder}</span>
         </span>
         <IconChevron className="set-select-caret" />
       </button>
       {anchor === null ? null : (
         <FloatingMenu
-          anchor={{ kind: 'rect', rect: anchor }}
+          anchor={{
+            kind: 'rect',
+            // 面板比按钮宽时把它往左让，右缘与按钮对齐（否则会顶出弹窗右边）
+            rect: { ...anchor, left: anchor.left + anchor.width - menuWidth },
+          }}
           className="menu menu-select"
           role="listbox"
-          // 跟按钮同宽：面板比按钮窄会显得「飘」，宽了又像另一个控件
-          style={{ width: `${anchor.width}px` }}
-          items={options.map((option) => ({
-            key: option.value,
-            label: option.label,
-            checked: option.value === value,
-            swatch: option.swatch,
-            // 这一层有色标列、这行却没有颜色（「不分组」）→ 占住槽位，文字才与上下对齐
-            swatchEmpty: swatchColumn && option.swatch === undefined,
-          }))}
+          // 默认跟按钮同宽（面板比按钮窄会显得「飘」，宽了又像另一个控件）；
+          // 有路径副行时按上面的 `menuWidth` 放宽，否则路径会被截掉
+          style={{ width: `${menuWidth}px` }}
+          items={items}
           onClose={() => {
             setAnchor(null);
           }}

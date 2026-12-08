@@ -1196,3 +1196,37 @@ pub struct UndoCommitResult {
     /// 退回暂存区的文件数（`git diff --cached --name-only` 的行数）
     pub restored_files: u32,
 }
+
+/* ==================== 「工具」页的安装探测（v1.3） ==================== */
+
+/// 一项待探测的预设程序（`probe_tools` 的入参）。
+///
+/// **候选表不在这里**：它在前端 `src/lib/tools.ts`（谁定义预设、谁维护安装位置）。
+/// 后端只接收「这批路径，逐条看看在不在」，因此新增一个预设立项不用改 Rust，
+/// 也不会出现「前后端各存一份候选表、慢慢漂移」。
+///
+/// `candidates` 里的 `%USER%` / `%HOME%` 与启动外部程序时同一套替换
+/// （`system::shell::expand_placeholders`），前端存原样字符串即可。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolProbeRequest {
+    /// `editor` / `filesMgr` / `shell`（只用于回包配对，后端不解释）
+    pub kind: String,
+    /// 预设 key（`vscode` / `cmd`…），同上
+    pub key: String,
+    /// 候选路径（默认位置 + 备选位置），按顺序试
+    pub candidates: Vec<String>,
+}
+
+/// 一项探测结果。
+///
+/// `path` 为空串 = 本机没找到。**这不是错误**：没装 Sublime 是正常结论，
+/// 用 Err 表达会让设置页因为一个没装的程序而整页报错。
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolProbeResult {
+    pub kind: String,
+    pub key: String,
+    /// 命中的路径（候选表里那一项**逐字原样**；PATH 命中时是绝对路径）
+    pub path: String,
+}

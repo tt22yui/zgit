@@ -93,9 +93,14 @@ describe('QA · 分支②：key 合法、path 属外来平台 → 只换 path', 
 });
 
 describe('QA · 分支③：用户手填的自定义路径必须原样保留', () => {
-  it('mac 上手填 homebrew 的 code → 原样保留', () => {
+  it('mac 上手填 homebrew 的 code → 路径原样保留，key 改判「自定义」', () => {
+    /*
+     * v1.3 起「预设」= 「用它装在该在的地方」（设置页里预设态不许改路径），
+     * 所以「vscode + /opt/homebrew/bin/code」这个组合落到 `custom`：
+     * 拉起的还是同一个程序，用户行为零变化，只是下拉里显示「自定义」。
+     */
     const prefs = sanitizePrefs({ v: 1, editor: 'vscode', editorPath: '/opt/homebrew/bin/code' }, 'mac');
-    expect(prefs.editor).toBe('vscode');
+    expect(prefs.editor).toBe('custom');
     expect(prefs.editorPath).toBe('/opt/homebrew/bin/code');
   });
 

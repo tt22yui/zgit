@@ -25,25 +25,93 @@ export interface ToolOption {
   k: string;
   /** 下拉里显示的名字 */
   n: string;
-  /** 该程序的默认安装路径（`''` = 没有固定路径，如「系统默认程序」） */
+  /** 该程序的**默认**安装路径（`''` = 没有固定路径，如「系统默认程序」） */
   p: string;
+  /**
+   * 默认路径之外的常见安装位置（v1.3，可省略）。
+   *
+   * 为什么需要：判断「本机装没装」只看 `p` 会漏掉一片人 —— 同一款 VS Code
+   * 可能装在 `Program Files (x86)`、`%LOCALAPPDATA%\Programs`、`D:\Tools` 或用户目录。
+   * 探测（`probe_tools`）会把这些位置和 PATH 一起试，命中任一就算装了。
+   *
+   * 这里仍然保留 `%USER%` / `%HOME%` 占位符：探测与启动都由**后端**替换，
+   * 前端只存字符串（见文件头）。
+   */
+  alt?: readonly string[];
 }
 
-/** 外部编辑器（含「系统默认程序」）—— Windows。 */
+/**
+ * 「自定义」这一档的 key（v1.3）。
+ *
+ * 它**不在** `toolList()` 的表里：表里每一项都是「一个具体程序 + 它的常见安装位置」，
+ * 而「自定义」是「用户自己指一个文件」—— 没有默认路径、不参与探测、不可被过滤掉。
+ * 存进偏好时与预设共用同一个字段（`prefs.editor`），靠这个值区分。
+ */
+export const CUSTOM_KEY = 'custom';
+
+/** 这个 key 是不是「自定义」档。 */
+export function isCustomKey(key: string): boolean {
+  return key === CUSTOM_KEY;
+}
+
+/**
+ * 外部编辑器（含「系统默认程序」）—— Windows。
+ *
+ * `alt` 只放**真实存在过**的安装位置：VS Code 的 32 位版与用户级安装、Sublime 3 的目录名、
+ * Notepad++ 的 x86 目录。不放「理论上可能有」的猜测 —— 探测表越长，装没装这件事越难讲清。
+ */
 export const EDITORS: readonly ToolOption[] = [
-  { k: 'vscode', n: 'Visual Studio Code', p: 'C:\\Program Files\\Microsoft VS Code\\bin\\code.cmd' },
-  { k: 'cursor', n: 'Cursor', p: 'C:\\Users\\%USER%\\AppData\\Local\\Programs\\cursor\\Cursor.exe' },
-  { k: 'sublime', n: 'Sublime Text', p: 'C:\\Program Files\\Sublime Text\\sublime_text.exe' },
-  { k: 'notepadpp', n: 'Notepad++', p: 'C:\\Program Files\\Notepad++\\notepad++.exe' },
+  {
+    k: 'vscode',
+    n: 'Visual Studio Code',
+    p: 'C:\\Program Files\\Microsoft VS Code\\bin\\code.cmd',
+    alt: [
+      'C:\\Program Files (x86)\\Microsoft VS Code\\bin\\code.cmd',
+      'C:\\Users\\%USER%\\AppData\\Local\\Programs\\Microsoft VS Code\\bin\\code.cmd',
+    ],
+  },
+  {
+    k: 'cursor',
+    n: 'Cursor',
+    p: 'C:\\Users\\%USER%\\AppData\\Local\\Programs\\cursor\\Cursor.exe',
+    alt: ['C:\\Program Files\\Cursor\\Cursor.exe'],
+  },
+  {
+    k: 'sublime',
+    n: 'Sublime Text',
+    p: 'C:\\Program Files\\Sublime Text\\sublime_text.exe',
+    alt: ['C:\\Program Files\\Sublime Text 3\\sublime_text.exe'],
+  },
+  {
+    k: 'notepadpp',
+    n: 'Notepad++',
+    p: 'C:\\Program Files\\Notepad++\\notepad++.exe',
+    alt: ['C:\\Program Files (x86)\\Notepad++\\notepad++.exe'],
+  },
   { k: 'system', n: '系统默认程序', p: '' },
 ];
 
 /** 外部资源管理器 —— Windows。 */
 export const FILESMGR: readonly ToolOption[] = [
   { k: 'explorer', n: 'Windows 资源管理器', p: 'C:\\Windows\\explorer.exe' },
-  { k: 'totalcmd', n: 'Total Commander', p: 'C:\\Program Files\\totalcmd\\TOTALCMD64.EXE' },
-  { k: 'dopus', n: 'Directory Opus', p: 'C:\\Program Files\\GPSoftware\\Directory Opus\\dopus.exe' },
-  { k: 'doublecmd', n: 'Double Commander', p: 'C:\\Program Files\\Double Commander\\doublecmd.exe' },
+  {
+    k: 'totalcmd',
+    n: 'Total Commander',
+    p: 'C:\\Program Files\\totalcmd\\TOTALCMD64.EXE',
+    alt: ['C:\\Program Files (x86)\\totalcmd\\TOTALCMD64.EXE', 'C:\\totalcmd\\TOTALCMD64.EXE'],
+  },
+  {
+    k: 'dopus',
+    n: 'Directory Opus',
+    p: 'C:\\Program Files\\GPSoftware\\Directory Opus\\dopus.exe',
+    alt: ['C:\\Program Files (x86)\\GPSoftware\\Directory Opus\\dopus.exe'],
+  },
+  {
+    k: 'doublecmd',
+    n: 'Double Commander',
+    p: 'C:\\Program Files\\Double Commander\\doublecmd.exe',
+    alt: ['C:\\Program Files (x86)\\Double Commander\\doublecmd.exe'],
+  },
 ];
 
 /** Shell —— Windows。 */
@@ -54,12 +122,30 @@ export const SHELLS: readonly ToolOption[] = [
     n: 'PowerShell',
     p: 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
   },
-  { k: 'pwsh', n: 'PowerShell 7', p: 'C:\\Program Files\\PowerShell\\7\\pwsh.exe' },
-  { k: 'gitbash', n: 'Git Bash', p: 'C:\\Program Files\\Git\\bin\\bash.exe' },
+  {
+    k: 'pwsh',
+    n: 'PowerShell 7',
+    p: 'C:\\Program Files\\PowerShell\\7\\pwsh.exe',
+    alt: ['C:\\Program Files\\PowerShell\\7-preview\\pwsh.exe'],
+  },
+  {
+    k: 'gitbash',
+    n: 'Git Bash',
+    p: 'C:\\Program Files\\Git\\bin\\bash.exe',
+    alt: [
+      'C:\\Program Files (x86)\\Git\\bin\\bash.exe',
+      'C:\\Users\\%USER%\\AppData\\Local\\Programs\\Git\\bin\\bash.exe',
+    ],
+  },
   {
     k: 'wt',
     n: 'Windows Terminal',
     p: 'C:\\Users\\%USER%\\AppData\\Local\\Microsoft\\WindowsApps\\wt.exe',
+    /*
+     * `wt.exe` 是「应用执行别名」：**0 字节的 reparse point**，目标在 WindowsApps 的
+     * 版本化目录里。`is_file()` 对它返回 false（实测：`existsSync` false、
+     * `lstatSync` 正常），所以后端探测用 `symlink_metadata` 兜这一档 —— 见 `system/tools.rs`。
+     */
   },
 ];
 
@@ -71,9 +157,19 @@ export const SHELLS: readonly ToolOption[] = [
  * 这样交给 LaunchServices 处理，签名 / 沙箱 / 已运行实例复用都由系统负责。
  */
 export const MAC_EDITORS: readonly ToolOption[] = [
-  { k: 'vscode', n: 'Visual Studio Code', p: '/Applications/Visual Studio Code.app' },
-  { k: 'cursor', n: 'Cursor', p: '/Applications/Cursor.app' },
-  { k: 'sublime', n: 'Sublime Text', p: '/Applications/Sublime Text.app' },
+  {
+    k: 'vscode',
+    n: 'Visual Studio Code',
+    p: '/Applications/Visual Studio Code.app',
+    alt: ['%HOME%/Applications/Visual Studio Code.app'],
+  },
+  { k: 'cursor', n: 'Cursor', p: '/Applications/Cursor.app', alt: ['%HOME%/Applications/Cursor.app'] },
+  {
+    k: 'sublime',
+    n: 'Sublime Text',
+    p: '/Applications/Sublime Text.app',
+    alt: ['%HOME%/Applications/Sublime Text.app'],
+  },
   { k: 'system', n: '系统默认程序', p: '' },
 ];
 
@@ -181,4 +277,133 @@ export function isForeignPath(path: string, platform: Platform): boolean {
     );
   }
   return path.startsWith('/');
+}
+
+/* ============================ 安装探测（v1.3） ============================ */
+
+/** 三类工具的枚举（探测一次要按这个顺序批量问）。 */
+export const TOOL_KINDS = ['editor', 'filesMgr', 'shell'] as const;
+
+/** 探测请求里的一项：某类工具的某个预设，连同它的候选路径表。 */
+export interface ToolProbeItem {
+  kind: ToolKind;
+  key: string;
+  /** 默认路径 + `alt`，已去掉空项；**保持占位符原样**（后端替换后再判存在） */
+  candidates: string[];
+}
+
+/** 一个选项的候选路径表（`p` + `alt`，丢掉空串）。 */
+export function candidatesOf(option: ToolOption): string[] {
+  return [option.p, ...(option.alt ?? [])].filter((path) => path !== '');
+}
+
+/**
+ * 拼一次批量探测请求（三类工具、全部预设）。
+ *
+ * `p === ''` 的项（系统默认程序 / Finder / 终端）**不进请求**：它们没有可探的位置，
+ * 后端永远「找不到」，那会让「系统默认程序」从下拉里消失 —— 而它恰恰是必须永远在的兜底。
+ *
+ * @param platform 目标平台；默认当前平台（单测可注入）
+ */
+export function probeRequest(platform: Platform = PLATFORM): ToolProbeItem[] {
+  const out: ToolProbeItem[] = [];
+  for (const kind of TOOL_KINDS) {
+    for (const option of toolList(kind, platform)) {
+      const candidates = candidatesOf(option);
+      if (candidates.length === 0) {
+        continue;
+      }
+      out.push({ kind, key: option.k, candidates });
+    }
+  }
+  return out;
+}
+
+/**
+ * 探测结果的键：`<kind>:<key>`。
+ *
+ * 三类工具里 `vscode` / `cursor` 之类不会重名，但 `custom` 会在三组里同时出现，
+ * 所以键必须带 kind —— 只用 key 的话编辑器选了自定义，资源管理器也会跟着变。
+ */
+export function probeKey(kind: ToolKind, key: string): string {
+  return `${kind}:${key}`;
+}
+
+/** 探测结果表：`<kind>:<key>` → 命中的路径（`null` = 本机没找到）。 */
+export type ToolProbeMap = Record<string, string | null>;
+
+/**
+ * 这个预设在本机「装了」吗。
+ *
+ * @param probes 探测结果；`null` = **还没探完** → 一律当作装了。
+ *   不能按「没探到」处理：打开设置页的那几十毫秒里，三个下拉会先塌成「什么都没装」，
+ *   再跳回来 —— 那种闪动比「暂时多列几个」难看得多。
+ */
+export function toolInstalled(
+  probes: ToolProbeMap | null,
+  kind: ToolKind,
+  option: ToolOption,
+): boolean {
+  if (candidatesOf(option).length === 0) {
+    // 系统默认程序 / Finder / 终端：永远在（它们不靠路径工作）
+    return true;
+  }
+  if (probes === null) {
+    return true;
+  }
+  const hit = probes[probeKey(kind, option.k)];
+  return hit !== undefined && hit !== null && hit !== '';
+}
+
+/** 探测到的实际路径（没探到 / 还没探 → 表里的默认路径，供菜单显示）。 */
+export function probedPath(
+  probes: ToolProbeMap | null,
+  kind: ToolKind,
+  option: ToolOption,
+): string {
+  const hit = probes?.[probeKey(kind, option.k)];
+  return hit !== undefined && hit !== null && hit !== '' ? hit : option.p;
+}
+
+/** 路径归一化：分隔符统一成 `/`、去尾部斜杠、转小写（跨平台比较用）。 */
+export function normalizePath(path: string): string {
+  return path.trim().replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+}
+
+/** 两个路径是不是同一个（大小写 / 分隔符 / 尾部斜杠都不敏感）。 */
+export function isSamePath(a: string, b: string): boolean {
+  return normalizePath(a) === normalizePath(b);
+}
+
+/**
+ * 这个路径是不是该预设的**标准位置**（v1.3 迁移用）。
+ *
+ * 命中判据两条，任一成立即可：
+ * 1. 与候选表里某个路径完全相同（忽略大小写与分隔符）—— 用户没改过路径；
+ * 2. **文件名**与某个候选相同 —— 覆盖「存的路径是展开过的」这种：
+ *    候选是 `C:\Users\%USER%\...\wt.exe`，而探测命中后回来的是
+ *    `C:\Users\张三\...\wt.exe`，两者字符串不等，但明显是同一个位置。
+ *
+ * 为什么只认标准位置：新规则下「预设」的语义就是「用它装在该在的地方」。
+ * 路径跑到别处（`D:\App\CodeBuddy\CodeBuddy.exe` 配着 vscode）就不再是预设，
+ * 而是「自定义」—— 判据宽松一点就会让这条规则形同虚设。
+ */
+export function isStandardPath(
+  kind: ToolKind,
+  key: string,
+  path: string,
+  platform: Platform = PLATFORM,
+): boolean {
+  const option = toolList(kind, platform).find((item) => item.k === key);
+  if (option === undefined) {
+    return false;
+  }
+  const want = normalizePath(path);
+  if (want === '') {
+    return false;
+  }
+  const nameOf = (raw: string): string => normalizePath(raw).split('/').pop() ?? '';
+  return candidatesOf(option).some(
+    (candidate) => normalizePath(candidate) === want || nameOf(candidate) === nameOf(want),
+  );
 }

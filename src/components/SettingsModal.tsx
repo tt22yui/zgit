@@ -13,12 +13,24 @@ import { AppError, errorText } from '../lib/err';
 import { pickFile } from '../lib/folder';
 import * as ipc from '../lib/ipc';
 import { PLATFORM } from '../lib/platform';
-import { defaultPathOf, toolList } from '../lib/tools';
+import {
+  CUSTOM_KEY,
+  candidatesOf,
+  defaultPathOf,
+  isCustomKey,
+  probeKey,
+  probeRequest,
+  probedPath,
+  toolInstalled,
+  toolList,
+  type ToolKind,
+  type ToolProbeMap,
+} from '../lib/tools';
 import type { LogLevel } from '../lib/types';
 import { useAppStore, type SettingsSection } from '../store';
 import { AccountSettings } from './AccountSettings';
 import { IconClose } from './Icons';
-import { Select } from './Select';
+import { Select, type SelectOption } from './Select';
 import { tip, tipIcon } from './Tooltip';
 
 /** 分组键（v0.3.9：类型搬到 store.ts 的 `SettingsSection`，`Overlay.section` 也用它）。 */
@@ -70,6 +82,98 @@ function Row({ label, children }: { label: string; children: ReactNode }): React
     <div className="set-row">
       <span className="set-k">{label}</span>
       {children}
+    </div>
+  );
+}
+
+/**
+ * 「工具」页的一行（v1.3）：标题 + 一句「这项管什么」+ 下拉 chip，**自定义档**才多出路径行。
+ *
+ * 为什么整行收成一个组件：三组（编辑器 / 资源管理器 / Shell）除了文案与数据源之外
+ * 完全同构。散在 `pane()` 里写三遍的话，「未找到」「一个都没探到」「自定义 + 空路径」
+ * 这三个边缘态就要各写三次 —— 那正是上一版三个输入框排成一堵墙的根因。
+ *
+ * 「预设不显示路径」是这一版的核心取舍：预设的语义就是「用它装在该在的地方」，
+ * 所以路径不可改也不常显；要看它到底指向哪个 exe，把下拉展开（每项的第二行就是路径）。
+ */
+function ToolRow({
+  label,
+  action,
+  emptyText,
+  options,
+  value,
+  path,
+  pathPlaceholder,
+  hint,
+  custom,
+  gone,
+  noneFound,
+  onPick,
+  onPath,
+  onBrowse,
+}: {
+  label: string;
+  /** 第二行：这一项决定哪个动作（「用编辑器打开」） */
+  action: string;
+  /** 本机一个预设都没探到时的第二行（实话，不留空） */
+  emptyText: string;
+  options: SelectOption[];
+  value: string;
+  path: string;
+  pathPlaceholder: string;
+  hint: ReactNode;
+  custom: boolean;
+  /** 当前选的预设**现在**探不到（程序被卸了 / 挪走了） */
+  gone: boolean;
+  noneFound: boolean;
+  onPick: (key: string) => void;
+  onPath: (next: string) => void;
+  onBrowse: () => void;
+}): ReactElement {
+  // 自定义档但还没填路径：描边转警示色 + 一行说明，**不拦「完成」** ——
+  // 后端对空路径本来就是「交给系统默认」，拦住反而让用户以为这项坏了。
+  const emptyPath = custom && path.trim() === '';
+  return (
+    <div className="set-trow">
+      <div className="set-th">
+        <div className="set-tt">
+          <span className="set-tn">{label}</span>
+          <span className={noneFound || gone ? 'set-td is-warn' : 'set-td'}>
+            {noneFound ? emptyText : action}
+          </span>
+        </div>
+        {gone ? <span className="set-gone">未找到</span> : null}
+        <Select
+          className="set-chip"
+          ariaLabel={label}
+          value={value}
+          options={options}
+          onChange={onPick}
+        />
+      </div>
+      {custom ? (
+        <>
+          <div className="set-tedit">
+            <input
+              className={emptyPath ? 'set-input is-empty' : 'set-input'}
+              type="text"
+              value={path}
+              placeholder={pathPlaceholder}
+              spellCheck={false}
+              autoComplete="off"
+              aria-label={`${label}的路径`}
+              onChange={(event) => {
+                onPath(event.target.value);
+              }}
+            />
+            <button className="btn" type="button" onClick={onBrowse}>
+              选择…
+            </button>
+          </div>
+          <div className="set-thint">{hint}</div>
+          {emptyPath ? <div className="set-twarn">还没指定程序，这项会退回系统默认</div> : null}
+        </>
+      ) : null}
     </div>
   );
 }
@@ -271,25 +375,85 @@ export function SettingsModal({ initialSection }: { initialSection?: Section } =
     }
   };
 
-  /** 换工具下拉 → 自动填该程序的默认路径（S-04）。 */
-  const pickProgram = (kind: 'editor' | 'filesMgr' | 'shell', key: string): void => {
-    const path = defaultPathOf(kind, key);
+  /**
+   * 「工具」页的探测结果：`<kind>:<key>` → 命中的路径（`null` = 本机没装）。
+   *
+   * `null` 这个**初值有含义**：还不知道 → 三组照旧全列（`toolInstalled` 对 `null` 一律当真）。
+   * 先按「全都有」渲染、探完再收窄，比先塌成空的再长回来稳当得多。
+   */
+  const [probes, setProbes] = useState<ToolProbeMap | null>(null);
+
+  /**
+   * 打开「工具」页时才探（懒加载），且只探一次。
+   *
+   * 为什么不跟弹窗一起探：设置页默认停在「外观」，多数人不会进「工具」；
+   * 这一页要 stat 十几条路径，没必要为一次没打开的页面付钱。
+   */
+  useEffect(() => {
+    if (section !== 'tools' || probes !== null) {
+      return;
+    }
+    let alive = true;
+    void ipc
+      .probeTools(probeRequest())
+      .then((rows) => {
+        if (!alive || !Array.isArray(rows) || rows.length === 0) {
+          return;
+        }
+        const map: ToolProbeMap = {};
+        for (const row of rows) {
+          map[probeKey(row.kind as ToolKind, row.key)] = row.path === '' ? null : row.path;
+        }
+        setProbes(map);
+      })
+      /*
+       * 探失败就停在 `null`（= 全列）。这里**不能**塞一个空表：
+       * 那等于宣称「你一个都没装」，三个下拉会全部塌成「选择程序」——
+       * 一次 IPC 抖动换来一个看起来像坏了设置页，不值。
+       */
+      .catch(() => undefined);
+    return () => {
+      alive = false;
+    };
+  }, [section, probes]);
+
+  /**
+   * 换工具下拉（v1.3 语义）。
+   *
+   * - 选**预设** → 写 key，并把路径设成该程序**探到的实际位置**（探不到时退回表里的默认值）；
+   * - 选**自定义** → 只写 key，**不动路径**：起点就是刚才那个程序的路径，
+   *   用户就地改成便携版（`...\CodeBuddy\CodeBuddy.exe`）比重新挑一次文件省事。
+   *   这是刻意的取舍 —— 清空看似更「干净」，却让最常见的那条路径多两步。
+   */
+  const pickProgram = (kind: ToolKind, next: string): void => {
+    if (isCustomKey(next)) {
+      if (kind === 'editor') {
+        setPref('editor', CUSTOM_KEY);
+      } else if (kind === 'filesMgr') {
+        setPref('filesMgr', CUSTOM_KEY);
+      } else {
+        setPref('shell', CUSTOM_KEY);
+      }
+      return;
+    }
+    const option = toolList(kind).find((item) => item.k === next);
+    const path = option === undefined ? defaultPathOf(kind, next) : probedPath(probes, kind, option);
     if (kind === 'editor') {
-      setPref('editor', key);
+      setPref('editor', next);
       setPref('editorPath', path);
       return;
     }
     if (kind === 'filesMgr') {
-      setPref('filesMgr', key);
+      setPref('filesMgr', next);
       setPref('filesMgrPath', path);
       return;
     }
-    setPref('shell', key);
+    setPref('shell', next);
     setPref('shellPath', path);
   };
 
   /** 「选择…」→ 系统文件对话框；取消不改值（S-04）。 */
-  const chooseProgram = async (kind: 'editor' | 'filesMgr' | 'shell'): Promise<void> => {
+  const chooseProgram = async (kind: ToolKind): Promise<void> => {
     try {
       const path = await pickFile();
       if (path === null) {
@@ -421,125 +585,154 @@ export function SettingsModal({ initialSection }: { initialSection?: Section } =
     }
 
     if (section === 'tools') {
-      // 三张表按**当前平台**取：mac 上不能出现 `C:\...` 选项，也不能把终端叫「Shell」
-      const editors = toolList('editor');
-      const filesMgrs = toolList('filesMgr');
-      const shells = toolList('shell');
+      /*
+       * v1.3「工具」页：一张分组的列表，三行同构；**路径只在自定义档出现**。
+       *
+       * 两条规则来自维护者的明确要求：
+       * 1. 每个下拉的末尾有「自定义…」—— 装在别处 / 绿色版的人有出口；
+       * 2. 除「自定义」以外的项**不能改路径** —— 预设的语义就是「用它装在该在的地方」。
+       *    所以预设态连输入框都不渲染（不是置灰）：置灰的框仍然在说「这里能改」。
+       *
+       * 第三个约束是这一版才补的：下拉**只列本机探测到的程序**
+       * （`probe_tools`，见 `lib/tools.ts::probeRequest`），没装的不出现。
+       */
       const isMac = PLATFORM === 'mac';
-      const editorEmpty = prefs.editor === 'system' || prefs.editorPath.trim() === '';
+      /** 当前值 + 当前路径（三组各取各的字段）。 */
+      const currentOf = (kind: ToolKind): { key: string; path: string } => {
+        if (kind === 'editor') {
+          return { key: prefs.editor, path: prefs.editorPath };
+        }
+        if (kind === 'filesMgr') {
+          return { key: prefs.filesMgr, path: prefs.filesMgrPath };
+        }
+        return { key: prefs.shell, path: prefs.shellPath };
+      };
+      const setPath = (kind: ToolKind, next: string): void => {
+        if (kind === 'editor') {
+          setPref('editorPath', next);
+          return;
+        }
+        if (kind === 'filesMgr') {
+          setPref('filesMgrPath', next);
+          return;
+        }
+        setPref('shellPath', next);
+      };
+
+      /**
+       * 下拉里的项：**已装上的预设** + （当前值探不到时）**当前值本身** + 一句说明 + 「自定义…」。
+       *
+       * 当前值必须留住：程序被卸载 / 挪走之后把它滤掉，等于让用户的选择凭空消失，
+       * chip 还会显示一个列表里不存在的名字 —— 那比「列出一个未找到的项」糟得多。
+       */
+      const optionsOf = (kind: ToolKind): SelectOption[] => {
+        const { key } = currentOf(kind);
+        const list = toolList(kind);
+        const descOf = (option: (typeof list)[number]): string => {
+          if (!toolInstalled(probes, kind, option)) {
+            return `未找到 · ${probedPath(probes, kind, option) || '（没有默认路径）'}`;
+          }
+          return probedPath(probes, kind, option) || '交给系统（按文件关联打开）';
+        };
+        const out: SelectOption[] = list
+          .filter((option) => toolInstalled(probes, kind, option))
+          .map((option) => ({
+            value: option.k,
+            label: option.n,
+            desc: descOf(option),
+          }));
+        const currentPreset = list.find((option) => option.k === key);
+        if (currentPreset !== undefined && !toolInstalled(probes, kind, currentPreset)) {
+          out.push({
+            value: currentPreset.k,
+            label: currentPreset.n,
+            desc: descOf(currentPreset),
+            descWarn: true,
+          });
+        }
+        out.push({
+          value: '',
+          label: '只列出本机探测到的程序。装了却没出现，用下面的「自定义…」直接指定。',
+          note: true,
+        });
+        out.push({ value: CUSTOM_KEY, label: '自定义…', chip: '自定义', sep: true });
+        return out;
+      };
+
+      /** 本机一个预设都没探到（= 只剩「系统默认程序」这一档）。 */
+      const noneFound = (kind: ToolKind): boolean =>
+        probes !== null &&
+        !toolList(kind).some(
+          (option) => candidatesOf(option).length > 0 && toolInstalled(probes, kind, option),
+        );
+
       return (
         <>
-          <div className="set-label">外部编辑器</div>
-          <Select
-            ariaLabel="外部编辑器"
-            value={prefs.editor}
-            options={editors.map((item) => ({ value: item.k, label: item.n }))}
-            onChange={(next) => {
-              pickProgram('editor', next);
-            }}
-          />
-          <div className="set-label">路径</div>
-          <div className="set-pathrow">
-            <input
-              className="set-input"
-              type="text"
-              value={editorEmpty ? '' : prefs.editorPath}
-              placeholder={editorEmpty ? '系统默认程序（无固定路径）' : ''}
-              spellCheck={false}
-              autoComplete="off"
-              disabled={editorEmpty}
-              onChange={(event) => {
-                setPref('editorPath', event.target.value);
-              }}
-            />
-            <button
-              className="btn"
-              type="button"
-              disabled={editorEmpty}
-              onClick={() => {
-                void chooseProgram('editor');
-              }}
-            >
-              选择…
-            </button>
+          <div className="set-note" style={{ margin: '0 0 10px' }}>
+            这三项分别决定 B 区「打开目录」「打开终端」「用编辑器打开」实际拉起的程序。
           </div>
-
-          <div className="set-label" style={{ marginTop: '16px' }}>
-            {/* mac 上没有「资源管理器」这个概念，Finder 是文件管理器（Q-03） */}
-            {isMac ? '外部文件管理器' : '外部资源管理器'}
-          </div>
-          <Select
-            ariaLabel={isMac ? '外部文件管理器' : '外部资源管理器'}
-            value={prefs.filesMgr}
-            options={filesMgrs.map((item) => ({ value: item.k, label: item.n }))}
-            onChange={(next) => {
-              pickProgram('filesMgr', next);
-            }}
-          />
-          <div className="set-label">路径</div>
-          <div className="set-pathrow">
-            <input
-              className="set-input"
-              type="text"
-              value={prefs.filesMgrPath}
-              placeholder={isMac ? '系统默认（Finder）' : ''}
-              spellCheck={false}
-              autoComplete="off"
-              onChange={(event) => {
-                setPref('filesMgrPath', event.target.value);
-              }}
-            />
-            <button
-              className="btn"
-              type="button"
-              onClick={() => {
-                void chooseProgram('filesMgr');
-              }}
-            >
-              选择…
-            </button>
-          </div>
-
-          <div className="set-label" style={{ marginTop: '16px' }}>
-            {isMac ? '终端程序' : 'Shell'}
-          </div>
-          <Select
-            ariaLabel={isMac ? '终端程序' : 'Shell'}
-            value={prefs.shell}
-            options={shells.map((item) => ({ value: item.k, label: item.n }))}
-            onChange={(next) => {
-              pickProgram('shell', next);
-            }}
-          />
-          <div className="set-label">路径</div>
-          <div className="set-pathrow">
-            <input
-              className="set-input"
-              type="text"
-              value={prefs.shellPath}
-              spellCheck={false}
-              autoComplete="off"
-              onChange={(event) => {
-                setPref('shellPath', event.target.value);
-              }}
-            />
-            <button
-              className="btn"
-              type="button"
-              onClick={() => {
-                void chooseProgram('shell');
-              }}
-            >
-              选择…
-            </button>
-          </div>
-
-          <div className="set-note">
-            这三项分别决定 B 区「打开目录」「打开终端」「用编辑器打开」实际拉起的程序；
-            换选项会自动填该程序的默认路径，也可以手改。
-            {isMac
-              ? 'macOS 上可以填 .app 应用包路径（如 /Applications/Sublime Text.app）或可执行文件路径；留空 = 交给系统默认。'
-              : '%USER% 会在启动时替换成当前用户名，%HOME% 替换成用户主目录。'}
+          <div className="set-tgroup">
+            {(
+              [
+                { kind: 'editor' as const, label: '外部编辑器', action: '「用编辑器打开」', noun: '编辑器' },
+                {
+                  kind: 'filesMgr' as const,
+                  // mac 上没有「资源管理器」这个概念，Finder 是文件管理器（Q-03）
+                  label: isMac ? '外部文件管理器' : '外部资源管理器',
+                  action: '「打开目录」',
+                  noun: isMac ? '文件管理器' : '资源管理器',
+                },
+                {
+                  kind: 'shell' as const,
+                  label: isMac ? '终端程序' : 'Shell',
+                  action: '「打开终端」',
+                  noun: isMac ? '终端' : 'Shell',
+                },
+              ] satisfies { kind: ToolKind; label: string; action: string; noun: string }[]
+            ).map((row) => {
+              const { key, path } = currentOf(row.kind);
+              const custom = isCustomKey(key);
+              const preset = toolList(row.kind).find((option) => option.k === key);
+              return (
+                <ToolRow
+                  key={row.kind}
+                  label={row.label}
+                  action={row.action}
+                  emptyText={`没探到已安装的${row.noun} —— 用「自定义…」指一个`}
+                  options={optionsOf(row.kind)}
+                  value={key}
+                  path={path}
+                  pathPlaceholder={
+                    isMac ? '留空 = 交给系统默认' : '粘贴完整路径，如 D:\\App\\编辑器\\editor.exe'
+                  }
+                  hint={
+                    isMac ? (
+                      <>
+                        粘贴完整路径即可：可以是 <code>.app</code> 应用包（如{' '}
+                        <code>/Applications/Sublime Text.app</code>）或可执行文件；留空 = 交给系统默认。
+                      </>
+                    ) : (
+                      <>
+                        粘贴完整路径即可；<code>%USER%</code> 启动时替换成当前用户名，
+                        <code>%HOME%</code> 替换成用户主目录。
+                      </>
+                    )
+                  }
+                  custom={custom}
+                  gone={preset !== undefined && !toolInstalled(probes, row.kind, preset)}
+                  noneFound={noneFound(row.kind)}
+                  onPick={(next) => {
+                    pickProgram(row.kind, next);
+                  }}
+                  onPath={(next) => {
+                    setPath(row.kind, next);
+                  }}
+                  onBrowse={() => {
+                    void chooseProgram(row.kind);
+                  }}
+                />
+              );
+            })}
           </div>
         </>
       );

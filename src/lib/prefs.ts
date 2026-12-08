@@ -34,7 +34,17 @@
 import { PLATFORM, type Platform } from './platform';
 import { clampRecentLimit, RECENT_LIMIT_DEFAULT } from './recent';
 import { DEFAULT_SORT, SORT_MODES, type SortMode } from './sort';
-import { defaultKeyOf, defaultPathOf, isForeignPath, toolKeys, type ToolKind } from './tools';
+import {
+  CUSTOM_KEY,
+  defaultKeyOf,
+  defaultPathOf,
+  isCustomKey,
+  isForeignPath,
+  isSamePath,
+  isStandardPath,
+  toolKeys,
+  type ToolKind,
+} from './tools';
 
 /**
  * 主题四态：`auto` = 跟随系统。
@@ -323,13 +333,20 @@ function pickNumber(value: unknown, fallback: number, min: number): number {
 /**
  * 校验 / 迁移一类工具（`key` + 对应路径）。
  *
- * 三条规则（顺序不能换）：
- * 1. key 不在**本平台**表里（典型场景：`cmd` / `explorer` 这些 Windows-only key
- *    跟着老 prefs 落到了 mac）→ key 与 path **一起**换成该平台默认项：
+ * 四条规则（顺序不能换）：
+ * 1. key 不在**本平台**表里、也不是 `custom`（典型场景：`cmd` / `explorer` 这些
+ *    Windows-only key 跟着老 prefs 落到了 mac）→ key 与 path **一起**换成该平台默认项：
  *    程序本身都不存在了，旧路径必然也无效；
- * 2. key 合法但 path 是**别平台形态**（`C:\...` / `*.exe`）→ **只**重置 path、保留 key：
+ * 2. path 是**别平台形态**（`C:\...` / `*.exe`）→ **只**重置 path，保留 key：
  *    用户选的程序没错，只是这台机器上它装在别处；
- * 3. 其余（含用户手填的 `/opt/homebrew/bin/code`）原样保留 —— 手改路径是用户资产。
+ * 3. `custom` → 原样保留（路径就是用户资产），只有规则 2 才动它；
+ * 4. key 合法、path 在家 → 收敛成「预设」；path 跑到别处 → **改判 `custom`、路径照旧**。
+ *
+ * 规则 4 是 v1.3 的核心：新规则下「预设」的语义是「这个程序装在该在的地方」，
+ * 用户改不了预设的路径（见设置 → 工具）。所以老 prefs 里「预设 + 非默认路径」
+ * 这个组合必须有个落点 —— 判成 `custom` 能让用户的行为**一点不变**
+ * （还是那个 exe），只是下拉里从「VS Code」变成「自定义」。
+ * 硬按预设走会把路径丢掉（用户会突然发现「用编辑器打开」换了个程序），那条不做。
  */
 function migrateTool(
   kind: ToolKind,
@@ -338,17 +355,25 @@ function migrateTool(
 ): { key: string; path: string } {
   const rawKey = source[kind];
   const rawPath = source[`${kind}Path`];
-  const known = typeof rawKey === 'string' && toolKeys(kind, platform).includes(rawKey);
+  const known =
+    typeof rawKey === 'string' && (isCustomKey(rawKey) || toolKeys(kind, platform).includes(rawKey));
   if (!known) {
     const key = defaultKeyOf(kind, platform);
     return { key, path: defaultPathOf(kind, key, platform) };
   }
   const key = rawKey as string;
-  const path = typeof rawPath === 'string' ? rawPath : defaultPathOf(kind, key, platform);
-  if (isForeignPath(path, platform)) {
-    return { key, path: defaultPathOf(kind, key, platform) };
+  const stored = typeof rawPath === 'string' ? rawPath : defaultPathOf(kind, key, platform);
+  if (isForeignPath(stored, platform)) {
+    // 自定义档没有「默认路径」可回填：清空比塞一个别的平台的路径诚实（前端会提示重选）
+    return { key, path: isCustomKey(key) ? '' : defaultPathOf(kind, key, platform) };
   }
-  return { key, path };
+  if (isCustomKey(key)) {
+    return { key, path: stored };
+  }
+  if (isSamePath(stored, defaultPathOf(kind, key, platform)) || isStandardPath(kind, key, stored, platform)) {
+    return { key, path: stored };
+  }
+  return { key: CUSTOM_KEY, path: stored };
 }
 
 /**

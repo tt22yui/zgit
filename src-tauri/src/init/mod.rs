@@ -98,6 +98,8 @@ pub use system::prefs;
 pub use system::shell;
 /// SSH 认证：可选「指定私钥」注入 `GIT_SSH_COMMAND`（v0.6，解决同类客户端能推、zgit 推不了）。
 pub use system::ssh;
+/// v1.3 设置 → 工具：按候选表探测本机装了哪些预设程序（按 exe 名在 PATH 里兜底）。
+pub use system::tools;
 /// 自动更新：从 GitHub Releases 取新版本 → 同目录落地 → 起替换器换位重启。
 pub use system::update;
 

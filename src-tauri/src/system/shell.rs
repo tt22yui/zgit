@@ -605,7 +605,7 @@ pub fn expand_user(text: &str, username: Option<&str>) -> String {
 ///
 /// Windows 是 `USERNAME`、macOS 是 `USER`；互相兜底一次（某些 CI / 终端会同时设两个），
 /// 全都取不到就返回 `None`，让占位符原样保留。
-fn current_username(platform: Platform) -> Option<String> {
+pub fn current_username(platform: Platform) -> Option<String> {
     let primary = if platform.is_mac() { "USER" } else { "USERNAME" };
     let secondary = if platform.is_mac() { "USERNAME" } else { "USER" };
     std::env::var(primary)

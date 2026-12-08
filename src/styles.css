@@ -3471,6 +3471,44 @@ body.is-pane-resizing { cursor: col-resize; user-select: none; }
   white-space: nowrap;
 }
 /*
+ * 主行文字（v1.3）与它下面的路径副行。
+ *
+ * 为什么文字要单开一层：`text-overflow` 只对块级盒生效，同一个 `.mi-main` 里再放一个
+ * 副行之后，省略号就落不到文字上（两行一起被切）。没有副行的菜单里这一层是纯包装，
+ * 排版与从前逐像素相同。
+ */
+.menu-item .mi-lab {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.menu-item .mi-desc {
+  display: block;
+  margin-top: 1px;
+  font-family: var(--mono);
+  font-size: var(--fs-2xs);
+  color: var(--text-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* 「未找到 · <path>」：这一项在列表里，但这台机器上它不在了 */
+.menu-item .mi-desc.is-warn { color: var(--warn); }
+/*
+ * 菜单里的说明行（v1.3，`MenuItem.note`）：不可点、不参与 ↑↓。
+ *
+ * 长在菜单底部而不是设置页脚底：疑问（「我明明装了啊」）是展开下拉的那一瞬间产生的，
+ * 解释必须出现在同一处。
+ */
+.menu-foot {
+  padding: 7px 10px 3px;
+  margin-top: 2px;
+  font-size: var(--fs-2xs);
+  line-height: 1.6;
+  color: var(--text-3);
+}
+/*
  * 行首色标（v0.1.0，目前只给「移动到分组」）：9px 圆角小方块，颜色 = 分组色。
  *
  * 形状跟着标签连块走（圆角**方**，不是圆点）：标签条那边是一块圆角矩形，菜单里用
@@ -7256,6 +7294,99 @@ body.is-col-resizing { cursor: col-resize; user-select: none; }
   color: var(--text-3);
 }
 .set-hint b { color: var(--text); font-weight: 600; }
+
+/* ==========================================================================
+   设置 → 工具（v1.3）
+
+   三条硬约束（维护者定，改之前先读一遍）：
+   1. 每个下拉末尾有「自定义…」—— 装在非默认位置 / 绿色版的人有出口；
+   2. 除「自定义」以外**不能改路径**：预设的语义就是「用它装在该在的地方」，
+      所以预设态连输入框都不渲染。置灰的框仍然在说「这里能改」，那是另一种谎；
+   3. 下拉只列**本机探测到的**程序（`probe_tools`），没装的不出现。
+
+   版式上三行收进**一张框**（`.set-tgroup`）：原来是三个各带上下边框的竖排块，
+   6 个同高同边的控件等于一堵墙；现在一行一条，分组靠容器而不是靠间距 16px 去猜。
+   ========================================================================== */
+.set-tgroup {
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--bg-sub);
+  overflow: hidden;
+}
+.set-trow { padding: 10px 12px 11px; }
+.set-trow + .set-trow { border-top: 1px solid var(--border); }
+.set-th { display: flex; align-items: center; gap: 10px; min-height: 28px; }
+.set-tt { flex: 1 1 auto; min-width: 0; }
+.set-tn { display: block; font-size: var(--fs-md); font-weight: 600; color: var(--text); }
+/* 第二行：这一项决定哪个动作；没探到程序时换成实话（`.is-warn`） */
+.set-td { display: block; margin-top: 1px; font-size: var(--fs-2xs); color: var(--text-3); }
+.set-td.is-warn { color: var(--warn); }
+/*
+ * 「当前选的预设现在探不到」标（程序被卸载 / 挪走）。
+ *
+ * 跟着 chip 走、不占独立一列：它是这一个值的状态，不是这一行的属性。
+ * 用警示色的描边而不是填色 —— 填色会把 chip 旁边的重点抢走，而这件事只是「提一句」。
+ */
+.set-gone {
+  flex: none;
+  padding: 0 5px;
+  border: 1px solid var(--warn-line);
+  border-radius: 3px;
+  font-size: var(--fs-2xs);
+  line-height: 16px;
+  color: var(--warn);
+  white-space: nowrap;
+}
+
+/* 下拉 chip：不是一个 30px 的整行输入框，而是一枚「当前值」的按钮。
+   尺寸照 `.set-select-btn` 的既有口径（右对齐 + 省略），只把 100% 宽收掉。 */
+.set-chip.set-select-btn {
+  flex: none;
+  width: auto;
+  max-width: 240px;
+  height: 27px;
+  padding: 0 6px 0 9px;
+  gap: 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--bg);
+  color: var(--text);
+  font-size: var(--fs-sm);
+  transition: background var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
+}
+.set-chip.set-select-btn:hover { background: var(--bg-hover); border-color: var(--border-strong); }
+.set-chip.set-select-btn:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.set-chip .set-select-text { gap: 6px; }
+
+/* 自定义档才有的路径行 */
+.set-tedit { display: flex; align-items: center; gap: 8px; margin-top: 8px; }
+.set-tedit .set-input { flex: 1 1 auto; }
+.set-tedit .btn { flex: none; height: 30px; padding: 0 12px; }
+/* 空路径：描边转警示色。**不拦「完成」** —— 后端对空路径就是「交给系统默认」 */
+.set-input.is-empty { border-color: var(--warn-line); }
+/*
+ * 焦点环只加在「自定义」的路径输入框上（`.set-tedit .set-input`）。
+ *
+ * `.set-input:focus` 早就有 `border-color: var(--accent)`，全局再加一层 shadow
+ * 会顺手改掉 Git / SSH 那两个输入框的样子 —— 那两处这轮没让改，不碰。
+ */
+.set-tedit .set-input:focus { box-shadow: 0 0 0 3px var(--accent-weak); }
+.set-thint {
+  margin: 6px 0 0 1px;
+  font-size: var(--fs-2xs);
+  line-height: 1.6;
+  color: var(--text-3);
+}
+.set-thint code {
+  font-family: var(--mono);
+  font-size: var(--fs-2xs);
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 0 3px;
+  color: var(--text-2);
+}
+.set-twarn { margin: 4px 0 0 1px; font-size: var(--fs-2xs); color: var(--warn); }
 
 /* ==========================================================================
    设置 → 账号（v0.3.18 · 账号管理 V1）

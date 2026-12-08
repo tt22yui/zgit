@@ -81,6 +81,23 @@ export interface MenuItem {
    */
   swatchEmpty?: boolean;
   /**
+   * 主行下方的第二行小字（v1.3，等宽）：目前只有设置 → 工具的下拉在用。
+   *
+   * 为什么需要：「只列本机装了的」之后，菜单项只剩一个程序名，用户不知道它到底指向
+   * 哪个 exe；「未找到」档更需要把**原来存的那个路径**亮出来，否则排不出问题。
+   * 传了它，这一行的主行会包一层 `.mi-lab`（文字省略落在那层，否则两行会一起被吃掉）。
+   */
+  desc?: string;
+  /** `desc` 用警示色（`未找到 · <path>`）。 */
+  descWarn?: boolean;
+  /**
+   * 不可点的说明行（v1.3，渲染成 `.menu-foot`，不参与 ↑↓ 导航、不触发 `onPick`）。
+   *
+   * 为什么要一条「菜单里的说明」：下拉被过滤后，用户的第一反应是「我装了啊」。
+   * 这句话必须长在菜单里（而不是设置页底部），因为疑问就在那一瞬间产生。
+   */
+  note?: boolean;
+  /**
    * 行首图标（v0.2.0）。
    *
    * 调用方传一个**已带好 `currentColor`** 的 svg 元素（`Icons.tsx` 里那些都满足）。
@@ -428,10 +445,33 @@ export function FloatingMenu({
         </span>
       );
     };
+    /*
+     * 主行的画法（v1.3）：文字包进 `.mi-lab`，可选的第二行 `.mi-desc` 跟在后面。
+     *
+     * 为什么文字要单独一层：`text-overflow` 只对**块级 / inline-block** 生效，
+     * 一旦同一个盒子里还有第二个 span，省略号就再也落不到文字上（两行会一起被切）。
+     * 没有 `desc` 时这一层是个纯块级包一层 —— 文字、省略、对齐都与从前一致。
+     */
+    const mainCell = (entry: MenuItem): ReactElement => (
+      <span className="mi-main">
+        <span className="mi-lab">{entry.label}</span>
+        {entry.desc === undefined ? null : (
+          <span className={entry.descWarn === true ? 'mi-desc is-warn' : 'mi-desc'}>{entry.desc}</span>
+        )}
+      </span>
+    );
     return list.map((item) => {
       // 分割线要排在 group 判断之前：两者都是「不可点」的行，但渲染的标签不同
       if (item.sep === true) {
         return <div key={item.key} className="menu-sep" role="separator" />;
+      }
+      // 说明行（v1.3）：纯文本、不可点、不进键盘序列（没有 `data-row`）
+      if (item.note === true) {
+        return (
+          <div key={item.key} className="menu-foot">
+            {item.label}
+          </div>
+        );
       }
       if (item.group === true) {
         return (
@@ -461,7 +501,7 @@ export function FloatingMenu({
               title={item.title}
             >
               {iconSlot(item)}
-              <span className="mi-main">{item.label}</span>
+              {mainCell(item)}
             </button>
           );
         }
@@ -486,7 +526,7 @@ export function FloatingMenu({
             }}
           >
             {iconSlot(item)}
-            <span className="mi-main">{item.label}</span>
+            {mainCell(item)}
             <IconSubArrow className="sub-arrow" />
             <div className="sub" role="menu">
               {renderItems(item.children)}
@@ -516,7 +556,7 @@ export function FloatingMenu({
             />
           )}
           {iconSlot(item)}
-          <span className="mi-main">{item.label}</span>
+          {mainCell(item)}
           {item.checked === true ? <IconCheck className="mi-check" /> : null}
         </button>
       );

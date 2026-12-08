@@ -37,6 +37,8 @@ import type {
   StashPopResult,
   SyncOutcome,
   TabsSession,
+  ToolProbeRequest,
+  ToolProbeResult,
   UndoCommitResult,
   UpdateAllReport,
 } from '../lib/types';
@@ -215,6 +217,14 @@ export interface MockGitOptions {
    * 给 `{ unmerged: 2, merged: false }` 就得到「只剩强制删除」那一屏。
    */
   deletePreview?: { unmerged: number; merged: boolean };
+  /**
+   * v1.3：`probe_tools` 的返回（设置 → 工具「只列本机装了的」）。
+   *
+   * 不传时**把所有候选的第一个路径都当作存在** —— 假后端等价于「这台机器什么都装了」，
+   * 既有用例（点「Sublime Text」之类）因此照旧能点到。要测过滤效果就显式给一份，
+   * 只列出想让它「装了」的那几项。
+   */
+  toolProbes?: { kind: string; key: string; path: string }[];
 }
 
 export interface MockGit {
@@ -1173,6 +1183,25 @@ export function installMockGit(options: MockGitOptions = {}): MockGit {
      * 要测「存不进去」用 `failOnce('save_credential', 'GIT_FAILED')`。
      */
     save_credential: () => undefined,
+    /**
+     * v1.3 设置 → 工具：批量探测本机装了哪些预设（只读）。
+     *
+     * 默认按**请求里每个候选表的第一条**作答 —— 假后端等价于「这台机器什么都装了」，
+     * 于是既有用例（点「Sublime Text」之类）照旧点得到。
+     * 要测「只列已装」的过滤效果就传 `toolProbes`：只有列出来的那几项算装了，
+     * 其余一律回 `path: ''`（= 本机没找到，下拉里不出现）。
+     */
+    probe_tools: (args): ToolProbeResult[] => {
+      const asked = (args?.['items'] as ToolProbeRequest[] | undefined) ?? [];
+      const installed = options.toolProbes;
+      return asked.map((item) => {
+        if (installed === undefined) {
+          return { kind: item.kind, key: item.key, path: item.candidates[0] ?? '' };
+        }
+        const hit = installed.find((one) => one.kind === item.kind && one.key === item.key);
+        return { kind: item.kind, key: item.key, path: hit?.path ?? '' };
+      });
+    },
   };
 
   invokeMock.mockImplementation(async (cmd: string, args) => {
