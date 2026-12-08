@@ -66,6 +66,9 @@ afterAll(() => {
  * 与 `(section.acct-sec > .acct-form > label.acct-row > input.acct-pick + .err)`。
  *
  * 只放这三段 —— 别的节点与这三条回归无关，多放只会让「量的是哪一层」变模糊。
+ * 用 `.acct-form` 而不是已经删掉的 `.acct-form-row`（v1.3 删掉「添加凭据」内联表单时
+ * 一起删了那条只给它用的两列栅格）：`.acct-form` 是「从系统凭据导入」面板的容器，
+ * 还在用，`.acct-form .err` 也还是那条空错误行的钩子。
  */
 function mountAccount(): {
   pick: HTMLInputElement;
@@ -86,9 +89,7 @@ function mountAccount(): {
           </section>
           <section class="acct-sec">
             <div class="acct-form">
-              <div class="acct-form-row">
-                <label class="field"><span class="field-k">站点</span><input type="text" /></label>
-              </div>
+              <div class="acct-form-head"><strong>系统凭据库里的记录</strong></div>
               <label class="acct-row"><input class="acct-pick" type="checkbox" /></label>
               <div class="err"></div>
             </div>

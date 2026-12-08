@@ -3,7 +3,7 @@
  * 账号设置（v0.3.18 · 账号管理 V1）的组件契约。
  *
  * 只拦 `invoke`：组件走的是真实的 `ipc.*` → store / toast 链路。
- * 覆盖四条主链：署名草稿保存、添加凭据、测试连接、断开。
+ * 覆盖：署名草稿保存、凭据列表（测试连接 / 断开）、以及两个「把录入交给登录卡」的入口。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
@@ -73,7 +73,7 @@ beforeEach(() => {
   h.creds = [];
   h.hasHelper = true;
   h.localName = null;
-  useAppStore.setState({ repo: null, toasts: [] });
+  useAppStore.setState({ repo: null, toasts: [], overlay: null });
 });
 
 describe('账号 · 署名', () => {
@@ -116,30 +116,47 @@ describe('账号 · 署名', () => {
 });
 
 describe('账号 · 凭据', () => {
-  it('添加凭据：站点 / 用户名 / 令牌交给 save_credential，列表随后出现', async () => {
+  it('添加凭据：改为打开登录卡，本站不再展开任何表单', async () => {
     const user = userEvent.setup();
     render(<AccountSettings />);
     await screen.findByLabelText('姓名');
 
     await user.click(screen.getByRole('button', { name: '添加凭据' }));
-    await user.type(screen.getByLabelText('站点'), 'github.com');
-    await user.type(screen.getByLabelText('用户名'), 'me');
-    await user.type(screen.getByLabelText('访问令牌'), 'ghp_test');
-    await user.click(screen.getByRole('button', { name: '保存凭据' }));
+    // 录入整块搬去了登录卡（站点 / 用户名 / 密码 / 网页授权 / 助手探测都在那张卡上）：
+    // 这里只负责把 overlay 切过去，站点留空由卡片自己填
+    expect(useAppStore.getState().overlay).toEqual({ kind: 'login', host: undefined });
+    // 内联表单已经删掉：站点 / 访问令牌这些输入框在本页一个都不该再有
+    expect(screen.queryByLabelText('站点')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('访问令牌')).not.toBeInTheDocument();
+  });
 
-    await waitFor(() => {
-      expect(lastCall('save_credential')?.args).toEqual({
-        repo: '',
-        protocol: 'https',
-        host: 'github.com',
-        username: 'me',
-        password: 'ghp_test',
-        // 手填的令牌没人验过：不许冒充「已连接」，列表就该写「未验证」
-        verified: false,
-      });
+  it('添加凭据：仓库有远端时把该站点预填进登录卡', async () => {
+    useAppStore.setState({
+      repo: {
+        path: 'D:/repo',
+        name: 'repo',
+        gitVersion: '2.45.0',
+        currentBranch: 'main',
+        detached: false,
+        headHash: 'abc1234',
+        ahead: 0,
+        behind: 0,
+        hasRemote: true,
+        remotes: ['origin'],
+        remoteUrls: { origin: 'https://github.com/a/b.git' },
+        lastFetchAt: null,
+        userConfigured: true,
+        worktreeClean: true,
+        changeCount: 0,
+      },
     });
-    expect(await screen.findByText('github.com')).toBeInTheDocument();
-    expect(screen.getByText('未验证')).toBeInTheDocument();
+    const user = userEvent.setup();
+    render(<AccountSettings />);
+    await screen.findByLabelText('姓名');
+
+    await user.click(screen.getByRole('button', { name: '添加凭据' }));
+    // 用户多半就是推送被拒之后来补凭据，那么首个远端就是要登录的站点；站点栏仍可改
+    expect(useAppStore.getState().overlay).toEqual({ kind: 'login', host: 'github.com' });
   });
 
   it('测试连接：状态从未验证变成已连接', async () => {
@@ -200,7 +217,7 @@ describe('账号 · 凭据', () => {
     expect(screen.getByText(/还没有保存任何凭据/)).toBeInTheDocument();
   });
 
-  it('重新登录：表单预填该站点的 host / 用户名，令牌留空', async () => {
+  it('重新登录：打开登录卡并带上该行的站点 / 用户名', async () => {
     h.creds = [
       {
         protocol: 'https',
@@ -216,18 +233,22 @@ describe('账号 · 凭据', () => {
     await screen.findByText('github.com');
 
     await user.click(screen.getByRole('button', { name: '重新登录' }));
-    expect((screen.getByLabelText('站点') as HTMLInputElement).value).toBe('github.com');
-    expect((screen.getByLabelText('用户名') as HTMLInputElement).value).toBe('me');
-    expect((screen.getByLabelText('访问令牌') as HTMLInputElement).value).toBe('');
+    expect(useAppStore.getState().overlay).toEqual({
+      kind: 'login',
+      host: 'github.com',
+      username: 'me',
+    });
   });
 
-  it('没有凭据助手：显示警告，保存按钮不可用', async () => {
+  it('没有凭据助手：显示警告，入口照旧可达（假成功由登录卡拦住）', async () => {
     h.hasHelper = false;
     render(<AccountSettings />);
     await screen.findByLabelText('姓名');
 
     expect(screen.getByText('这台机器没有配置凭据助手')).toBeInTheDocument();
     await userEvent.setup().click(screen.getByRole('button', { name: '添加凭据' }));
-    expect(screen.getByRole('button', { name: '保存凭据' })).toBeDisabled();
+    // 「没有助手就不给表单、不制造一次假成功」这条判据在登录卡里（probe.hasHelper），
+    // 本页只保证入口不因为缺助手而变成死按钮
+    expect(useAppStore.getState().overlay).toEqual({ kind: 'login', host: undefined });
   });
 });
