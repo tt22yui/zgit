@@ -10637,3 +10637,12 @@ html[data-platform="mac"] .brand-mark {
 
 /* 状态提示（探测中 / 没有助手 / 探测失败）沿用全局 `.modal-note`，只补一个居中的底部间距 */
 .modal-login .modal-note { margin-bottom: 14px; }
+
+/*
+ * 「正在向 GitHub 申请授权码…」这一屏只有一句话（v1.2.5）：让它跟着标题居中。
+ *
+ * 居中是 `justify-content` 不是 `text-align` —— `.modal-note` 是 flex 容器
+ * （给「图标 + 正文」那种用法准备的），单个文本节点在里面的身份是匿名 flex item，
+ * 默认贴着 flex-start；`text-align` 对它没有任何作用，只会让人以为这条规则没生效。
+ */
+.modal-login .lg-wait { justify-content: center; }

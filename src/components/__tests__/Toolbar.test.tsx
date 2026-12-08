@@ -137,12 +137,12 @@ describe('Toolbar · 推送失败走 R-7 弹窗（严禁「已推送」）', () 
   /**
    * v0.3.4：R-11 的主按钮从「复制仓库地址」换成「登录」。
    *
-   * 预期行为变更：原来那两个动作都做不成那件事（应用内没有地方能填令牌），
-   * 现在点「登录」就地展开表单、填完直接重推；第二个动作是「使用网页授权」
-   * （v1.2.x：GitHub / Gitee 打开站点令牌页；认不出的站点退回「打开终端」）。
+   * v1.2.5：那层「需要登录这个站点」的中间屏**整个删掉了** —— 推送因认证失败之后
+   * 直接弹登录卡，不要再让用户先点一次「登录」。本站是 github.com，所以「或」下面
+   * 那颗是 GitHub 按钮（带图标的 device flow 入口），而不是通用的「使用网页授权」。
    * 顺带守一条 store 侧的契约：失败时记下了「等一下要重推哪个仓库」。
    */
-  it('AUTH_REQUIRED → 弹窗给出「登录 / 使用网页授权」两个动作（R-11）', async () => {
+  it('AUTH_REQUIRED → 直接弹登录卡（用户名 / 密码 + GitHub 按钮）（R-11）', async () => {
     mock = installMockGit({ ahead: 1 });
     await openRepo();
     mock.failOnce('push', 'AUTH_REQUIRED', 'fatal: Authentication failed');
@@ -150,16 +150,21 @@ describe('Toolbar · 推送失败走 R-7 弹窗（严禁「已推送」）', () 
     renderSync();
     await userEvent.click(byId('pushBtn'));
 
-    await waitFor(() => {
-      expect(screen.getByText('需要登录这个站点')).toBeInTheDocument();
+    // 工具栏上也有一个 icon-only 的「打开终端」，这里只在弹窗范围内断言
+    const modal = await waitFor(() => {
+      const found = document.querySelector('.modal');
+      expect(found).not.toBeNull();
+      return found as HTMLElement;
     });
-    // 工具栏上也有一个 icon-only 的「打开终端」，这里只在弹窗范围内断言；
-    // github.com 是认得的站点，第二个动作因此是「使用网页授权」
-    const modal = document.querySelector('.modal');
-    expect(modal).not.toBeNull();
-    const inModal = within(modal as HTMLElement);
-    expect(inModal.getByRole('button', { name: '登录' })).toBeInTheDocument();
-    expect(inModal.getByRole('button', { name: '使用网页授权' })).toBeInTheDocument();
+    const inModal = within(modal);
+    // 直接是登录卡：没有中间那屏的标题，也没有那颗多余的「登录」按钮
+    expect(inModal.queryByText('需要登录这个站点')).toBeNull();
+    expect(inModal.getByText('你还未登录')).toBeInTheDocument();
+    expect(inModal.queryByRole('button', { name: '登录' })).toBeNull();
+    // 探测回来后表单就在（不必再点一次什么）
+    expect(await inModal.findByLabelText('用户名')).toBeInTheDocument();
+    expect(inModal.getByLabelText('密码')).toBeInTheDocument();
+    expect(inModal.getByRole('button', { name: '使用 GitHub 登录' })).toBeInTheDocument();
     // 重试记录：登录成功后据此重跑这次推送
     expect(useAppStore.getState().authRetry).toEqual({
       action: 'push',

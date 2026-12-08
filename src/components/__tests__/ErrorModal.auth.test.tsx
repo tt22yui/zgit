@@ -1,15 +1,20 @@
 // @vitest-environment jsdom
 /**
- * v0.3.4 · R-11 闭环：`AUTH_REQUIRED` 弹窗里的内联令牌登录 + SSH 分流 + clone 走同一屏。
+ * R-11 闭环：`AUTH_REQUIRED` 直接进登录卡 + SSH 分流 + clone 走同一屏。
+ *
+ * v1.2.5 起这条错误码**没有中间那一屏**了：以前先给一屏「需要登录这个站点」，
+ * 下面两颗按钮（「登录」/「使用网页授权」），点「登录」才展开表单。现在一挂载就是
+ * 登录卡，用户到这儿的唯一原因（这个站点没登录过）直接变成要做的事。
  *
  * 这一屏要回答用户的三件事，缺一条闭环就断：
- * 1. **在哪儿填令牌** —— 点「登录」展开「用户名 + 密码」，提交调 `save_credential`；
+ * 1. **在哪儿填令牌** —— 用户名 + 密码，提交调 `save_credential`；
  * 2. **填完会怎样** —— 存进系统凭据助手之后重跑刚才失败的那次推送（`retryAfterAuth`）；
- * 3. **令牌存哪去了** —— 按 `probe_credential_helper` 的 `hasGcm` 给出不同的一句话。
+ * 3. **令牌存哪去了** —— 按 `probe_credential_helper` 的结果决定能不能填（没有助手时
+ *    填了也存不进去，那是一次假成功）。
  *
  * 另外两条边界：
- * - `SSH_AUTH_REQUIRED` **不给**令牌表单（在 SSH 远端上填令牌永远没用）；
- * - clone 遇到 `AUTH_REQUIRED` 走同一个弹窗，而不是在克隆框里塞一行红字。
+ * - `SSH_AUTH_REQUIRED` **不给**令牌表单（在 SSH 远端上填令牌永远没用），也不探测助手；
+ * - clone 遇到 `AUTH_REQUIRED` 走同一个登录卡，而不是在克隆框里塞一行红字。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, render, screen, waitFor } from '@testing-library/react';
@@ -67,6 +72,13 @@ function showError(error: AppError): void {
   });
 }
 
+/** 按 Esc（全局快捷键那条不在测试里挂，这里靠组件自己抢的那一层）。 */
+function pressEscape(): void {
+  act(() => {
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  });
+}
+
 describe('hostFromRemoteUrl', () => {
   it('四种远端写法都能取出主机名，取不出时给空串', () => {
     expect(hostFromRemoteUrl('https://github.com/a/b.git')).toBe('github.com');
@@ -100,8 +112,8 @@ describe('protocolFromRemoteUrl', () => {
   });
 });
 
-describe('AUTH_REQUIRED · 内联令牌登录', () => {
-  it('点「登录」展开表单，提交后调 save_credential 并重跑推送', async () => {
+describe('AUTH_REQUIRED · 直接进登录卡', () => {
+  it('一进来就是登录卡，提交后调 save_credential 并重跑推送', async () => {
     // ahead > 0：否则 syncPush 会在「没有需要推送的提交」处提前返回，重试就无从观察
     mock = installMockGit({ ahead: 2 });
     await openRepo();
@@ -110,13 +122,15 @@ describe('AUTH_REQUIRED · 内联令牌登录', () => {
     showError(new AppError('AUTH_REQUIRED', '需要登录这个站点'));
 
     render(<ModalHost />);
-    // 初始只有动作按钮，表单还没出现
-    expect(screen.queryByLabelText('密码')).toBeNull();
-    await userEvent.click(screen.getByRole('button', { name: '登录' }));
+    // 中间那层错误屏整个没了：不再有标题「需要登录这个站点」，也没有那颗「登录」按钮
+    expect(screen.queryByText('需要登录这个站点')).toBeNull();
+    expect(screen.queryByRole('button', { name: '登录' })).toBeNull();
 
     const tokenInput = await screen.findByLabelText('密码');
     expect(tokenInput).toHaveAttribute('type', 'password');
     expect(screen.getByLabelText('用户名')).toBeInTheDocument();
+    // 探测从「点登录」搬到了挂载：卡一出现就得知道这台机器能不能存凭据，而且是探一次
+    expect(mock.count('probe_credential_helper')).toBe(1);
 
     await userEvent.clear(screen.getByLabelText('用户名'));
     await userEvent.type(screen.getByLabelText('用户名'), 'me');
@@ -162,8 +176,7 @@ describe('AUTH_REQUIRED · 内联令牌登录', () => {
     showError(new AppError('AUTH_REQUIRED', '需要登录这个站点'));
 
     render(<ModalHost />);
-    await userEvent.click(screen.getByRole('button', { name: '登录' }));
-    await userEvent.type(screen.getByLabelText('用户名'), 'me');
+    await userEvent.type(await screen.findByLabelText('用户名'), 'me');
     await userEvent.type(await screen.findByLabelText('密码'), 'glpat_x');
     await userEvent.click(screen.getByRole('button', { name: '保存并重试' }));
 
@@ -185,8 +198,7 @@ describe('AUTH_REQUIRED · 内联令牌登录', () => {
     showError(new AppError('AUTH_REQUIRED', '需要登录这个站点'));
 
     render(<ModalHost />);
-    await userEvent.click(screen.getByRole('button', { name: '登录' }));
-    await userEvent.type(screen.getByLabelText('用户名'), 'me');
+    await userEvent.type(await screen.findByLabelText('用户名'), 'me');
     await userEvent.type(await screen.findByLabelText('密码'), 'ghp_token');
     await userEvent.click(screen.getByRole('button', { name: '保存并重试' }));
 
@@ -210,7 +222,6 @@ describe('AUTH_REQUIRED · 内联令牌登录', () => {
     showError(new AppError('AUTH_REQUIRED', '需要登录这个站点'));
 
     render(<ModalHost />);
-    await userEvent.click(screen.getByRole('button', { name: '登录' }));
 
     expect(
       await screen.findByText(
@@ -237,12 +248,11 @@ describe('AUTH_REQUIRED · 内联令牌登录', () => {
   it('探测失败 → 不给令牌表单，给「重新检查」；点它会再探一次并回到表单', async () => {
     mock = installMockGit({});
     await openRepo();
-    // 只失败一次：第一次点「登录」失败，点「重新检查」时恢复
+    // 只失败一次：挂载时那次失败，点「重新检查」时恢复
     mock.failTimes('probe_credential_helper', 1, 'GIT_FAILED');
     showError(new AppError('AUTH_REQUIRED', '需要登录这个站点'));
 
     render(<ModalHost />);
-    await userEvent.click(screen.getByRole('button', { name: '登录' }));
 
     expect(await screen.findByText('没能检查本机的凭据助手（探测失败）。')).toBeInTheDocument();
     // 不知道能不能存，就不该让用户白填一遍
@@ -273,7 +283,6 @@ describe('AUTH_REQUIRED · 内联令牌登录', () => {
     showError(new AppError('AUTH_REQUIRED', '需要登录这个站点'));
 
     render(<ModalHost />);
-    await userEvent.click(screen.getByRole('button', { name: '登录' }));
 
     expect(await screen.findByLabelText('用户名')).toBeInTheDocument();
     expect(screen.getByLabelText('密码')).toBeInTheDocument();
@@ -281,6 +290,8 @@ describe('AUTH_REQUIRED · 内联令牌登录', () => {
     expect(screen.queryByText(/凭据会存进/)).toBeNull();
     expect(screen.queryByText(/将保存到/)).toBeNull();
     expect(screen.queryByText(/在浏览器中创建令牌/)).toBeNull();
+    // 中间屏那句「点「登录」填一下账号密码就能继续」也随它一起没了（那颗按钮已不存在）
+    expect(screen.queryByText(/之前要先登录这个站点/)).toBeNull();
     // 输入框也不再挂占位提示
     expect(screen.getByLabelText('密码')).not.toHaveAttribute('placeholder');
     /*
@@ -304,7 +315,6 @@ describe('AUTH_REQUIRED · 内联令牌登录', () => {
     showError(new AppError('AUTH_REQUIRED', '需要登录这个站点'));
 
     render(<ModalHost />);
-    await userEvent.click(screen.getByRole('button', { name: '登录' }));
 
     const user = await screen.findByLabelText('用户名');
     await userEvent.click(user);
@@ -340,10 +350,41 @@ describe('AUTH_REQUIRED · 内联令牌登录', () => {
     showError(new AppError('AUTH_REQUIRED', '需要登录这个站点'));
 
     render(<ModalHost />);
-    await userEvent.click(screen.getByRole('button', { name: '登录' }));
 
     expect(await screen.findByRole('button', { name: '保存' })).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '保存并重试' })).toBeNull();
+  });
+
+  /**
+   * 「取消」只有一个意思了（v1.2.5）：这次不登录，放弃刚才那个操作。
+   *
+   * 以前它退到那张错误屏上（登录卡是错误屏上面的一层），现在退无可退 —— 中间那层没了。
+   */
+  it('取消 → 关掉整个弹窗，不是退回错误屏', async () => {
+    mock = installMockGit({});
+    await openRepo();
+    showError(new AppError('AUTH_REQUIRED', '需要登录这个站点'));
+
+    render(<ModalHost />);
+    await screen.findByLabelText('密码');
+
+    await userEvent.click(screen.getByRole('button', { name: '取消' }));
+
+    expect(useAppStore.getState().overlay).toBeNull();
+  });
+
+  /** Esc 同样是「关掉这张卡」：全局快捷键那条不在测试里，这里验组件自己抢到的那一层。 */
+  it('Esc → 关掉整个弹窗', async () => {
+    mock = installMockGit({});
+    await openRepo();
+    showError(new AppError('AUTH_REQUIRED', '需要登录这个站点'));
+
+    render(<ModalHost />);
+    await screen.findByLabelText('密码');
+
+    pressEscape();
+
+    expect(useAppStore.getState().overlay).toBeNull();
   });
 });
 
@@ -361,13 +402,13 @@ describe('SSH_AUTH_REQUIRED · 不给令牌表单', () => {
     // 关键判据：SSH 远端上填令牌永远没用，表单不该出现
     expect(screen.queryByRole('button', { name: '登录' })).toBeNull();
     expect(screen.queryByLabelText('密码')).toBeNull();
-    // 探测也不该被触发（只有 HTTP 那条路需要它）
+    // 探测也不该被触发（只有 HTTP 那条路需要它，SSH 走的是公钥）
     expect(mock.count('probe_credential_helper')).toBe(0);
   });
 });
 
 describe('clone 遇 AUTH_REQUIRED · 走统一弹窗', () => {
-  it('不再塞红字，而是弹同一个错误弹窗（带父目录与待克隆地址）', async () => {
+  it('不再塞红字，而是直接弹登录卡（带父目录与待克隆地址）', async () => {
     mock = installMockGit({});
     mock.failOnce('clone_repo', 'AUTH_REQUIRED', 'fatal: could not read Username');
     useAppStore.setState({ overlay: { kind: 'clone' } });
@@ -390,9 +431,10 @@ describe('clone 遇 AUTH_REQUIRED · 走统一弹窗', () => {
       prefill: { url: 'https://github.com/a/hello.git', dir: 'D:/repo' },
     });
 
-    // 同一个 ModalHost 渲染出的是那张熟悉的认证弹窗（标题来自 ERROR_INFO）
+    // 同一个 ModalHost 渲染出的是登录卡（不是那张「需要登录这个站点」的中间屏）
     render(<ModalHost />);
-    expect(await screen.findByText('需要登录这个站点')).toBeInTheDocument();
+    expect(await screen.findByText('你还未登录')).toBeInTheDocument();
+    expect(screen.queryByText('需要登录这个站点')).toBeNull();
     // clone 不自动重试：认证失败不该在用户不知情时再克隆一次
     expect(mock.count('clone_repo')).toBe(1);
   });
@@ -419,8 +461,7 @@ describe('clone 遇 AUTH_REQUIRED · 走统一弹窗', () => {
     await waitFor(() => {
       expect(useAppStore.getState().overlay).toMatchObject({ kind: 'error' });
     });
-    await userEvent.click(screen.getByRole('button', { name: '登录' }));
-    await userEvent.type(screen.getByLabelText('用户名'), 'me');
+    await userEvent.type(await screen.findByLabelText('用户名'), 'me');
     await userEvent.type(await screen.findByLabelText('密码'), 'ghp_token');
 
     // 文案说清点下去会发生什么：直接克隆
@@ -463,8 +504,7 @@ describe('clone 遇 AUTH_REQUIRED · 走统一弹窗', () => {
     });
 
     render(<ModalHost />);
-    await userEvent.click(screen.getByRole('button', { name: '登录' }));
-    await userEvent.type(screen.getByLabelText('用户名'), 'me');
+    await userEvent.type(await screen.findByLabelText('用户名'), 'me');
     await userEvent.type(await screen.findByLabelText('密码'), 'ghp_token');
     await userEvent.click(screen.getByRole('button', { name: '登录并克隆' }));
 
@@ -481,12 +521,13 @@ describe('clone 遇 AUTH_REQUIRED · 走统一弹窗', () => {
 });
 
 /**
- * 文案回归（v1.2.x）：提示语以前一律写「推送需要这一站的凭据」——
- * 克隆失败时说的不是用户刚做的事，标题里的「凭据 / 远端」也是行话。
- * 现在按来源给动词，并且把「填一次就够」说清楚。
+ * 主按钮文案要按来源说话（v1.2.5）。
+ *
+ * 这句话以前是屏幕上的一段提示语（「推送之前要先登录这个站点…」），随中间那层一起删了。
+ * 「这次是克隆还是推送」这层信息没丢 —— 它挪到了按钮上，而按钮本来就是动词发生的地方。
  */
-describe('AUTH_REQUIRED · 提示语按来源说话', () => {
-  it('克隆来源 → 「克隆之前要先登录这个站点」', async () => {
+describe('AUTH_REQUIRED · 主按钮文案按来源说话', () => {
+  it('克隆来源 → 「登录并克隆」', async () => {
     mock = installMockGit({});
     await openRepo();
     act(() => {
@@ -502,21 +543,17 @@ describe('AUTH_REQUIRED · 提示语按来源说话', () => {
     });
 
     render(<ModalHost />);
-    expect(
-      await screen.findByText('克隆之前要先登录这个站点。点「登录」填一下账号密码就能继续。'),
-    ).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: '登录并克隆' })).toBeInTheDocument();
   });
 
-  it('推送来源 → 「推送之前要先登录这个站点」', async () => {
+  it('推送来源 → 「保存并重试」', async () => {
     mock = installMockGit({});
     await openRepo();
     useAppStore.setState({ authRetry: { action: 'push', repo: 'D:/tmp/fake-repo' } });
     showError(new AppError('AUTH_REQUIRED', '需要登录这个站点'));
 
     render(<ModalHost />);
-    expect(
-      await screen.findByText('推送之前要先登录这个站点。点「登录」填一下账号密码就能继续。'),
-    ).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: '保存并重试' })).toBeInTheDocument();
   });
 });
 
@@ -524,11 +561,11 @@ describe('AUTH_REQUIRED · 提示语按来源说话', () => {
  * 「使用网页授权」（v1.2.x）。
  *
  * 真 OAuth 需要注册应用（GitHub 的 device flow 要 client_id、Gitee 的授权码流程要
- * client_secret），开源客户端做不了。这里做的是**能立刻跑通的那半段**：
- * 把人送到站点的令牌页，回来时焦点已经落在密码框，粘上就能继续。
+ * client_secret）：开源客户端做不了。这里做的是**能立刻跑通的那半段**：
+ * GitHub 走 Device Flow（不用手粘），Gitee 把人送到令牌页、回来时焦点已经落在密码框。
  *
  * 两条约束必须守住：
- * 1. 认不出的站点（自建 GitLab 等）不能给一个打开 404 的按钮 —— 退回「打开终端」；
+ * 1. 认不出的站点（自建 GitLab 等）不能给一个打开 404 的按钮；
  * 2. 本机存不住凭据时也不能送人去网页（拿回来没地方放）。
  */
 describe('登录弹窗 · 使用网页授权', () => {
@@ -549,9 +586,8 @@ describe('登录弹窗 · 使用网页授权', () => {
     showError(new AppError('AUTH_REQUIRED', '需要登录这个站点'));
 
     render(<ModalHost />);
-    // 默认假仓库的远端就是 github.com/example/fake-repo
-    expect(screen.queryByRole('button', { name: '打开终端' })).toBeNull();
-    await userEvent.click(screen.getByRole('button', { name: '使用网页授权' }));
+    // 默认假仓库的远端就是 github.com/example/fake-repo：按钮认得出站点，写的是 GitHub
+    await userEvent.click(await screen.findByRole('button', { name: '使用 GitHub 登录' }));
 
     // 打开的是设备授权页，不是令牌创建页
     expect(openExternal).toHaveBeenCalledWith('https://github.com/login/device');
@@ -576,9 +612,9 @@ describe('登录弹窗 · 使用网页授权', () => {
   /**
    * v1.2.x 实机反馈：点「使用网页授权」后画面**先跳到账号密码**再跳到授权码。
    *
-   * 那一跳来自 `startDeviceAuth` 开头的 `openLogin()`（展开表单会顺带跑一次凭据助手探测）。
-   * 现在表单等授权码到手才一起出现，所以这条锁两件事：探测一次都不跑（没展开过表单），
-   * 且授权码面板现身时表单字段不在。
+   * 那一跳来自 `startDeviceAuth` 开头的 `openLogin()`。现在那 1 秒由「正在向 GitHub
+   * 申请授权码…」顶着，账号密码等申请失败才出现 —— 这条锁两件事：申请期间的探测
+   * 只有挂载那一次（不是表单展开带出来的第二次），且授权码面板现身时表单字段不在。
    */
   it('Device Flow 不再先闪一下账号密码表单', async () => {
     mock = installMockGit({ devicePolls: ['pending'] });
@@ -586,11 +622,11 @@ describe('登录弹窗 · 使用网页授权', () => {
     showError(new AppError('AUTH_REQUIRED', '需要登录这个站点'));
 
     render(<ModalHost />);
-    await userEvent.click(screen.getByRole('button', { name: '使用网页授权' }));
+    await userEvent.click(await screen.findByRole('button', { name: '使用 GitHub 登录' }));
 
     expect(await screen.findByLabelText('授权码')).toBeInTheDocument();
-    // 展开表单会触发一次凭据助手探测 —— 一次都不该有
-    expect(mock.count('probe_credential_helper')).toBe(0);
+    // 探测只有挂载那一次；展开表单会再探一次，这里不该有第二次
+    expect(mock.count('probe_credential_helper')).toBe(1);
     expect(screen.queryByLabelText('用户名')).toBeNull();
   });
 
@@ -605,7 +641,7 @@ describe('登录弹窗 · 使用网页授权', () => {
     showError(new AppError('AUTH_REQUIRED', '需要登录这个站点'));
 
     render(<ModalHost />);
-    await userEvent.click(screen.getByRole('button', { name: '使用网页授权' }));
+    await userEvent.click(await screen.findByRole('button', { name: '使用 GitHub 登录' }));
 
     expect(await screen.findByText(/没能自动打开浏览器/)).toBeInTheDocument();
     expect(screen.getByText('https://github.com/login/device')).toBeInTheDocument();
@@ -621,10 +657,27 @@ describe('登录弹窗 · 使用网页授权', () => {
     showError(new AppError('AUTH_REQUIRED', '需要登录这个站点'));
 
     render(<ModalHost />);
-    await userEvent.click(screen.getByRole('button', { name: '使用网页授权' }));
+    await userEvent.click(await screen.findByRole('button', { name: '使用 GitHub 登录' }));
 
     expect(await screen.findByText('这个码过期了，重新获取一个')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '重新获取授权码' })).toBeInTheDocument();
+  });
+
+  /** 授权码面板的「返回」是退回账号密码，不是关弹窗（v1.2.5：已经没有错误屏可退了）。 */
+  it('授权码面板「返回」→ 回到账号密码表单，弹窗不关', async () => {
+    mock = installMockGit({ devicePolls: ['pending'] });
+    await openRepo();
+    showError(new AppError('AUTH_REQUIRED', '需要登录这个站点'));
+
+    render(<ModalHost />);
+    await userEvent.click(await screen.findByRole('button', { name: '使用 GitHub 登录' }));
+    expect(await screen.findByLabelText('授权码')).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: '返回' }));
+
+    expect(await screen.findByLabelText('密码')).toBeInTheDocument();
+    expect(screen.queryByLabelText('授权码')).toBeNull();
+    expect(useAppStore.getState().overlay).toMatchObject({ kind: 'error' });
   });
 
   /** Gitee 没有 device flow（换令牌要 client_secret）：仍然打开令牌页。 */
@@ -643,7 +696,7 @@ describe('登录弹窗 · 使用网页授权', () => {
     });
 
     render(<ModalHost />);
-    await userEvent.click(screen.getByRole('button', { name: '使用网页授权' }));
+    await userEvent.click(await screen.findByRole('button', { name: '使用网页授权' }));
 
     expect(openExternal).toHaveBeenCalledWith('https://gitee.com/profile/personal_access_tokens');
     expect(await screen.findByLabelText('密码')).toBeInTheDocument();
@@ -669,7 +722,7 @@ describe('登录弹窗 · 使用网页授权', () => {
     });
 
     render(<ModalHost />);
-    await userEvent.click(screen.getByRole('button', { name: '使用网页授权' }));
+    await userEvent.click(await screen.findByRole('button', { name: '使用网页授权' }));
     const pwd = await screen.findByLabelText('密码');
 
     act(() => {
@@ -678,7 +731,14 @@ describe('登录弹窗 · 使用网页授权', () => {
     expect(document.activeElement).toBe(pwd);
   });
 
-  it('自建站点（认不出）→ 没有网页授权，退回「打开终端」', async () => {
+  /**
+   * 自建站点（认不出）不再有「打开终端」这个兜底位了（v1.2.5）。
+   *
+   * 那是错误屏 footer 上的事：那颗「使用网页授权」认不出站点时，同一个位置得放一个
+   * 真能用的动作。现在卡片上只有一个「或 GitHub」，认不出就整块不出现，用户手填
+   * 账号密码（自建 GitLab / Gitea 上 GCM 认这个）。
+   */
+  it('自建站点（认不出）→ 没有网页授权那一块，只有账号密码', async () => {
     await openRepo();
     act(() => {
       useAppStore.setState({
@@ -692,21 +752,22 @@ describe('登录弹窗 · 使用网页授权', () => {
     });
 
     render(<ModalHost />);
+
+    expect(await screen.findByLabelText('密码')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '使用网页授权' })).toBeNull();
-    expect(screen.getByRole('button', { name: '打开终端' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '使用 GitHub 登录' })).toBeNull();
   });
 
-  it('本机存不住凭据（没有助手）→ 同样退回「打开终端」', async () => {
+  it('本机存不住凭据（没有助手）→ 那种机器的「网页授权」也不该有', async () => {
     mock = installMockGit({ credentialProbe: { helper: '', hasHelper: false, hasGcm: false } });
     await openRepo();
     showError(new AppError('AUTH_REQUIRED', '需要登录这个站点'));
 
     render(<ModalHost />);
-    await userEvent.click(screen.getByRole('button', { name: '登录' }));
-    // 探测完成后 noHelper 生效：网页授权退场
-    await waitFor(() => {
-      expect(screen.queryByRole('button', { name: '使用网页授权' })).toBeNull();
-    });
+    // 探测完成后 noHelper 生效：网页授权那一块整体不出现
+    await screen.findByText(/这台机器没有配置凭据助手/);
+    expect(screen.queryByRole('button', { name: '使用 GitHub 登录' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '使用网页授权' })).toBeNull();
     expect(screen.getByRole('button', { name: '打开终端' })).toBeInTheDocument();
   });
 });

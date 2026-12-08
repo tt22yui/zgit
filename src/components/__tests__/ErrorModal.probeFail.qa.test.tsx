@@ -9,6 +9,9 @@
  *
  * **现已按 P3-1 修复**（`probeFailed` 独立成状态）：探测失败有自己的界面与「重新检查」出口，
  * 这条用例随之改成锁**修复后的行为**（变红是提醒，不是回归）。
+ *
+ * v1.2.5 起探测从「点登录」挪到了**挂载**（`AUTH_REQUIRED` 一进来就是登录卡，没有那颗按钮了），
+ * 所以下面两条不再点「登录」—— 直接等探测结果。
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, render, screen, waitFor } from '@testing-library/react';
@@ -60,7 +63,6 @@ describe('probe 失败时的降级（P3-1 修复后）', () => {
     });
 
     render(<ModalHost />);
-    await userEvent.click(screen.getByRole('button', { name: '登录' }));
 
     await waitFor(() => {
       expect(mock.count('probe_credential_helper')).toBe(1);
@@ -93,7 +95,6 @@ describe('probe 失败时的降级（P3-1 修复后）', () => {
     });
 
     render(<ModalHost />);
-    await userEvent.click(screen.getByRole('button', { name: '登录' }));
     await screen.findByText('没能检查本机的凭据助手（探测失败）。');
 
     await userEvent.click(screen.getByRole('button', { name: '重新检查' }));

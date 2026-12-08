@@ -38,10 +38,12 @@ type DeviceStatus = 'waiting' | 'saving' | 'expired' | 'denied' | 'error';
  *
  * R-7（`NON_FAST_FORWARD`）：标题「远端有你本地没有的提交，推送被拒绝」，
  * 主按钮「先拉取（--ff-only）」，可展开「查看详细输出」（`.nonff-detail` 渲染 stderr 原文）。
- * R-11（`AUTH_REQUIRED`）：主按钮「登录」就地展开「用户名 + 密码」表单（v0.3.4）——
- * 填完存进系统凭据助手，然后按来源收尾：clone 直接开始克隆，push 重跑刚才失败的那次推送
- * （`store.retryAfterAuth`）。表单里只有两个输入框，不放任何说明文字（v1.2.x）。
- * SSH 的认证失败（`SSH_AUTH_REQUIRED`）不给令牌表单：那边只能换钥匙 / 补公钥。
+ * R-11（`AUTH_REQUIRED`）：**不再有中间那一屏**（v1.2.5）—— 一进来就是登录卡
+ * （「你还未登录」+ 用户名 / 密码），填完存进系统凭据助手，然后按来源收尾：
+ * clone 直接开始克隆，push 重跑刚才失败的那次推送（`store.retryAfterAuth`）。
+ * 表单里只有两个输入框，不放任何说明文字（v1.2.x）。
+ * SSH 的认证失败（`SSH_AUTH_REQUIRED`）不给令牌表单：那边只能换钥匙 / 补公钥，
+ * 仍然走 `ModalShell` 那套桌面弹窗版式。
  *
  * 表单三分支（由 `CredentialProbe` 决定，**不是**由「有没有 GCM」决定能不能存）：
  * - `hasHelper === false`：一个凭据助手都没有 → `approve` 是空操作 → **不渲染表单**，
@@ -74,8 +76,18 @@ export function ErrorModal({
   const authRetry = useAppStore((state) => state.authRetry);
 
   const [showDetail, setShowDetail] = useState(false);
-  /** 登录表单是否展开（只有 `AUTH_REQUIRED` 会用到） */
-  const [loginOpen, setLoginOpen] = useState(false);
+  /**
+   * 登录卡是否展开 —— `AUTH_REQUIRED` **一进来就是 `true`**（v1.2.5）。
+   *
+   * 以前这里是 `false`：先给一屏「需要登录这个站点」，标题下两颗按钮
+   * （「登录」/「使用网页授权」），点「登录」才展开表单。那层中间屏是纯多余的一跳 ——
+   * 用户会走到这张错误码上只有一个原因：这个站点没登录过；而两颗动作里「登录」又必选
+   * （网页授权只是它的另一条路）。让他先点一次，等于在门口又加了一道门。
+   *
+   * 现在 `AUTH_REQUIRED` 直接是登录卡；`loginOpen === false` 只剩**别的错误码**
+   * （`SSH_AUTH_REQUIRED` 等）走 `ModalShell` 那一支。
+   */
+  const [loginOpen, setLoginOpen] = useState(() => error.code === 'AUTH_REQUIRED');
   const [probe, setProbe] = useState<CredentialProbe | null>(null);
   /**
    * 探测本身失败了（IPC 出错），**与 `probe === null`（探测中）分开存**。
@@ -141,23 +153,16 @@ export function ErrorModal({
   const showWebAuth = authPage !== null && !noHelper && !probeFailed;
 
   /**
-   * 提示语按**来源**说话（v1.2.x）。
+   * 提示语只剩码表里的那一句通用说明。
    *
-   * 码表里只有一句通用兜底，而且老文案写死「推送」—— 克隆失败时用户看到「推送需要这一站的
-   * 凭据」，说的压根不是他刚做的事；「凭据 / 远端」也是行话。这里按回程票 / 待重试的动作
-   * 补上准确的动词。
+   * 老版本这里还有一支专给 `AUTH_REQUIRED` 的分支：「克隆 / 推送 / 继续之前要先登录
+   * 这个站点，点「登录」…」—— 那层屏整个删掉之后，它既渲染不出来，「点「登录」」
+   * 也成了假话（屏上已经没有那颗按钮）。
    *
-   * 措辞里**不承诺**「以后不用再填」：这句在「没有凭据助手」的机器上是假话，而那张表单
-   * 恰恰不会渲染（v0.3.4 QA P3-3 的教训：同一屏不能自己打自己）。
+   * 原来靠这句话承载的「这次是克隆还是推送」，改由主按钮文案说
+   * （见 `submitLabel`：`登录并克隆` / `保存并重试` / `保存`）—— 那是动词真正发生的地方。
    */
-  const hintText = ((): string | undefined => {
-    if (error.code !== 'AUTH_REQUIRED') {
-      return info.hint;
-    }
-    /* 只有推送会挂 `authRetry`（拉取失败不记），三档够用：克隆 → 推送 → 继续 */
-    const verb = prefill !== undefined ? '克隆' : authRetry !== null ? '推送' : '继续';
-    return `${verb}之前要先登录这个站点。点「登录」填一下账号密码就能继续。`;
-  })();
+  const hintText = info.hint;
 
   /**
    * 主按钮文案：说清「点下去会发生什么」。
@@ -244,15 +249,41 @@ export function ErrorModal({
       });
   };
 
-  /** 展开登录表单，并顺带问一次「令牌会存到哪」；上次失败过就再试一次。 */
+  /**
+   * 把那层错误屏「顶掉」，回到登录卡（v1.2.5）。
+   *
+   * `AUTH_REQUIRED` 已经是 `loginOpen === true` 的初值，正常流程里根本走不到这儿；
+   * 留着它是为了两条越界的路径不炸：一是 Device Flow 申请失败要退回「账号密码」，
+   * 二是万一将来有别的入口把 loginOpen 关掉了，`ModalShell` 上那颗「登录」还点得回来。
+   */
   const openLogin = (): void => {
     setLoginOpen(true);
     setFormError('');
-    if (probe !== null) {
+  };
+
+  /**
+   * 挂载就探一次「这台机器能不能存凭据」（v1.2.5）。
+   *
+   * 探测原来挂在「点登录」那个动作上（`openLogin` 里），现在登录卡就是这一屏的全部，
+   * 那颗按钮没了 —— 不主动探，屏上会永远停在「正在检查凭据助手…」。
+   *
+   * 其它错误码一次都不探：`SSH_AUTH_REQUIRED` 给的是一份公钥操作清单，跟凭据助手无关，
+   * 探下去只是白跑一次 IPC（用例里也是按 `probe_credential_helper` 的次数断言的）。
+   */
+  const probedRef = useRef(false);
+  useEffect(() => {
+    if (error.code !== 'AUTH_REQUIRED' || probedRef.current) {
       return;
     }
+    probedRef.current = true;
     runProbe();
-  };
+    /*
+     * 依赖留空 + `probedRef` 双保险：目标只是「挂载后跑一次」。
+     * `runProbe` 每次渲染都是新函数（它只读 state 快照），放进依赖会变成循环探测；
+     * `probedRef` 挡住的是 React 严格模式下 effect 故意跑两遍的那种重复。
+     */
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   /**
    * 「使用网页授权」：打开站点的令牌页，同时把表单展开。
@@ -291,14 +322,14 @@ export function ErrorModal({
       return;
     }
     /*
-     * **不要在这里调 `openLogin()`**（v1.2.x 实机踩到）。
+     * **不要在这里展开账号密码表单**（v1.2.x 实机踩到）。
      *
-     * 授权码要等 `github_device_start` 回来，中间是 1 秒上下的网络请求。原来先展开表单
-     * 再申请，用户看到的就是「点了网页授权，画面先跳到用户名 / 密码，再跳到授权码」——
+     * 授权码要等 `github_device_start` 回来，中间是 1 秒上下的网络请求。原来这里先展开
+     * 表单再申请，用户看到的就是「点了网页授权，画面先跳到用户名 / 密码，再跳到授权码」——
      * 一次没必要的闪烁，还让人以为要手填。
      *
-     * 表单只在**申请失败**、退回「打开令牌页手填」时才展开；成功路径等设备码到手，
-     * 与授权码面板一起出现（`loginOpen` 在拿到 info 之后才置 true）。
+     * 现在这 1 秒由 `deviceOpening` 那一屏顶着（「正在向 GitHub 申请授权码…」），
+     * 账号密码只在**申请失败**、退回「打开令牌页手填」时才出现。
      */
     setDeviceOpening(true);
     setBrowserBlocked(null);
@@ -307,14 +338,15 @@ export function ErrorModal({
     try {
       const info = await ipc.githubDeviceStart();
       setDevice(info);
-      // 授权码面板挂在 `loginOpen` 里，拿到码再展开，避免上面那次闪烁
-      setLoginOpen(true);
       // 8 位码要用户手输到网页里：先放进剪贴板，省一次手工选中
       void copyText(info.userCode);
       const opened = await openExternal(info.verificationUri);
       setBrowserBlocked(!opened);
     } catch (e) {
       setDevice(null);
+      // 先收掉「正在申请」那一屏：不然这一帧还是「正在向 GitHub 申请授权码…」，
+      // 失败看起来像卡住（`finally` 也会置 false，但那是之后的事了）
+      setDeviceOpening(false);
       openLogin();
       setFormError(e instanceof AppError ? errorText(e) : String(e));
       if (authPage !== null) {
@@ -442,30 +474,45 @@ export function ErrorModal({
   const userRef = useRef<HTMLInputElement | null>(null);
 
   /**
-   * 关掉登录态、退回错误本身（**不是**关弹窗）。
+   * 取消：**关掉整个弹窗**（v1.2.5）。
    *
-   * 取消 / 返回 / Esc 都走这一条：清掉已经填的内容（凭据没存成时留着它没有意义，
-   * 下次打开还会看见上次的错值），再把焦点交还 —— 被点掉的那颗按钮随面板一起消失，
-   * 不主动收，焦点会掉到 `<body>` 上，键盘用户从此失去位置。
+   * 以前「取消」是退到那张「需要登录这个站点」的错误屏（那时登录卡是它上面的一层）。
+   * 中间那层删掉之后，登录卡就是这一屏唯一的样子，退无可退 —— 取消的意思只能是
+   * 「这次不登录了，放弃刚才那个操作」。顺带清掉已填内容：凭据没存成时留着它没有意义，
+   * 下次打开还会看见上次的错值。
    */
-  const closeLogin = (): void => {
-    setLoginOpen(false);
+  const cancelLogin = (): void => {
     setFormError('');
     setToken('');
-    window.requestAnimationFrame(() => {
-      document.querySelector<HTMLElement>('[data-region="error-modal"] .modal-f .btn')?.focus();
-    });
+    setOverlay(null);
+  };
+
+  /**
+   * 授权码面板的「返回」：退回账号密码表单，**不**关弹窗。
+   *
+   * 这是它跟「取消」唯一还有区别的地方 —— 用户可能只是在等着授权码的时候改了主意，
+   * 想改成手填令牌，那就把设备码整组状态清干净（清掉后轮询 effect 的 `device === null`
+   * 分支会让计时器自然停掉），人还留在卡上。
+   */
+  const backToForm = (): void => {
+    setDevice(null);
+    setDeviceStatus('waiting');
+    setDeviceDetail('');
+    setBrowserBlocked(null);
+    setFormError('');
   };
 
   /*
-   * Esc：退出登录面板，退到错误本身（v1.2.4）。
+   * Esc：关掉整张卡（v1.2.5）。
    *
-   * 全局快捷键（`useShortcuts`）把 Esc 绑在 window 的冒泡阶段，含义是「关掉整个弹窗」。
-   * 登录面板是弹窗里**再往里一层**的状态，直接退到关窗会把「你正在填凭据」这件事整个丢掉，
-   * 用户再进来要从头点一遍。所以在 document 的**捕获阶段**先接住并 `stopPropagation`，
-   * 让全局那条收不到 —— `FloatingMenu` 抢 Esc 用的也是这个办法。
+   * 全局快捷键（`useShortcuts`）已经把 Esc 绑在 window 冒泡阶段、含义就是「关掉弹窗」，
+   * 所以这里**在语义上跟它是一回事**，只是多抢一层：
+   * - 清掉已填内容（全局那条只 `setOverlay(null)`，令牌会留在 state 里）；
+   * - `saving` 时不响应 —— 提交中按钮已经禁用，Esc 却能撤走卡片，是两条自相矛盾的规则。
    *
-   * 提交中不响应：`saving` 时按钮已经禁用，Esc 却能撤走面板，那是两条自相矛盾的规则。
+   * 为什么要留在 document 的**捕获阶段**：`stopPropagation` 掉，免得全局那条再关一次
+   * （两次关窗不会出错，但会让「saving 不响应」这条规则在这里失效）。
+   * `FloatingMenu` 抢 Esc 用的也是这个办法。
    */
   useEffect(() => {
     if (!loginOpen) {
@@ -477,29 +524,30 @@ export function ErrorModal({
       }
       event.preventDefault();
       event.stopPropagation();
-      closeLogin();
+      cancelLogin();
     };
     document.addEventListener('keydown', onKey, true);
     return () => {
       document.removeEventListener('keydown', onKey, true);
     };
-    // closeLogin 每次渲染都是新的，但它只读 state 快照；依赖只认「面板开着没」「提交中没」
+    // cancelLogin 每次渲染都是新的，但它只读 state 快照；依赖只认「卡片开着没」「提交中没」
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loginOpen, saving]);
 
   /*
-   * 面板一出现就把焦点放到第一个输入框。
+   * 卡片一出现（或从授权码面板退回来）就把焦点放到第一个输入框。
    *
    * 依赖里带 `probe` 是必需的：探测还没回来时表单**根本没渲染**（那时屏上是「正在检查凭据助手…」），
    * 首帧拿到的 ref 是 null；等探测回来、表单真正出现，才有东西可以聚焦。
+   * `deviceOpening` 也要排除：那 1 秒屏上是「正在向 GitHub 申请授权码…」，表单还没出来。
    * 授权码面板（`device !== null`）不抢焦点：那串码已经在剪贴板里，用户要看的是网页那头。
    */
   useEffect(() => {
-    if (!loginOpen || device !== null) {
+    if (!loginOpen || device !== null || deviceOpening) {
       return;
     }
     (userRef.current ?? passwordRef.current)?.focus();
-  }, [loginOpen, device, probe]);
+  }, [loginOpen, device, deviceOpening, probe]);
 
   /**
    * 粘贴时把前后的空白删掉（v1.2.x）。
@@ -627,7 +675,7 @@ export function ErrorModal({
   const actions: ErrorAction[] = info.actions;
 
   /*
-   * 登录面板（v1.2.4 改版）：**不套 `ModalShell`**。
+   * 登录卡（v1.2.4 改版，v1.2.5 起是 `AUTH_REQUIRED` 的**唯一**形态）：**不套 `ModalShell`**。
    *
    * 版式语言跟另外 16 个弹窗是相反的 —— 那边是桌面弹窗（标题左对齐 / 正文左对齐 /
    * 按钮右对齐），这边是登录页（单列全居中 / 表单满宽 / 主按钮满宽，照 github.com/login）。
@@ -636,8 +684,8 @@ export function ErrorModal({
    * 铺陈见 `styles.css` 末尾的「登录弹窗」段；这里只借宿主的遮罩与退场动画
    * （`ModalHost` 的 `.modal-host` 包在外面，跟其它弹窗一样）。
    *
-   * `data-region="error-modal"` 留在根上：用例按它定位整张弹窗，登录态只是同一个弹窗的
-   * 另一种形态，不该换一个新钩子。
+   * `data-region="error-modal"` 留在根上：用例按它定位整张弹窗，登录态是同一个弹窗的
+   * 一种形态，不该换一个新钩子。
    */
   if (loginOpen) {
     const dev = device;
@@ -779,10 +827,28 @@ export function ErrorModal({
                   重新获取授权码
                 </button>
               ) : null}
-              <button className="lg-btn link" type="button" onClick={closeLogin}>
+              <button className="lg-btn link" type="button" onClick={backToForm}>
                 返回
               </button>
             </div>
+          ) : deviceOpening ? (
+            /* ---------- 正在向 GitHub 申请授权码（那 1 秒） ----------
+             *
+             * 这一屏原来挂在 `ModalShell` 的正文里，登录卡上看不见 —— 中间那层删掉后
+             * 就露出来了：点 GitHub 按钮到设备码到手之间是 1 秒上下的网络请求，
+             * 没有这一行，用户看到的就是「点了没反应」。
+             *
+             * 而且**必须挡住账号密码表单**（不能靠它顶着）：那正是 v1.2.x 修掉的
+             * 「先闪一下表单再跳到授权码」。所以这一支排在 `probeFailed` 之前。
+             */
+            <>
+              <div className="modal-note is-dim lg-wait" data-region="auth-device-opening">
+                正在向 GitHub 申请授权码…
+              </div>
+              <button className="lg-btn link" type="button" onClick={cancelLogin}>
+                取消
+              </button>
+            </>
           ) : probeFailed ? (
             /* ---------- 探测失败：给两条出路，绝不留在「正在检查」上 ---------- */
             <>
@@ -808,7 +874,7 @@ export function ErrorModal({
               >
                 打开终端
               </button>
-              <button className="lg-btn link" type="button" onClick={closeLogin}>
+              <button className="lg-btn link" type="button" onClick={cancelLogin}>
                 取消
               </button>
             </>
@@ -816,7 +882,7 @@ export function ErrorModal({
             /* ---------- 探测中：这一屏只有一句话，不该给任何能点的东西 ---------- */
             <>
               <div className="modal-note is-dim">正在检查凭据助手…</div>
-              <button className="lg-btn link" type="button" onClick={closeLogin}>
+              <button className="lg-btn link" type="button" onClick={cancelLogin}>
                 取消
               </button>
             </>
@@ -838,7 +904,7 @@ export function ErrorModal({
               >
                 打开终端
               </button>
-              <button className="lg-btn link" type="button" onClick={closeLogin}>
+              <button className="lg-btn link" type="button" onClick={cancelLogin}>
                 取消
               </button>
             </>
@@ -927,7 +993,12 @@ export function ErrorModal({
                 </>
               ) : null}
 
-              <button className="lg-btn link" type="button" disabled={saving} onClick={closeLogin}>
+              <button
+                className="lg-btn link"
+                type="button"
+                disabled={saving}
+                onClick={cancelLogin}
+              >
                 取消
               </button>
             </>
@@ -997,17 +1068,12 @@ export function ErrorModal({
         </>
       }
     >
-      {hintText === undefined ? null : <div className="modal-note">{hintText}</div>}
       {/*
-        GitHub Device Flow 申请授权码的那 1 秒：这里必须有一句「在做什么」。
-        早先的版本是先展开账号密码表单顶着，用户看到的是「画面跳到账号密码又跳走」
-        （v1.2.x 实机反馈）；现在只留这一行状态，表单等授权码到手才一起出现。
+        `AUTH_REQUIRED` 走不到这里了（一挂载就是登录卡），所以这张桌面弹窗现在只服务
+        别的错误码。原来这里还挂着 Device Flow 的「正在向 GitHub 申请授权码…」——
+        那句话已经搬进登录卡，否则点 GitHub 按钮后的那 1 秒在这条支路之外没人看得见。
       */}
-      {deviceOpening ? (
-        <div className="modal-note is-dim" data-region="auth-device-opening">
-          正在向 GitHub 申请授权码…
-        </div>
-      ) : null}
+      {hintText === undefined ? null : <div className="modal-note">{hintText}</div>}
       {error.message !== '' && error.message !== info.title ? (
         <div className="modal-note is-dim">{error.message}</div>
       ) : null}
