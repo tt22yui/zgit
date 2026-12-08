@@ -16,7 +16,7 @@ import { openExternal } from '../../lib/external';
 import { PLATFORM } from '../../lib/platform';
 import type { CredentialProbe, DeviceCodeInfo, DevicePollInfo } from '../../lib/types';
 import { useAppStore, type ClonePrefill } from '../../store';
-import { IconWarn } from '../Icons';
+import { IconAppTile, IconCopy, IconGitHub, IconWarn } from '../Icons';
 import { ModalShell } from './shell';
 import { hostFromRemoteUrl, protocolFromRemoteUrl } from './remoteUrl';
 
@@ -438,6 +438,69 @@ export function ErrorModal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [device, deviceStatus]);
 
+  /** 用户名输入框：登录面板展开时把焦点放进去，省得用户再点一次 */
+  const userRef = useRef<HTMLInputElement | null>(null);
+
+  /**
+   * 关掉登录态、退回错误本身（**不是**关弹窗）。
+   *
+   * 取消 / 返回 / Esc 都走这一条：清掉已经填的内容（凭据没存成时留着它没有意义，
+   * 下次打开还会看见上次的错值），再把焦点交还 —— 被点掉的那颗按钮随面板一起消失，
+   * 不主动收，焦点会掉到 `<body>` 上，键盘用户从此失去位置。
+   */
+  const closeLogin = (): void => {
+    setLoginOpen(false);
+    setFormError('');
+    setToken('');
+    window.requestAnimationFrame(() => {
+      document.querySelector<HTMLElement>('[data-region="error-modal"] .modal-f .btn')?.focus();
+    });
+  };
+
+  /*
+   * Esc：退出登录面板，退到错误本身（v1.2.4）。
+   *
+   * 全局快捷键（`useShortcuts`）把 Esc 绑在 window 的冒泡阶段，含义是「关掉整个弹窗」。
+   * 登录面板是弹窗里**再往里一层**的状态，直接退到关窗会把「你正在填凭据」这件事整个丢掉，
+   * 用户再进来要从头点一遍。所以在 document 的**捕获阶段**先接住并 `stopPropagation`，
+   * 让全局那条收不到 —— `FloatingMenu` 抢 Esc 用的也是这个办法。
+   *
+   * 提交中不响应：`saving` 时按钮已经禁用，Esc 却能撤走面板，那是两条自相矛盾的规则。
+   */
+  useEffect(() => {
+    if (!loginOpen) {
+      return;
+    }
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key !== 'Escape' || saving) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      closeLogin();
+    };
+    document.addEventListener('keydown', onKey, true);
+    return () => {
+      document.removeEventListener('keydown', onKey, true);
+    };
+    // closeLogin 每次渲染都是新的，但它只读 state 快照；依赖只认「面板开着没」「提交中没」
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loginOpen, saving]);
+
+  /*
+   * 面板一出现就把焦点放到第一个输入框。
+   *
+   * 依赖里带 `probe` 是必需的：探测还没回来时表单**根本没渲染**（那时屏上是「正在检查凭据助手…」），
+   * 首帧拿到的 ref 是 null；等探测回来、表单真正出现，才有东西可以聚焦。
+   * 授权码面板（`device !== null`）不抢焦点：那串码已经在剪贴板里，用户要看的是网页那头。
+   */
+  useEffect(() => {
+    if (!loginOpen || device !== null) {
+      return;
+    }
+    (userRef.current ?? passwordRef.current)?.focus();
+  }, [loginOpen, device, probe]);
+
   /**
    * 粘贴时把前后的空白删掉（v1.2.x）。
    *
@@ -563,166 +626,72 @@ export function ErrorModal({
 
   const actions: ErrorAction[] = info.actions;
 
-  return (
-    <ModalShell
-      region="error-modal"
-      title={info.title}
-      sub={context}
-      footer={
-        loginOpen ? (
-          <>
-            <button
-              className="btn"
-              type="button"
-              disabled={saving}
-              onClick={() => {
-                setLoginOpen(false);
-                setFormError('');
-                setToken('');
-              }}
-            >
-              取消
-            </button>
-            {device === null ? (
-              probeFailed ? (
-                /*
-                 * 探测失败（P3-1）：给两条出路，绝不留在「正在检查」上。
-                 * 「重新检查」重跑 `probeCredentialHelper`；「打开终端」是任何凭据问题的保底。
-                 */
-                <>
-                  <button
-                    className="btn"
-                    type="button"
-                    onClick={() => {
-                      openTerminal();
-                    }}
-                  >
-                    打开终端
-                  </button>
-                  <button
-                    className="btn primary"
-                    type="button"
-                    onClick={() => {
-                      runProbe();
-                    }}
-                  >
-                    重新检查
-                  </button>
-                </>
-              ) : noHelper ? (
-                <button
-                  className="btn primary"
-                  type="button"
-                  onClick={() => {
-                    openTerminal();
-                  }}
-                >
-                  打开终端
-                </button>
-              ) : (
-                <button
-                  className="btn primary"
-                  type="button"
-                  // 探测还没回来时先别让人提交：否则可能是「无助手机器上的假成功」
-                  disabled={saving || probe === null}
-                  onClick={() => {
-                    void submitLogin();
-                  }}
-                >
-                  {saving ? '保存中…' : submitLabel}
-                </button>
-              )
-            ) : null}
-          </>
-        ) : (
-          <>
-            <button
-              className="btn"
-              type="button"
-              onClick={() => {
-                setOverlay(null);
-              }}
-            >
-              关闭
-            </button>
-            {actions.map((action) => {
-              /*
-               * 「使用网页授权」只在认得的站点、且这台机器存得住凭据时才成立；
-               * 其余情况退回「打开终端」—— 同一个位置，永远有一个真的能用的动作。
-               */
-              if (action.kind === 'web-authorize') {
-                return showWebAuth ? (
-                  <button
-                    key="web-authorize"
-                    className="btn"
-                    type="button"
-                    onClick={() => {
-                      startWebAuth();
-                    }}
-                  >
-                    {action.label}
-                  </button>
-                ) : (
-                  <button
-                    key="web-authorize-fallback"
-                    className="btn"
-                    type="button"
-                    onClick={openTerminal}
-                  >
-                    打开终端
-                  </button>
-                );
-              }
-              return (
-                <button
-                  key={`${action.kind}-${action.label}`}
-                  className={`btn ${action.primary === true ? 'primary' : ''}`}
-                  type="button"
-                  onClick={() => {
-                    runAction(action);
-                  }}
-                >
-                  {action.label}
-                </button>
-              );
-            })}
-          </>
-        )
-      }
-    >
-      {hintText === undefined ? null : <div className="modal-note">{hintText}</div>}
-      {/*
-        GitHub Device Flow 申请授权码的那 1 秒：这里必须有一句「在做什么」。
-        早先的版本是先展开账号密码表单顶着，用户看到的是「画面跳到账号密码又跳走」
-        （v1.2.x 实机反馈）；现在只留这一行状态，表单等授权码到手才一起出现。
-      */}
-      {deviceOpening ? (
-        <div className="modal-note is-dim" data-region="auth-device-opening">
-          正在向 GitHub 申请授权码…
+  /*
+   * 登录面板（v1.2.4 改版）：**不套 `ModalShell`**。
+   *
+   * 版式语言跟另外 16 个弹窗是相反的 —— 那边是桌面弹窗（标题左对齐 / 正文左对齐 /
+   * 按钮右对齐），这边是登录页（单列全居中 / 表单满宽 / 主按钮满宽，照 github.com/login）。
+   * 两套栅格叠在同一张卡上会互相拆台：v1.2.3 试过「缩窄的表单 + 右对齐的按钮」，
+   * 结果是右边空出一截、视觉重心又被两个小按钮拽到右下角，两边都不靠。
+   * 铺陈见 `styles.css` 末尾的「登录弹窗」段；这里只借宿主的遮罩与退场动画
+   * （`ModalHost` 的 `.modal-host` 包在外面，跟其它弹窗一样）。
+   *
+   * `data-region="error-modal"` 留在根上：用例按它定位整张弹窗，登录态只是同一个弹窗的
+   * 另一种形态，不该换一个新钩子。
+   */
+  if (loginOpen) {
+    const dev = device;
+    return (
+      <div
+        className="modal modal-login"
+        data-region="error-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="login-ttl"
+      >
+        <div className="lg-brand" aria-hidden="true">
+          <IconAppTile />
         </div>
-      ) : null}
-      {error.message !== '' && error.message !== info.title ? (
-        <div className="modal-note is-dim">{error.message}</div>
-      ) : null}
-      {showDetail ? (
-        detail === '' ? (
-          <div className="modal-note is-dim">git 没有输出更多信息。</div>
-        ) : (
-          <pre className="nonff-detail">{detail}</pre>
-        )
-      ) : null}
-      {loginOpen ? (
-        /*
-         * 内联登录表单（v0.3.4）。只出现在 `AUTH_REQUIRED` 上。
-         *
-         * 三分支由 `CredentialProbe` 决定（见函数头注释）：没有助手时**连输入框都不给**，
-         * 因为 `git credential approve` 在没有助手时是空操作 —— 让用户填一遍再「成功」
-         * 只是把 401 推迟到下一次重试。复用 `.field` / `.err` 已有样式，不新增 CSS。
-         */
+        <div className="lg-ttl" id="login-ttl">
+          {dev === null ? '你还未登录' : '请复制后粘贴到 GitHub'}
+        </div>
+
         <div data-region="auth-login">
-          {device !== null ? (
-            /* GitHub Device Flow：显示 8 位码 + 等待状态。用户只需要在网页里点一次 Authorize。 */
+          {dev !== null ? (
+            /* ---------- 授权码（GitHub Device Flow） ---------- */
             <div data-region="auth-device">
+              <div className="lg-code-row">
+                <input
+                  className="lg-code"
+                  type="text"
+                  value={dev.userCode}
+                  readOnly
+                  aria-label="授权码"
+                  spellCheck={false}
+                  onFocus={(event) => {
+                    // 只读框：点一下全选，方便手动再复制一次
+                    event.currentTarget.select();
+                  }}
+                />
+                <button
+                  className="lg-copy"
+                  type="button"
+                  aria-label="复制授权码"
+                  title="复制授权码"
+                  onClick={() => {
+                    void copyText(dev.userCode).then((ok) => {
+                      pushToast(
+                        ok ? 'ok' : 'warn',
+                        ok ? '授权码已复制' : '复制失败，请手动选中这串码',
+                        dev.userCode,
+                      );
+                    });
+                  }}
+                >
+                  <IconCopy />
+                </button>
+              </div>
+
               {browserBlocked === null ? (
                 <div className="modal-note is-dim" data-region="auth-device-opening-browser">
                   正在打开浏览器…
@@ -737,19 +706,20 @@ export function ErrorModal({
                   <div className="modal-note" data-region="auth-device-blocked">
                     <IconWarn />
                     <span className="modal-note-body">
-                      没能自动打开浏览器。手动打开 <code>{device.verificationUri}</code>，输入下面这串码再点 Authorize。
+                      没能自动打开浏览器。手动打开 <code>{dev.verificationUri}</code>
+                      ，输入上面这串码再点 Authorize。
                     </span>
                   </div>
-                  <div className="modal-note-actions">
+                  <div className="lg-row">
                     <button
-                      className="btn"
+                      className="lg-btn"
                       type="button"
                       onClick={() => {
-                        void copyText(device.verificationUri).then((ok) => {
+                        void copyText(dev.verificationUri).then((ok) => {
                           pushToast(
                             ok ? 'ok' : 'warn',
                             ok ? '授权页地址已复制' : '复制失败，请手动选中地址',
-                            device.verificationUri,
+                            dev.verificationUri,
                           );
                         });
                       }}
@@ -757,10 +727,10 @@ export function ErrorModal({
                       复制链接
                     </button>
                     <button
-                      className="btn"
+                      className="lg-btn"
                       type="button"
                       onClick={() => {
-                        void openExternal(device.verificationUri).then((opened) => {
+                        void openExternal(dev.verificationUri).then((opened) => {
                           setBrowserBlocked(!opened);
                           if (!opened) {
                             pushToast('warn', '还是没能打开浏览器', '手动打开上面的地址');
@@ -773,39 +743,34 @@ export function ErrorModal({
                   </div>
                 </>
               ) : (
-                <div className="modal-note">
-                  浏览器已打开。在网页里输入下面这串码，再点 Authorize：
-                </div>
+                /*
+                 * 打开成功时**不说话**。
+                 *
+                 * 旧版这里挂着一行「浏览器已打开，在网页里输入下面这串码」—— 但浏览器
+                 * 已经在最前面了，用户看得见；这一行只是把「正在打开浏览器…」换成另一句
+                 * 灰字，白占一行高度。标题已经说了「请复制后粘贴到 GitHub」，
+                 * 下面那行状态说了「等待你在网页上确认」，中间不需要第三句话。
+                 * 真正需要说话的是**没打开**（上面那支），那时地址得摆到屏幕上。
+                 */
+                null
               )}
-              <label className="field">
-                <span className="field-k">授权码（已复制）</span>
-                <input
-                  type="text"
-                  value={device.userCode}
-                  readOnly
-                  aria-label="授权码"
-                  spellCheck={false}
-                  onFocus={(event) => {
-                    // 只读框：点一下就全选，方便手动再复制一次
-                    event.currentTarget.select();
-                  }}
-                />
-              </label>
+
               <div
                 className={`modal-note${deviceStatus === 'waiting' ? ' is-dim' : ''}`}
                 data-region="auth-device-status"
               >
                 {deviceStatus === 'waiting'
-                  ? `等待你在网页上确认…（${Math.max(1, Math.round(device.expiresIn / 60))} 分钟内有效）`
+                  ? `等待你在网页上确认…（${Math.max(1, Math.round(dev.expiresIn / 60))} 分钟内有效）`
                   : deviceStatus === 'saving'
                     ? '授权成功，正在保存凭据…'
                     : deviceDetail}
               </div>
+
               {deviceStatus === 'expired' ||
               deviceStatus === 'denied' ||
               deviceStatus === 'error' ? (
                 <button
-                  className="btn"
+                  className="lg-btn primary"
                   type="button"
                   onClick={() => {
                     void startDeviceAuth();
@@ -814,28 +779,76 @@ export function ErrorModal({
                   重新获取授权码
                 </button>
               ) : null}
+              <button className="lg-btn link" type="button" onClick={closeLogin}>
+                返回
+              </button>
             </div>
           ) : probeFailed ? (
-            <div className="modal-note" data-region="auth-probe-failed">
-              <IconWarn />
-              <span className="modal-note-body">
-                没能检查本机的凭据助手（探测失败）。
-              </span>
-            </div>
-          ) : probe === null ? (
-            <div className="modal-note is-dim">正在检查凭据助手…</div>
-          ) : noHelper ? (
-            <div className="modal-note" data-region="auth-no-helper">
-              <IconWarn />
-              <span className="modal-note-body">
-                这台机器没有配置凭据助手，无法保存凭据。请安装 Git Credential Manager，或改用 SSH。
-              </span>
-            </div>
-          ) : (
+            /* ---------- 探测失败：给两条出路，绝不留在「正在检查」上 ---------- */
             <>
-              <label className="field">
-                <span className="field-k">用户名</span>
+              <div className="modal-note" data-region="auth-probe-failed">
+                <IconWarn />
+                <span className="modal-note-body">没能检查本机的凭据助手（探测失败）。</span>
+              </div>
+              <button
+                className="lg-btn primary"
+                type="button"
+                onClick={() => {
+                  runProbe();
+                }}
+              >
+                重新检查
+              </button>
+              <button
+                className="lg-btn"
+                type="button"
+                onClick={() => {
+                  openTerminal();
+                }}
+              >
+                打开终端
+              </button>
+              <button className="lg-btn link" type="button" onClick={closeLogin}>
+                取消
+              </button>
+            </>
+          ) : probe === null ? (
+            /* ---------- 探测中：这一屏只有一句话，不该给任何能点的东西 ---------- */
+            <>
+              <div className="modal-note is-dim">正在检查凭据助手…</div>
+              <button className="lg-btn link" type="button" onClick={closeLogin}>
+                取消
+              </button>
+            </>
+          ) : noHelper ? (
+            /* ---------- 没有凭据助手：`git credential approve` 是空操作，别让人白填 ---------- */
+            <>
+              <div className="modal-note" data-region="auth-no-helper">
+                <IconWarn />
+                <span className="modal-note-body">
+                  这台机器没有配置凭据助手，无法保存凭据。请安装 Git Credential Manager，或改用 SSH。
+                </span>
+              </div>
+              <button
+                className="lg-btn primary"
+                type="button"
+                onClick={() => {
+                  openTerminal();
+                }}
+              >
+                打开终端
+              </button>
+              <button className="lg-btn link" type="button" onClick={closeLogin}>
+                取消
+              </button>
+            </>
+          ) : (
+            /* ---------- 账号密码（正路） ---------- */
+            <>
+              <label className="lg-field">
+                <span className="lg-field-k">用户名</span>
                 <input
+                  ref={userRef}
                   type="text"
                   value={username}
                   autoComplete="off"
@@ -850,8 +863,8 @@ export function ErrorModal({
                   }}
                 />
               </label>
-              <label className="field">
-                <span className="field-k">密码</span>
+              <label className="lg-field">
+                <span className="lg-field-k">密码</span>
                 <input
                   ref={passwordRef}
                   type="password"
@@ -874,11 +887,136 @@ export function ErrorModal({
                   }}
                 />
               </label>
-              {/* 只留错误：校验失败必须说清楚，其余说明文字一律不进这张表单 */}
-              <div className="err">{formError}</div>
+              {/*
+                只留错误：校验失败必须说清楚，其余说明文字一律不进这张表单（v1.2.x）。
+
+                `err` 是改版前的类名，一并留着当定位钩子（旧用例按它找这一行）；
+                真正生效的样式是 `.lg-err`，而 `.modal-b .err` 那条规则在这里不匹配
+                （这张卡没有 `.modal-b`），不会叠加 min-height。
+              */}
+              <div className="lg-err err" role="alert">
+                {formError}
+              </div>
+
+              <button
+                className="lg-btn primary"
+                type="button"
+                // 探测还没回来时先别让人提交：否则可能是「无助手机器上的假成功」
+                disabled={saving || probe === null}
+                onClick={() => {
+                  void submitLogin();
+                }}
+              >
+                {saving ? '保存中…' : submitLabel}
+              </button>
+
+              {showWebAuth ? (
+                <>
+                  <div className="lg-or">或</div>
+                  <button
+                    className="lg-btn"
+                    type="button"
+                    disabled={saving}
+                    onClick={() => {
+                      startWebAuth();
+                    }}
+                  >
+                    <IconGitHub />
+                    {host === 'github.com' ? '使用 GitHub 登录' : '使用网页授权'}
+                  </button>
+                </>
+              ) : null}
+
+              <button className="lg-btn link" type="button" disabled={saving} onClick={closeLogin}>
+                取消
+              </button>
             </>
           )}
         </div>
+      </div>
+    );
+  }
+
+  return (
+    <ModalShell
+      region="error-modal"
+      title={info.title}
+      sub={context}
+      footer={
+        <>
+          <button
+            className="btn"
+            type="button"
+            onClick={() => {
+              setOverlay(null);
+            }}
+          >
+            关闭
+          </button>
+          {actions.map((action) => {
+            /*
+             * 「使用网页授权」只在认得的站点、且这台机器存得住凭据时才成立；
+             * 其余情况退回「打开终端」—— 同一个位置，永远有一个真的能用的动作。
+             */
+            if (action.kind === 'web-authorize') {
+              return showWebAuth ? (
+                <button
+                  key="web-authorize"
+                  className="btn"
+                  type="button"
+                  onClick={() => {
+                    startWebAuth();
+                  }}
+                >
+                  {action.label}
+                </button>
+              ) : (
+                <button
+                  key="web-authorize-fallback"
+                  className="btn"
+                  type="button"
+                  onClick={openTerminal}
+                >
+                  打开终端
+                </button>
+              );
+            }
+            return (
+              <button
+                key={`${action.kind}-${action.label}`}
+                className={`btn ${action.primary === true ? 'primary' : ''}`}
+                type="button"
+                onClick={() => {
+                  runAction(action);
+                }}
+              >
+                {action.label}
+              </button>
+            );
+          })}
+        </>
+      }
+    >
+      {hintText === undefined ? null : <div className="modal-note">{hintText}</div>}
+      {/*
+        GitHub Device Flow 申请授权码的那 1 秒：这里必须有一句「在做什么」。
+        早先的版本是先展开账号密码表单顶着，用户看到的是「画面跳到账号密码又跳走」
+        （v1.2.x 实机反馈）；现在只留这一行状态，表单等授权码到手才一起出现。
+      */}
+      {deviceOpening ? (
+        <div className="modal-note is-dim" data-region="auth-device-opening">
+          正在向 GitHub 申请授权码…
+        </div>
+      ) : null}
+      {error.message !== '' && error.message !== info.title ? (
+        <div className="modal-note is-dim">{error.message}</div>
+      ) : null}
+      {showDetail ? (
+        detail === '' ? (
+          <div className="modal-note is-dim">git 没有输出更多信息。</div>
+        ) : (
+          <pre className="nonff-detail">{detail}</pre>
+        )
       ) : null}
     </ModalShell>
   );

@@ -193,6 +193,14 @@
   --border: #343942;
   --border-strong: #5f6673;
   /*
+   * 输入框描边单独一档（v1.2.4）。
+   *
+   * 不复用 `--border-strong`：`#5f6673` 压 `--bg-input #1e2127` 只有 **2.79:1**，
+   * 过不了 WCAG 1.4.11 对「可交互控件边界」的 3:1。`#6b7381` 是刚好过线的最浅一档
+   * （3.38:1），再亮就不像描边、像高亮框了。
+   */
+  --field-line: #6b7381;
+  /*
    * 变更树的竖向引导线（v0.9 P1-1）。
    *
    * 单独一个令牌而**不是**复用 `--border-strong`：引导线是 1px 宽、20% 占空比的
@@ -333,6 +341,8 @@
   --hunk-bg: #e0e5ec;
   --border: #d1d8e0;
   --border-strong: #b0b9c5;
+  /* 输入框描边单独一档：`#b0b9c5` 压 `--bg-input #f2f4f7` 只有 1.80:1，`#848e9b` → 3.01:1 */
+  --field-line: #848e9b;
   /*
    * 变更树的竖向引导线。
    *
@@ -417,6 +427,8 @@
   --hunk-bg: #eeeae1;
   --border: #ded8cd;
   --border-strong: #c9c2b5;
+  /* 输入框描边单独一档：`#c9c2b5` 压 `--bg-input #fdfbf6` 只有 1.71:1，`#948a79` → 3.29:1 */
+  --field-line: #948a79;
   /* 压 `--bg` 2.47、压 hover 行 2.15 —— 两档都过 2.1 线 */
   --chg-guide: #a49c8e;
   --text: #1d1a15;
@@ -4319,13 +4331,6 @@ body.diff-win {
 }
 .modal-note.is-dim { color: var(--text-3); font-size: var(--fs-sm); }
 
-/* v1.2.x：弹窗正文里的行内按钮组（GitHub 授权码面板：复制链接 / 再试一次打开） */
-.modal-note-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin: 0 0 8px;
-}
 /* 地址要能选中、也要能换行：`https://github.com/login/device` 在窄弹窗里顶出去就没人看得全 */
 .modal-note code {
   font-family: var(--mono);
@@ -10396,3 +10401,239 @@ html[data-platform="mac"] .brand-mark {
   white-space: nowrap;
   vertical-align: 1px;
 }
+
+/* ==========================================================================
+   登录弹窗（v1.2.4 改版：照 GitHub 登录页的版式重排）
+   --------------------------------------------------------------------------
+   与另外 16 个弹窗的差别不是配色，是**版式语言**：
+
+     其它弹窗：标题左对齐 · 正文左对齐 · 按钮右对齐（桌面弹窗那套）
+     这一个  ：单列全部居中 · 表单满宽 · 主按钮满宽（登录页那套）
+
+   两套栅格混用会互相拆台 —— 实测过一版「缩窄的表单 + 右对齐的按钮」，
+   结果是右边空出一截、视觉重心又被两个小按钮拽到右下角，两边都不靠。
+   所以这里**不套 `ModalShell`**，单开一套 `.lg-*`，也不复用
+   `.modal-b` / `.modal-f` / `.field`：那几个类的 padding 与对齐方式
+   全部绑死在旧语言上，改它们会波及另外 16 个弹窗。
+
+   结构（与原型 `.workbuddy/prototypes/login-redesign.html` 逐节点对应）：
+     .modal.modal-login
+       .lg-brand            应用图标（56px，居中）
+       .lg-ttl              标题（居中）
+       .lg-field × N        字段（标签左对齐、输入框满宽）
+       .lg-err              错误行（有内容才占位）
+       .lg-btn.primary      主按钮（满宽）
+       .lg-or               或
+       .lg-btn              次级按钮（满宽，GitHub 授权）
+       .lg-btn.link         取消（文字链接，居中）
+   ========================================================================== */
+.modal-login {
+  width: 400px;
+  padding: 26px 24px 20px;
+  /* 其它弹窗的边框是 `--border-strong`，为的是跟满屏遮罩分得开；
+     这里内容全是居中的，外框再压一道亮边会抢戏，降一档。 */
+  border-color: var(--border);
+  overflow-y: auto;
+}
+
+/*
+ * 品牌标 56px 不是随手定的：图标里最细的笔是节点环宽 19/512
+ * （见 `src-tauri/icons/icon.svg`）。34px 时只剩 1.26px、44px 时 1.63px，
+ * 都会糊成一条实线；56px 是 2.08px，「空心环中间有个孔」这件事才看得出来。
+ * 哪天真要缩到 48 以下，得先换一版简化的几何，别硬缩。
+ */
+.modal-login .lg-brand { display: flex; justify-content: center; margin-bottom: 14px; }
+.modal-login .lg-brand svg { display: block; width: 56px; height: 56px; }
+
+.modal-login .lg-ttl {
+  margin-bottom: 22px;
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 1.35;
+  letter-spacing: 0.1px;
+  text-align: center;
+}
+
+.modal-login .lg-field { display: block; margin-bottom: 14px; }
+.modal-login .lg-field-k {
+  display: block;
+  margin-bottom: 6px;
+  font-size: var(--fs-sm);
+  /* GitHub 的 label 是实的，不是灰的：字段名要能跟占位/输入值区分开 */
+  font-weight: 600;
+  color: var(--text);
+}
+.modal-login .lg-field input {
+  display: block;
+  width: 100%;
+  height: 34px;
+  padding: 0 11px;
+  box-sizing: border-box;
+  border-radius: var(--r);
+  border: 1px solid var(--field-line);
+  background: var(--bg-input);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: var(--fs-md);
+  outline: 0;
+  transition: border-color var(--dur) var(--ease), box-shadow var(--dur) var(--ease);
+}
+/*
+ * 聚焦环：1px 实心主色贴描边外侧 + 一层柔光。
+ * 只留 `--accent-weak` 那层 16% 淡光时，深色下几乎看不出焦点在哪；
+ * 补的这圈 `--accent` 对 `--bg-raise` 是 4.68:1，过 WCAG 1.4.11 的 3:1。
+ */
+.modal-login .lg-field input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent), 0 0 0 4px var(--accent-weak);
+}
+.modal-login .lg-field input[aria-invalid='true'] { border-color: var(--del); box-shadow: none; }
+.modal-login .lg-field input[aria-invalid='true']:focus {
+  box-shadow: 0 0 0 1px var(--del), 0 0 0 4px color-mix(in srgb, var(--del) 20%, transparent);
+}
+.modal-login .lg-field input[disabled] { opacity: 0.55; }
+
+.modal-login .lg-err {
+  color: var(--del);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  margin: -4px 0 12px;
+}
+.modal-login .lg-err:empty { display: none; }
+
+/* ---- 按钮 ---- */
+.modal-login .lg-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  height: 34px;
+  padding: 0 16px;
+  border: 1px solid transparent;
+  border-radius: var(--r);
+  background: var(--bg-hover);
+  color: var(--text);
+  font-family: inherit;
+  font-size: var(--fs-md);
+  font-weight: 500;
+  cursor: pointer;
+  transition: background var(--dur) var(--ease), filter var(--dur) var(--ease);
+}
+.modal-login .lg-btn:hover:not([disabled]) { background: var(--bg-press); }
+/*
+ * 按钮里的图标（GitHub 标记）：15px 是跟字号 `--fs-md` 配出来的光学尺寸。
+ * **必须显式给宽高** —— 内联 `<svg>` 没有 `width`/`height` 时按替换元素的默认尺寸
+ * 300×150 排版，一颗 15px 的字标会变成铺满整张卡的白块（v1.2.4 实施时踩到）。
+ */
+.modal-login .lg-btn svg { flex: none; width: 15px; height: 15px; }
+.modal-login .lg-btn.primary {
+  background: var(--accent-fill);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+.modal-login .lg-btn.primary:hover:not([disabled]) {
+  background: var(--accent-fill);
+  filter: brightness(1.08);
+}
+.modal-login .lg-btn[disabled] { opacity: 0.55; cursor: default; }
+/*
+ * 取消降级成文字链接：主按钮是这张卡里**唯一**的实心块。
+ * `width: fit-content` 而不是 `auto` —— auto 的块级元素会撑满整行，`margin: auto` 就失效了。
+ */
+.modal-login .lg-btn.link {
+  width: fit-content;
+  height: 30px;
+  margin: 6px auto 0;
+  padding: 0 12px;
+  background: transparent;
+  color: var(--text-3);
+  font-size: var(--fs-sm);
+  font-weight: 400;
+}
+.modal-login .lg-btn.link:hover:not([disabled]) { background: transparent; color: var(--text); }
+
+/* ---- 「或」分隔 ---- */
+.modal-login .lg-or {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 18px 0;
+  color: var(--text-3);
+  font-size: var(--fs-sm);
+}
+.modal-login .lg-or::before,
+.modal-login .lg-or::after { content: ''; flex: 1 1 auto; height: 1px; background: var(--border); }
+
+/* ---- 授权码：大号等宽居中，右侧一颗复制键 ---- */
+/*
+ * 描边与聚焦环画在**外框**上，输入框自己是无边框透明的。
+ * 理由：输入框要跟复制键装进同一个框里才对得上（两者各有边框会画成两个方块）；
+ * 而焦点态必须整框一起亮 —— 只亮输入框那半截，看起来像「框坏了」。
+ */
+.modal-login .lg-code-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 56px;
+  padding: 0 6px 0 0;
+  margin-bottom: 14px;
+  box-sizing: border-box;
+  border-radius: var(--r-lg);
+  border: 1px solid var(--field-line);
+  background: var(--bg-input);
+  transition: border-color var(--dur) var(--ease), box-shadow var(--dur) var(--ease);
+}
+.modal-login .lg-code-row:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent), 0 0 0 4px var(--accent-weak);
+}
+.modal-login .lg-code {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+  text-align: center;
+  font-family: var(--mono);
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: 4px;
+  /* 抵掉末字后面那 4px 字距，否则整串看着偏右 */
+  text-indent: 4px;
+  outline: 0;
+}
+.modal-login .lg-copy {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r);
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+  transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
+}
+.modal-login .lg-copy:hover { background: var(--bg-hover); color: var(--text); }
+.modal-login .lg-copy svg { width: 15px; height: 15px; display: block; }
+
+/* 两个等宽按钮并排（授权码「复制链接 / 再试一次打开」这一对） */
+.modal-login .lg-row { display: flex; gap: 8px; }
+.modal-login .lg-row > .lg-btn { flex: 1 1 0; width: auto; }
+
+/*
+ * 满宽按钮上下叠放时要留缝（探测失败 / 没有助手那两屏是「主 + 次」两颗）。
+ * 少了这一条，两颗 34px 的块会贴在一起连成一块 —— 看起来像一颗被切成两半的按钮，
+ * 主次关系反而没了。`.link` 自己带 `margin: 6px auto 0`，不参与这条。
+ */
+.modal-login .lg-btn + .lg-btn:not(.link) { margin-top: 8px; }
+
+/* 状态提示（探测中 / 没有助手 / 探测失败）沿用全局 `.modal-note`，只补一个居中的底部间距 */
+.modal-login .modal-note { margin-bottom: 14px; }

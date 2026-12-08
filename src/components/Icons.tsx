@@ -56,6 +56,90 @@ export function IconMark({ mono = false, ...rest }: IconMarkProps): ReactElement
 }
 
 /**
+ * 应用图标本体（烧橙圆角底板 + 泳道字形），登录弹窗顶部那颗 56px 的品牌标。
+ *
+ * 为什么不用 `IconMark`：`IconMark` 是**标题栏的 16px 光学版**（20 viewBox、三颗统一
+ * 实心、连线 1.25），为的是小尺寸下不糊。放在 56px 的登录卡上它只是一个漂着的符号，
+ * 看不出「这是 ZGit 自己在等你登录」。这里直接搬 `src-tauri/icons/icon.svg` 的 512 几何
+ * 与配色（含底板渐变），与用户双击的那个图标一模一样。
+ *
+ * 三处必须跟图标文件同步（改图标时一起改）：底板渐变 `#70270F → #64210E`、主干 `#4c8dff`、
+ * 分支 `#2fbf87`；左下 / 右下是**空心环**（环宽 19）而不是实心节点 —— 这不是疏忽，
+ * 图标文件里就是这么画的（实心 / 空心 / 空心带中心点，对应泳道里的三种提交）。
+ *
+ * ⚠️ 渐变用固定 id，所以**全文档只能有一份**：`url(#zg-tile)` 取的是文档里第一个定义，
+ * 而定义落在 `display: none` 的子树里时浏览器解析不到（实测：两个实例、第一个被隐藏时，
+ * 第二颗图标会丢掉底板、只剩裸字形）。登录弹窗全局只有一个，符合这个前提；
+ * 将来要在别处复用，得先给 id 加后缀。
+ */
+export function IconAppTile(props: IconProps): ReactElement {
+  return (
+    <svg viewBox="0 0 512 512" aria-hidden="true" {...props}>
+      <defs>
+        <linearGradient id="zg-tile" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#70270F" />
+          <stop offset="1" stopColor="#64210E" />
+        </linearGradient>
+      </defs>
+      <rect width="512" height="512" rx="112" fill="url(#zg-tile)" />
+      {/* 连线先画，节点压在上面（与 icon.svg 的层次一致） */}
+      <path
+        d="M178 160V352"
+        stroke="#4c8dff"
+        strokeWidth="26"
+        fill="none"
+        strokeLinecap="round"
+      />
+      <path
+        d="M178 160H270Q330 160 330 220V248"
+        stroke="#2fbf87"
+        strokeWidth="26"
+        fill="none"
+        strokeLinecap="round"
+      />
+      <circle cx="178" cy="160" r="46" fill="#4c8dff" />
+      <circle cx="178" cy="352" r="36.5" fill="none" stroke="#4c8dff" strokeWidth="19" />
+      <circle cx="330" cy="248" r="36.5" fill="none" stroke="#2fbf87" strokeWidth="19" />
+      <circle cx="330" cy="248" r="11" fill="#2fbf87" />
+    </svg>
+  );
+}
+
+/**
+ * 复制（两个叠在一起的圆角方框）。
+ *
+ * 与 `IconPen` / `IconTrash` 同一套 16px 光学笔宽（1.4~1.5）：登录弹窗的授权码旁边
+ * 只有这一颗图标按钮，形状要一眼读成「复制」，不能是「保存」或「新建」。
+ */
+export function IconCopy(props: IconProps): ReactElement {
+  return (
+    <svg viewBox="0 0 16 16" fill="none" aria-hidden="true" {...props}>
+      <rect x="5.6" y="5.6" width="7.9" height="7.9" rx="1.8" stroke="currentColor" strokeWidth="1.4" />
+      <path
+        d="M10.4 5.6V3.7c0-.66-.54-1.2-1.2-1.2H3.7c-.66 0-1.2.54-1.2 1.2v5.5c0 .66.54 1.2 1.2 1.2h1.9"
+        stroke="currentColor"
+        strokeWidth="1.4"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+/**
+ * GitHub 标记（品牌字形，24 网格实心路径）。
+ *
+ * 只有一个用法：登录弹窗的「使用 GitHub 登录」。用商标原形而不是项目里的线性图标风格 ——
+ * 这颗按钮说的是「去 GitHub 那边授权」，认出那个猫头才是它唯一的职责。
+ */
+export function IconGitHub(props: IconProps): ReactElement {
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true" {...props}>
+      <path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12" />
+    </svg>
+  );
+}
+
+/**
  * 分支。
  *
  * 连线（v0.3.8）：老写法是 `M6.9 4.4c2 0 2.7 1.1 2.7 2.7` —— 三次贝塞尔的两个控制点
