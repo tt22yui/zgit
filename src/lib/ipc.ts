@@ -164,6 +164,10 @@ export function probeCredentialHelper(repo: string | null = null): Promise<Crede
  *
  * `protocol` 必须是远端地址里的那个（`http` / `https`）：助手的键是「协议 + 主机」，
  * 传错协议就等于写进一条没人会查的记录。
+ *
+ * `verified` 是「这枚令牌刚刚被验证过」的声明，只该由**网页授权**那条路传 `true`
+ * （后端拿它问过 `GET /user` 才走到这里）。传了它，账号页列表一进去就是「已连接」；
+ * 手填 PAT 保持默认 `false`，列表写「未验证」—— 那才是真话。
  */
 export function saveCredential(
   repo: string,
@@ -171,8 +175,9 @@ export function saveCredential(
   host: string,
   username: string,
   password: string,
+  verified = false,
 ): Promise<void> {
-  return call<void>('save_credential', { repo, protocol, host, username, password });
+  return call<void>('save_credential', { repo, protocol, host, username, password, verified });
 }
 
 /**

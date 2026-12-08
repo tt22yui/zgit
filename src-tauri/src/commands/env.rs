@@ -111,6 +111,10 @@ pub async fn probe_credential_helper(repo: Option<String>) -> Result<CredentialP
 ///
 /// `protocol` 必须来自远端地址本身：助手的键是 `协议 + 主机`，
 /// 把 http 远端按 https 存进去，就会「存成功、下次还问」地无限循环。
+///
+/// `verified` 由调用方声明「这枚令牌刚刚被验证过」（网页授权回来的那条路：后端拿它
+/// 问过 `GET /user`）。只有这种情况才把元数据直接记成 `ok`；手填 PAT 传 `None`，
+/// 列表里就老老实实写「未验证」，等用户点测试连接再说。
 #[tauri::command]
 pub async fn save_credential(
     repo: String,
@@ -118,6 +122,7 @@ pub async fn save_credential(
     host: String,
     username: String,
     password: String,
+    verified: Option<bool>,
     state: State<'_, AppState>,
 ) -> Result<(), AppError> {
     let path = repo.trim().to_string();
@@ -132,8 +137,13 @@ pub async fn save_credential(
     })
     .await?;
     // 元数据写失败不该让「登录」本身失败：凭据已经进系统助手了，下一次会重新记。
+    let trusted = verified.unwrap_or(false);
     if let Err(e) = state.update_prefs(|prefs| {
-        credential::upsert_meta(prefs, &saved_protocol, &saved_host, &saved_user);
+        if trusted {
+            credential::upsert_verified_meta(prefs, &saved_protocol, &saved_host, &saved_user);
+        } else {
+            credential::upsert_meta(prefs, &saved_protocol, &saved_host, &saved_user);
+        }
     }) {
         ::log::warn!("凭据已保存，但账号元数据写盘失败：{}", e.message);
     }

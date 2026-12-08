@@ -4319,6 +4319,22 @@ body.diff-win {
 }
 .modal-note.is-dim { color: var(--text-3); font-size: var(--fs-sm); }
 
+/* v1.2.x：弹窗正文里的行内按钮组（GitHub 授权码面板：复制链接 / 再试一次打开） */
+.modal-note-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 8px;
+}
+/* 地址要能选中、也要能换行：`https://github.com/login/device` 在窄弹窗里顶出去就没人看得全 */
+.modal-note code {
+  font-family: var(--mono);
+  font-size: var(--fs-sm);
+  word-break: break-all;
+  user-select: text;
+  color: var(--text);
+}
+
 /* v0.6：删除分支弹窗里的「强制删除」勾选行 */
 .modal-check {
   display: flex;

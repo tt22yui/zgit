@@ -16,8 +16,9 @@ import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
-// 「使用网页授权」要调系统浏览器：替换掉，断言 URL 而不是真的开窗
-vi.mock('../../lib/external', () => ({ openExternal: vi.fn(async () => undefined) }));
+// 「使用网页授权」要调系统浏览器：替换掉，断言 URL 而不是真的开窗。
+// 返回 `true` = 交给系统成功；要测「没打开成」的分支用 `mockResolvedValueOnce(false)`
+vi.mock('../../lib/external', () => ({ openExternal: vi.fn(async () => true) }));
 
 import { ModalHost, hostFromRemoteUrl } from '../Modal';
 import { protocolFromRemoteUrl } from '../modals/remoteUrl';
@@ -533,6 +534,8 @@ describe('AUTH_REQUIRED · 提示语按来源说话', () => {
 describe('登录弹窗 · 使用网页授权', () => {
   beforeEach(() => {
     mock = installMockGit({});
+    vi.mocked(openExternal).mockClear();
+    vi.mocked(openExternal).mockResolvedValue(true);
   });
 
   /**
@@ -565,7 +568,50 @@ describe('登录弹窗 · 使用网页授权', () => {
       host: 'github.com',
       username: 'tt22yui',
       password: 'gho_test_token',
+      // 令牌刚被 `/user` 验过：元数据要直接记成「已连接」，别再让用户点一次测试连接
+      verified: true,
     });
+  });
+
+  /**
+   * v1.2.x 实机反馈：点「使用网页授权」后画面**先跳到账号密码**再跳到授权码。
+   *
+   * 那一跳来自 `startDeviceAuth` 开头的 `openLogin()`（展开表单会顺带跑一次凭据助手探测）。
+   * 现在表单等授权码到手才一起出现，所以这条锁两件事：探测一次都不跑（没展开过表单），
+   * 且授权码面板现身时表单字段不在。
+   */
+  it('Device Flow 不再先闪一下账号密码表单', async () => {
+    mock = installMockGit({ devicePolls: ['pending'] });
+    await openRepo();
+    showError(new AppError('AUTH_REQUIRED', '需要登录这个站点'));
+
+    render(<ModalHost />);
+    await userEvent.click(screen.getByRole('button', { name: '使用网页授权' }));
+
+    expect(await screen.findByLabelText('授权码')).toBeInTheDocument();
+    // 展开表单会触发一次凭据助手探测 —— 一次都不该有
+    expect(mock.count('probe_credential_helper')).toBe(0);
+    expect(screen.queryByLabelText('用户名')).toBeNull();
+  });
+
+  /**
+   * 浏览器没打开成（capability 少了 `opener:allow-default-urls` 就是这个后果）：
+   * 「浏览器已打开」不能继续挂着，必须把地址摆到屏幕上并给复制入口。
+   */
+  it('浏览器没能打开 → 说出实情并给出授权页地址', async () => {
+    mock = installMockGit({ devicePolls: ['pending'] });
+    vi.mocked(openExternal).mockResolvedValueOnce(false);
+    await openRepo();
+    showError(new AppError('AUTH_REQUIRED', '需要登录这个站点'));
+
+    render(<ModalHost />);
+    await userEvent.click(screen.getByRole('button', { name: '使用网页授权' }));
+
+    expect(await screen.findByText(/没能自动打开浏览器/)).toBeInTheDocument();
+    expect(screen.getByText('https://github.com/login/device')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '复制链接' })).toBeInTheDocument();
+    // 旧的假话不该同时出现
+    expect(screen.queryByText(/浏览器已打开/)).toBeNull();
   });
 
   /** 过期 / 被拒不是死胡同：给一条「重新获取授权码」的路。 */

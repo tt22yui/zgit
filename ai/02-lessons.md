@@ -429,6 +429,35 @@
   做法：加动作前先按「同一动作的入口清单」过一遍（右键菜单 / 弹窗 / 工具栏 / 状态栏），
   缺哪个人们自然会去找的地方就补上；补的时候按危险程度单独分组并压 `danger`。
 
+- **私有仓库克隆报 SSL 错误 ≠ 没登录**（2026-12-08 主公实机报）→
+  症状：`fatal: unable to access '…': OpenSSL SSL_read: SSL_ERROR_SYSCALL, errno 0`，
+  用户以为要填账号密码，反复登录也没用。
+  原因：`errno 0` = 对端一个字节没回就关连接，**TLS 都没建起来**，请求根本没到认证环节；
+  私有仓库只是「必须连上才判权限」，和公开仓库走同一条通道。
+  另一半原因在 git 自身：**libcurl 不读 WinINET 的「系统代理」**（`Internet Settings`
+  里 `ProxyEnable/ProxyServer`），浏览器能上网、git 直连就是 reset。
+  做法：① 这类 stderr 统一归 `NETWORK`（含 schannel 的 `Recv failure: Connection was reset`），
+  文案直说「不是账号密码的问题」；② `infra/proxy.rs` 把系统代理注入子进程环境，
+  `ProxyOverride` 翻译成 `NO_PROXY`（`192.168.*` → `192.168.0.0/16`，否则内网 GitLab 会被塞进代理），
+  `ProxyEnable=0`（TUN 模式）时**不注入**；环境里已有 `HTTPS_PROXY` 一律让路。
+  排查手法：同一台机器用 shell 跑同参数 `git clone` 一次 —— 成功就说明凭据与 CA 都没问题。
+
+- **`opener:allow-open-url` 不等于「能打开网页」**（2026-12-08 主公实机报「没拉起浏览器」）→
+  症状：点「使用网页授权」，界面写着「浏览器已打开」，屏幕上什么也没弹。
+  原因：那条 capability 只放行**命令**，`open_url` 还要过一道路径白名单（scope）。
+  少了 `opener:allow-default-urls`（提供 `http://*` / `https://*` 条目）时插件直接拒掉，
+  而 `openExternal` 的 catch 把它吞了 —— 界面上零反馈。
+  做法：capability 里两条都要；`openExternal` 改成返回 `boolean`，调用方据此换话术
+  （授权码面板在 `false` 时把地址摆到屏幕上 + 「复制链接」）。
+  另一条同源教训：那句「浏览器已打开」是**先写后验**的 —— `openExternal` 是异步的，
+  失败时假话已经挂在屏幕上好几帧。改成三态（`null` 打开中 / `false` 没打开 / `true` 已打开），
+  没说成的事不先说。
+
+- **Device Flow 里「先展开表单」= 一次闪烁**（同日）→
+  症状：点「使用网页授权」，画面先跳到用户名 / 密码，再跳到授权码。
+  原因：`startDeviceAuth` 开头调了 `openLogin()`（还会顺带跑一次凭据助手探测），
+  而设备码要等网络请求回来。表单只在**申请失败退回手填**时才该展开。
+
 ---
 
 ## 已废弃做法（别再回头用）

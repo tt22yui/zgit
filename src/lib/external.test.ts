@@ -3,8 +3,10 @@
  *
  * 覆盖：
  * - `https:` / `http:` 照旧交给 `plugin-opener`，且 URL **原样**传递（不改写、不编码）；
+ * - 放行时返回 `true`，被拦 / 调用失败时返回 `false`（v1.2.x：调用方要据此换文案 ——
+ *   「浏览器已打开」不能是假话，见 `errorModal` 的授权码面板）；
  * - `file:` / `javascript:` / `data:` 与解析失败的随手字符串一律**不调用** `openUrl`，
- *   并且**不抛异常**（文件头的失败策略是「静默吞掉」）；
+ *   并且**不抛异常**；
  * - `openUrl` 自己 reject 时也不往上抛（保持改造前的行为，不给界面加错误路径）。
  *
  * 纯逻辑测试，不需要 DOM（`vite.config.ts` 的 `test.environment` 默认 `node`）：
@@ -25,6 +27,12 @@ beforeEach(() => {
 });
 
 describe('openExternal · 放行 http / https', () => {
+  it('交给 opener 成功时返回 true（调用方据此说「浏览器已打开」）', async () => {
+    await expect(openExternal('https://github.com/login/device')).resolves.toBe(true);
+
+    expect(mockedOpenUrl).toHaveBeenCalledTimes(1);
+  });
+
   it('https 地址交给 opener，参数原样（不增删不编码）', async () => {
     const url = 'https://github.com/tt22yui/zgit/releases/latest';
 
@@ -63,37 +71,37 @@ describe('openExternal · 放行 http / https', () => {
 
 describe('openExternal · 拦截非 http(s) 与无效 URL', () => {
   it('file: 不交给系统（否则能拉起本机程序 / 目录）', async () => {
-    await expect(openExternal('file:///C:/x')).resolves.toBeUndefined();
+    await expect(openExternal('file:///C:/x')).resolves.toBe(false);
 
     expect(mockedOpenUrl).not.toHaveBeenCalled();
   });
 
   it('javascript: 不交给系统', async () => {
-    await expect(openExternal('javascript:alert(1)')).resolves.toBeUndefined();
+    await expect(openExternal('javascript:alert(1)')).resolves.toBe(false);
 
     expect(mockedOpenUrl).not.toHaveBeenCalled();
   });
 
   it('data: 不交给系统', async () => {
-    await expect(openExternal('data:text/html,x')).resolves.toBeUndefined();
+    await expect(openExternal('data:text/html,x')).resolves.toBe(false);
 
     expect(mockedOpenUrl).not.toHaveBeenCalled();
   });
 
   it('自定义 scheme（如 ms-settings:）不交给系统', async () => {
-    await expect(openExternal('ms-settings:windowsupdate')).resolves.toBeUndefined();
+    await expect(openExternal('ms-settings:windowsupdate')).resolves.toBe(false);
 
     expect(mockedOpenUrl).not.toHaveBeenCalled();
   });
 
   it('解析失败的字符串不抛异常，也不调用 opener', async () => {
-    await expect(openExternal('not a url')).resolves.toBeUndefined();
+    await expect(openExternal('not a url')).resolves.toBe(false);
 
     expect(mockedOpenUrl).not.toHaveBeenCalled();
   });
 
   it('空串不抛异常，也不调用 opener', async () => {
-    await expect(openExternal('')).resolves.toBeUndefined();
+    await expect(openExternal('')).resolves.toBe(false);
 
     expect(mockedOpenUrl).not.toHaveBeenCalled();
   });
@@ -118,10 +126,10 @@ describe('openExternal · 拦截非 http(s) 与无效 URL', () => {
 });
 
 describe('openExternal · 失败静默', () => {
-  it('openUrl reject 时不往上抛（沿用「静默吞掉」策略）', async () => {
+  it('openUrl reject 时不往上抛，但回报 false（调用方要能看出「没开成」）', async () => {
     mockedOpenUrl.mockRejectedValueOnce(new Error('no handler'));
 
-    await expect(openExternal('https://github.com/tt22yui/zgit')).resolves.toBeUndefined();
+    await expect(openExternal('https://github.com/tt22yui/zgit')).resolves.toBe(false);
 
     expect(mockedOpenUrl).toHaveBeenCalledTimes(1);
   });

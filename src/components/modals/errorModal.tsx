@@ -103,6 +103,18 @@ export function ErrorModal({
   const [device, setDevice] = useState<DeviceCodeInfo | null>(null);
   const [deviceStatus, setDeviceStatus] = useState<DeviceStatus>('waiting');
   const [deviceDetail, setDeviceDetail] = useState('');
+  /** 正在向 GitHub 申请设备码（这一步是网络请求，要 1 秒上下） */
+  const [deviceOpening, setDeviceOpening] = useState(false);
+  /**
+   * 浏览器那一步的结果：`null` = 正在打开，`false` = 没能打开（capability 缺
+   * `opener:allow-default-urls`、系统没注册默认浏览器、用户在系统弹窗里点了取消），
+   * `true` = 已经交给系统浏览器。
+   *
+   * 为什么用三态而不是布尔：界面原来一上来就写「浏览器已打开」，而 `openExternal`
+   * 是个异步调用 —— 真正失败时那句话已经挂在屏幕上好几帧了（v1.2.x 实机：点了没反应，
+   * 界面还在说打开了）。三态能保证**没说成的事不先说**。
+   */
+  const [browserBlocked, setBrowserBlocked] = useState<boolean | null>(null);
 
   const info = errorInfoOf(error);
   const detail = errorDetail(error);
@@ -260,7 +272,12 @@ export function ErrorModal({
     // Gitee 只有授权码流程（要 client_secret，进不了开源客户端）：打开令牌页，回来粘
     openLogin();
     setWebAuthOpened(true);
-    void openExternal(authPage);
+    /* 没打开成就说一声：令牌页地址界面上没有，静默失败等于「点了没反应」 */
+    void openExternal(authPage).then((opened) => {
+      if (!opened) {
+        pushToast('warn', '没能自动打开浏览器', `手动打开：${authPage}`);
+      }
+    });
   };
 
   /**
@@ -270,21 +287,41 @@ export function ErrorModal({
    * 把原因写在表单里，并退回「打开令牌页手填」那条一定走得通的路。
    */
   const startDeviceAuth = async (): Promise<void> => {
-    openLogin();
+    if (deviceOpening) {
+      return;
+    }
+    /*
+     * **不要在这里调 `openLogin()`**（v1.2.x 实机踩到）。
+     *
+     * 授权码要等 `github_device_start` 回来，中间是 1 秒上下的网络请求。原来先展开表单
+     * 再申请，用户看到的就是「点了网页授权，画面先跳到用户名 / 密码，再跳到授权码」——
+     * 一次没必要的闪烁，还让人以为要手填。
+     *
+     * 表单只在**申请失败**、退回「打开令牌页手填」时才展开；成功路径等设备码到手，
+     * 与授权码面板一起出现（`loginOpen` 在拿到 info 之后才置 true）。
+     */
+    setDeviceOpening(true);
+    setBrowserBlocked(null);
     setDeviceStatus('waiting');
     setDeviceDetail('');
     try {
       const info = await ipc.githubDeviceStart();
       setDevice(info);
+      // 授权码面板挂在 `loginOpen` 里，拿到码再展开，避免上面那次闪烁
+      setLoginOpen(true);
       // 8 位码要用户手输到网页里：先放进剪贴板，省一次手工选中
       void copyText(info.userCode);
-      void openExternal(info.verificationUri);
+      const opened = await openExternal(info.verificationUri);
+      setBrowserBlocked(!opened);
     } catch (e) {
       setDevice(null);
+      openLogin();
       setFormError(e instanceof AppError ? errorText(e) : String(e));
       if (authPage !== null) {
         void openExternal(authPage);
       }
+    } finally {
+      setDeviceOpening(false);
     }
   };
 
@@ -298,12 +335,20 @@ export function ErrorModal({
     setDeviceStatus('saving');
     setDeviceDetail('授权成功，正在保存凭据…');
     try {
+      /*
+       * 最后一个参数 `true` = 「这枚令牌刚被验证过」。
+       *
+       * 能走到这里就说明后端拿它问过 `GET /user` 并拿到了 login（`whoami`），
+       * 令牌是好的、账号也是对的。所以元数据直接记成 `ok`：用户随后打开
+       * 设置 → 账号，那一行就应该是「已连接」，而不是「未验证」等他再点一次测试连接。
+       */
       await ipc.saveCredential(
         workDir,
         protocol,
         host,
         result.username ?? DEVICE_FALLBACK_USER,
         result.token,
+        true,
       );
     } catch (e) {
       setDeviceStatus('error');
@@ -646,6 +691,16 @@ export function ErrorModal({
       }
     >
       {hintText === undefined ? null : <div className="modal-note">{hintText}</div>}
+      {/*
+        GitHub Device Flow 申请授权码的那 1 秒：这里必须有一句「在做什么」。
+        早先的版本是先展开账号密码表单顶着，用户看到的是「画面跳到账号密码又跳走」
+        （v1.2.x 实机反馈）；现在只留这一行状态，表单等授权码到手才一起出现。
+      */}
+      {deviceOpening ? (
+        <div className="modal-note is-dim" data-region="auth-device-opening">
+          正在向 GitHub 申请授权码…
+        </div>
+      ) : null}
       {error.message !== '' && error.message !== info.title ? (
         <div className="modal-note is-dim">{error.message}</div>
       ) : null}
@@ -668,9 +723,60 @@ export function ErrorModal({
           {device !== null ? (
             /* GitHub Device Flow：显示 8 位码 + 等待状态。用户只需要在网页里点一次 Authorize。 */
             <div data-region="auth-device">
-              <div className="modal-note">
-                浏览器已打开。在网页里输入下面这串码，再点 Authorize：
-              </div>
+              {browserBlocked === null ? (
+                <div className="modal-note is-dim" data-region="auth-device-opening-browser">
+                  正在打开浏览器…
+                </div>
+              ) : browserBlocked ? (
+                /*
+                 * 没打开成浏览器（v1.2.x 实机踩到：capability 缺 `opener:allow-default-urls`
+                 * 时 openUrl 被 scope 拒掉、调用点静默）。这时「浏览器已打开」是假话，
+                 * 必须把地址摆到屏幕上，再给一个「复制链接」的出口。
+                 */
+                <>
+                  <div className="modal-note" data-region="auth-device-blocked">
+                    <IconWarn />
+                    <span className="modal-note-body">
+                      没能自动打开浏览器。手动打开 <code>{device.verificationUri}</code>，输入下面这串码再点 Authorize。
+                    </span>
+                  </div>
+                  <div className="modal-note-actions">
+                    <button
+                      className="btn"
+                      type="button"
+                      onClick={() => {
+                        void copyText(device.verificationUri).then((ok) => {
+                          pushToast(
+                            ok ? 'ok' : 'warn',
+                            ok ? '授权页地址已复制' : '复制失败，请手动选中地址',
+                            device.verificationUri,
+                          );
+                        });
+                      }}
+                    >
+                      复制链接
+                    </button>
+                    <button
+                      className="btn"
+                      type="button"
+                      onClick={() => {
+                        void openExternal(device.verificationUri).then((opened) => {
+                          setBrowserBlocked(!opened);
+                          if (!opened) {
+                            pushToast('warn', '还是没能打开浏览器', '手动打开上面的地址');
+                          }
+                        });
+                      }}
+                    >
+                      再试一次打开
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <div className="modal-note">
+                  浏览器已打开。在网页里输入下面这串码，再点 Authorize：
+                </div>
+              )}
               <label className="field">
                 <span className="field-k">授权码（已复制）</span>
                 <input

@@ -134,6 +134,8 @@ describe('账号 · 凭据', () => {
         host: 'github.com',
         username: 'me',
         password: 'ghp_test',
+        // 手填的令牌没人验过：不许冒充「已连接」，列表就该写「未验证」
+        verified: false,
       });
     });
     expect(await screen.findByText('github.com')).toBeInTheDocument();

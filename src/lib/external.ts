@@ -14,9 +14,17 @@
  *
  * ## 失败策略
  *
- * 静默吞掉。四个调用点（`Guard.tsx` 的 Git 缺失页、`errorModal.tsx` 的下载页与令牌页、
- * `AccountSettings.tsx` 的令牌页）界面上都已经明文写了下载地址 / 令牌页地址，用户复制得到；
- * 这里再弹一个错误框只会盖住那句地址。
+ * 静默吞掉**弹窗**，但把结果（`true` / `false`）交回调用方。多数调用点
+ * （`Guard.tsx` 的 Git 缺失页、`errorModal.tsx` 的下载页与令牌页、`AccountSettings.tsx`
+ * 的令牌页）界面上都已经明文写了下载地址 / 令牌页地址，用户复制得到，再弹一个错误框
+ * 只会盖住那句地址；而 GitHub Device Flow 那种「界面写着『浏览器已打开』」的地方，
+ * 必须知道自己到底开没开成 —— 没开成就要把地址摆到屏幕上让人手动点。
+ *
+ * ## 权限前提（v1.2.x 实机踩到）
+ *
+ * 光有 `opener:allow-open-url` 不够：那条只放行**命令**，URL 还要过一道路径白名单
+ * （`opener:allow-default-urls` 提供 `http://*` / `https://*` 等条目）。少了后者的表现是
+ * `openUrl` 抛错、这里 catch 掉、界面上什么都不发生 —— 「点了没反应」。
  *
  * ## 协议白名单（只放行 http / https）
  *
@@ -56,18 +64,28 @@ function isAllowedUrl(url: string): boolean {
 /**
  * 用系统默认浏览器打开一个外部链接。
  *
- * 非 http/https 的地址（以及解析失败的地址）直接返回，不产生任何副作用，
+ * 非 http/https 的地址（以及解析失败的地址）直接返回 `false`，不产生任何副作用，
  * 也不写日志 / 弹窗（见文件头的失败策略）。
  *
  * @param url 要打开的地址；只有 `http:` / `https:` 会被放行。
+ * @returns 真的交给了系统浏览器时为 `true`。
  */
-export async function openExternal(url: string): Promise<void> {
+export async function openExternal(url: string): Promise<boolean> {
   if (!isAllowedUrl(url)) {
-    return;
+    return false;
   }
   try {
     await openUrl(url);
+    return true;
   } catch {
-    /* 忽略：界面上已经写了地址，用户可以自己复制 */
+    /*
+     * 忽略：界面上已经写了地址，用户可以自己复制。
+     *
+     * 但**必须回报 `false`**：这条 catch 曾经连 boolean 都不给，于是
+     * 「capability 少了 `opener:allow-default-urls`、openUrl 被 scope 拒掉」这件事
+     * 一路静默——界面写着「浏览器已打开」，用户面前什么都没弹出来（v1.2.x 实机踩到）。
+     * 调用方现在可以拿这个 `false` 换个说法（例如把地址摆在屏幕上让他手动点）。
+     */
+    return false;
   }
 }

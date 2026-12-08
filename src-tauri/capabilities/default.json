@@ -1,7 +1,7 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "ZGit 一期权限：主窗口 + 唯一的对比窗口（label 固定 diff；窗口内多标签页）；允许目录选择器（P0-1）、窗口生命周期（P0-6）与无边框标题栏的自绘窗口控制（最小化 / 最大化 / 还原 / 拖动 / 读最大化状态 / 改窗口标题 / 任务栏·Dock 进度）；允许前端日志经 log 插件落到本地文件（log:default）",
+  "description": "ZGit 一期权限：主窗口 + 唯一的对比窗口（label 固定 diff；窗口内多标签页）；允许目录选择器（P0-1）、窗口生命周期（P0-6）与无边框标题栏的自绘窗口控制（最小化 / 最大化 / 还原 / 拖动 / 读最大化状态 / 改窗口标题 / 任务栏·Dock 进度）；允许前端日志经 log 插件落到本地文件（log:default）；允许把 http(s) 地址交给系统浏览器（opener:allow-open-url 只开命令，opener:allow-default-urls 才是那份 URL 白名单 —— 只加前者时 openUrl 会被 scope 校验拒掉，且调用点静默，表现就是「浏览器没打开」）",
   "windows": [
     "main",
     "diff"
@@ -22,6 +22,7 @@
     "core:webview:allow-create-webview-window",
     "dialog:allow-open",
     "opener:allow-open-url",
+    "opener:allow-default-urls",
     "log:default"
   ]
 }

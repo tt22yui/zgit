@@ -526,6 +526,28 @@ fn percent_encode(value: &str) -> String {
 /// `protocol` 一起存下来：账号页的「测试连接 / 断开」要拿它去定位助手里的那条记录，
 /// 少了它就只能猜 https —— 自建 http 服务会「测试连接说没找到、断开删不掉」。
 pub fn upsert_meta(prefs: &mut Prefs, protocol: &str, host: &str, username: &str) {
+    upsert_meta_with(prefs, protocol, host, username, false);
+}
+
+/// 保存时这条凭据**刚刚被验证过**（Device Flow 拿这枚令牌问过 `/user`）：直接记成 `ok`。
+///
+/// 为什么要单开一个入口：账号页的状态徽标读的是「上次校验结果」，而 `upsert_meta` 只能写
+/// `unknown` —— 手填 PAT 时我们确实不知道它有没有效，写 `unknown` 是诚实的。
+///
+/// 但网页授权回来的令牌不是猜的：拿不到 `/user` 的 `login` 就不会走到保存这一步（见
+/// `github_device::poll_device_flow`）。这时候还写 `unknown`，用户看到的就是
+/// 「明明刚授权成功，列表却写着未验证，非得点一次测试连接才变色」—— 明明刚验过，却让他再验一遍。
+pub fn upsert_verified_meta(prefs: &mut Prefs, protocol: &str, host: &str, username: &str) {
+    upsert_meta_with(prefs, protocol, host, username, true);
+}
+
+fn upsert_meta_with(
+    prefs: &mut Prefs,
+    protocol: &str,
+    host: &str,
+    username: &str,
+    verified: bool,
+) {
     let protocol = normalize_protocol(protocol);
     let host = normalize_host_for(host, &protocol);
     if host.is_empty() {
@@ -534,13 +556,15 @@ pub fn upsert_meta(prefs: &mut Prefs, protocol: &str, host: &str, username: &str
     prefs
         .credentials
         .retain(|meta| !meta.host.eq_ignore_ascii_case(&host));
+    let now = Local::now().to_rfc3339();
     prefs.credentials.push(CredentialMeta {
         protocol,
         host,
         username: username.trim().to_string(),
-        added_at: Local::now().to_rfc3339(),
-        checked_at: None,
-        status: "unknown".to_string(),
+        added_at: now.clone(),
+        // 只有「当场验过」才敢填检查时间：填了就等于替用户宣布「这个时间点是好的」
+        checked_at: if verified { Some(now) } else { None },
+        status: if verified { "ok".to_string() } else { "unknown".to_string() },
     });
     let overflow = prefs.credentials.len().saturating_sub(MAX_CREDENTIALS);
     if overflow > 0 {
@@ -914,6 +938,20 @@ mod tests {
         assert_eq!(prefs.credentials[0].username, "new");
         assert_eq!(prefs.credentials[0].status, "unknown");
         assert!(prefs.credentials[0].checked_at.is_none());
+    }
+
+    /// 网页授权回来的凭据是**当场验过**的：一存进去就该是「已连接」，不该让用户
+    /// 再点一次「测试连接」才变色（v1.2.x 实机反馈）。
+    #[test]
+    fn verified_upsert_starts_as_connected() {
+        let mut prefs = Prefs::default();
+        upsert_verified_meta(&mut prefs, "https", "github.com", "tt22yui");
+        assert_eq!(prefs.credentials[0].status, "ok");
+        assert!(prefs.credentials[0].checked_at.is_some());
+        assert_eq!(prefs.credentials[0].username, "tt22yui");
+        // 仍然是每站一条：验证过的记录也走同一套去重
+        upsert_verified_meta(&mut prefs, "https", "github.com", "tt22yui");
+        assert_eq!(prefs.credentials.len(), 1);
     }
 
     /// 协议要跟着元数据一起存：账号页「测试连接 / 断开」靠它定位助手里的那条。
