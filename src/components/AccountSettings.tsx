@@ -9,28 +9,29 @@
  * 交互口径：
  * - 署名是**草稿**：改完点保存才写全局配置，失败保留输入；
  * - 凭据是**每站一把**（V1）：保存 = `git credential approve`，断开 = `credential reject`；
- * - 「在浏览器中创建令牌」只打开站点的令牌页，不假装是 OAuth；创建完粘回这里；
+ * - **录入走登录卡**（本页的「添加凭据 / 重新登录」→ `Overlay{kind:'login'}` →
+ *   `AccountModal` 之上那张登录卡），本页只负责列表与断开 —— v1.3 之前这里有一段内联
+ *   「站点 / 用户名 / 访问令牌」表单，与推送被拒时弹出的那张卡功能重合（探测凭据助手、
+ *   GitHub 网页授权都只有卡上有），两份实现迟早对不上，所以整块删掉了；
+ * - 「从系统凭据导入」只补元数据，令牌不出后端；
  * - 测试连接会真的打一次站点 API（GitHub / GitLab 系 / Gitee），未知站点只提示不支持。
  */
-import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react';
+import { useCallback, useEffect, useState, type ReactElement } from 'react';
 
 import {
   credentialStatusText,
   credentialStatusTone,
   hostInitial,
   importRows,
-  tokenPageUrl,
   type ImportRow,
 } from '../lib/account';
 import { AppError, errorDetail, errorText } from '../lib/err';
-import { openExternal } from '../lib/external';
 import * as ipc from '../lib/ipc';
-import { applyTrimmedPaste } from '../lib/paste';
 import { shortTime } from '../lib/time';
-import type { CredentialMeta, CredentialProbe, GitIdentity } from '../lib/types';
+import type { CredentialMeta, CredentialProbe, GitIdentity, RepoSnapshot } from '../lib/types';
 import { useAppStore } from '../store';
 import { IconWarn } from './Icons';
-import { protocolFromRemoteUrl } from './modals/remoteUrl';
+import { hostFromRemoteUrl } from './modals/remoteUrl';
 
 /** 把 IPC 异常拼成一行可读文案（与错误弹窗同一口径）。 */
 function describe(error: unknown): string {
@@ -40,11 +41,26 @@ function describe(error: unknown): string {
   return String(error);
 }
 
-const EMPTY_DRAFT = { host: '', username: '', token: '' };
+/**
+ * 当前仓库**首个远端**的主机名（「添加凭据」带去登录卡的站点预填）。
+ *
+ * 用户多半是推送被拒之后来这里补一条凭据，那么「第一个远端」就是要登录的站点。
+ * 取不出来（没有仓库 / 没有远端 / 地址认不出主机名）时给 `undefined`：
+ * 登录卡上的「站点」栏本来就是可编辑的，留空让用户自己填比猜一个错值好。
+ */
+function firstRemoteHost(repo: RepoSnapshot | null): string | undefined {
+  const remoteName = repo?.remotes[0] ?? 'origin';
+  const found = hostFromRemoteUrl(repo?.remoteUrls?.[remoteName] ?? '');
+  return found === '' ? undefined : found;
+}
 
 export function AccountSettings(): ReactElement {
-  const repoPath = useAppStore((state) => state.repo?.path ?? '');
+  const repo = useAppStore((state) => state.repo);
+  const repoPath = repo?.path ?? '';
   const pushToast = useAppStore((state) => state.pushToast);
+  const setOverlay = useAppStore((state) => state.setOverlay);
+  /** 「添加凭据」打开登录卡时带进去的站点预填（见 `firstRemoteHost`） */
+  const repoRemoteHost = firstRemoteHost(repo);
 
   const [identity, setIdentity] = useState<GitIdentity | null>(null);
   const [name, setName] = useState('');
@@ -54,12 +70,8 @@ export function AccountSettings(): ReactElement {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [savingIdentity, setSavingIdentity] = useState(false);
-  const [savingCred, setSavingCred] = useState(false);
   const [busyHost, setBusyHost] = useState<string | null>(null);
   const [confirmHost, setConfirmHost] = useState<string | null>(null);
-  const [adding, setAdding] = useState(false);
-  const [draft, setDraft] = useState(EMPTY_DRAFT);
-  const [formError, setFormError] = useState('');
   /* ---- 从系统凭据导入（只补元数据，令牌不出后端） ---- */
   const [importOpen, setImportOpen] = useState(false);
   const [scanning, setScanning] = useState(false);
@@ -68,8 +80,6 @@ export function AccountSettings(): ReactElement {
   /** 勾选的 host（元数据按 host 唯一，所以用 host 当键就够） */
   const [picked, setPicked] = useState<string[]>([]);
   const [importBusy, setImportBusy] = useState(false);
-  /** 「重新登录」把表单滚进视野：凭据多的时候表单在列表下面。 */
-  const formRef = useRef<HTMLDivElement | null>(null);
 
   /** 只刷新凭据列表（不覆盖署名草稿）。 */
   const reloadCreds = useCallback(async (): Promise<void> => {
@@ -126,38 +136,6 @@ export function AccountSettings(): ReactElement {
   };
 
   const noHelper = helper !== null && !helper.hasHelper;
-  const canSubmitCred =
-    !savingCred &&
-    !noHelper &&
-    draft.host.trim() !== '' &&
-    draft.username.trim() !== '' &&
-    draft.token.trim() !== '';
-
-  const saveCredential = async (): Promise<void> => {
-    if (!canSubmitCred) {
-      return;
-    }
-    setSavingCred(true);
-    setFormError('');
-    try {
-      // 站点栏允许填 `github.com` 或 `https://github.com`：协议跟着输入走，默认 https
-      await ipc.saveCredential(
-        repoPath,
-        protocolFromRemoteUrl(draft.host),
-        draft.host,
-        draft.username,
-        draft.token,
-      );
-      setAdding(false);
-      setDraft(EMPTY_DRAFT);
-      await reloadCreds();
-      pushToast('ok', '凭据已保存', '已交给系统凭据助手，命令行 git 也能用');
-    } catch (error) {
-      setFormError(describe(error));
-    } finally {
-      setSavingCred(false);
-    }
-  };
 
   const checkCredential = async (meta: CredentialMeta): Promise<void> => {
     setBusyHost(meta.host);
@@ -212,8 +190,6 @@ export function AccountSettings(): ReactElement {
    * 端着一张旧列表让他勾，勾完点导入才发现「后端说这条读不出来」，白跑一趟。
    */
   const openImport = async (): Promise<void> => {
-    setAdding(false);
-    setFormError('');
     setImportOpen(true);
     setPicked([]);
     setScanRows(null);
@@ -246,8 +222,6 @@ export function AccountSettings(): ReactElement {
       setImportBusy(false);
     }
   };
-
-  const draftTokenPage = tokenPageUrl(draft.host);
 
   if (loading) {
     return <div className="set-note is-dim">正在读取署名与凭据…</div>;
@@ -369,13 +343,17 @@ export function AccountSettings(): ReactElement {
           <button
             className="btn"
             type="button"
+            title="打开登录卡"
             onClick={() => {
-              closeImport();
-              setAdding((open) => !open);
-              setFormError('');
+              /*
+               * 走统一登录卡（v1.3）：探测凭据助手、GitHub 网页授权、保存都只有那一份
+               * 实现。账号弹窗会被单槽替换掉，凭据存好后登录卡把人送回来、列表重拉。
+               * `host` 带当前仓库首个远端的主机名（多半就是要登录的那个站点）。
+               */
+              setOverlay({ kind: 'login', host: repoRemoteHost });
             }}
           >
-            {adding ? '取消添加' : '添加凭据'}
+            添加凭据
           </button>
         </div>
         <p className="set-note">
@@ -540,17 +518,17 @@ export function AccountSettings(): ReactElement {
                         type="button"
                         disabled={busy}
                         onClick={() => {
-                          closeImport();
-                          setAdding(true);
-                          setFormError('');
-                          setDraft({ host: cred.host, username: cred.username, token: '' });
-                          window.setTimeout(() => {
-                            // jsdom 没有 scrollIntoView，老 WebView 也不保证有：有才滚。
-                            const node = formRef.current;
-                            if (node !== null && typeof node.scrollIntoView === 'function') {
-                              node.scrollIntoView({ block: 'nearest' });
-                            }
-                          }, 0);
+                          /*
+                           * 「重新登录」= 打开同一张登录卡，站点 / 用户名预填这一行
+                           * （v1.3）。以前它把下面那段内联表单填好再滚过去，表单删掉
+                           * 之后这条路直通登录卡 —— 那张卡认得 Device Flow / 网页授权，
+                           * 比内联表单能做的事多。
+                           */
+                          setOverlay({
+                            kind: 'login',
+                            host: cred.host,
+                            username: cred.username,
+                          });
                         }}
                       >
                         重新登录
@@ -572,123 +550,6 @@ export function AccountSettings(): ReactElement {
             })}
           </div>
         )}
-
-        {adding ? (
-          <div className="acct-form" ref={formRef}>
-            <div className="acct-form-row">
-              <label className="field">
-                <span className="field-k">站点</span>
-                <input
-                  type="text"
-                  value={draft.host}
-                  placeholder="github.com 或 https://github.com"
-                  autoComplete="off"
-                  spellCheck={false}
-                  disabled={savingCred}
-                  onChange={(event) => {
-                    setDraft((prev) => ({ ...prev, host: event.target.value }));
-                    setFormError('');
-                  }}
-                />
-              </label>
-              <label className="field">
-                <span className="field-k">用户名</span>
-                <input
-                  type="text"
-                  value={draft.username}
-                  placeholder="站点上的登录名"
-                  autoComplete="off"
-                  spellCheck={false}
-                  disabled={savingCred}
-                  onChange={(event) => {
-                    setDraft((prev) => ({ ...prev, username: event.target.value }));
-                    setFormError('');
-                  }}
-                  onPaste={(event) => {
-                    // 粘进来的账号常带前后空白：看不见，却会让认证失败（同登录表单）
-                    if (applyTrimmedPaste(event, (username) => {
-                      setDraft((prev) => ({ ...prev, username }));
-                    })) {
-                      setFormError('');
-                    }
-                  }}
-                />
-              </label>
-            </div>
-            <label className="field">
-              <span className="field-k">访问令牌</span>
-              <input
-                type="password"
-                value={draft.token}
-                placeholder="粘贴 Personal Access Token"
-                autoComplete="off"
-                spellCheck={false}
-                disabled={savingCred || noHelper}
-                onChange={(event) => {
-                  setDraft((prev) => ({ ...prev, token: event.target.value }));
-                  setFormError('');
-                }}
-                onPaste={(event) => {
-                  // 令牌从网页 / 聊天里复制常带换行：这行是「看不见的密码错误」的最大来源
-                  if (applyTrimmedPaste(event, (token) => {
-                    setDraft((prev) => ({ ...prev, token }));
-                  })) {
-                    setFormError('');
-                  }
-                }}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter') {
-                    event.preventDefault();
-                    void saveCredential();
-                  }
-                }}
-              />
-            </label>
-            <div className="acct-form-note">
-              {draftTokenPage === null ? (
-                <span>请到该站点的「个人设置 → 访问令牌」里创建，再把令牌粘回来。</span>
-              ) : (
-                <button
-                  className="text-link"
-                  type="button"
-                  onClick={() => {
-                    if (draftTokenPage !== null) {
-                      void openExternal(draftTokenPage);
-                    }
-                  }}
-                >
-                  在浏览器中创建令牌 →
-                </button>
-              )}
-              <span className="dim"> 令牌只会交给系统凭据助手，ZGit 不保存副本。</span>
-            </div>
-            <div className="err">{formError}</div>
-            <div className="acct-form-actions">
-              <button
-                className="btn"
-                type="button"
-                disabled={savingCred}
-                onClick={() => {
-                  setAdding(false);
-                  setDraft(EMPTY_DRAFT);
-                  setFormError('');
-                }}
-              >
-                取消
-              </button>
-              <button
-                className="btn primary"
-                type="button"
-                disabled={!canSubmitCred}
-                onClick={() => {
-                  void saveCredential();
-                }}
-              >
-                {savingCred ? '保存中…' : '保存凭据'}
-              </button>
-            </div>
-          </div>
-        ) : null}
       </section>
     </div>
   );

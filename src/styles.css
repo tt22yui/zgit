@@ -7518,20 +7518,19 @@ body.is-col-resizing { cursor: col-resize; user-select: none; }
 .acct-chip[data-tone="muted"] { color: var(--text-3); background: var(--bg-hover); }
 .acct-row .btn { height: 26px; padding: 0 8px; font-size: var(--fs-xs); flex: none; }
 
+/*
+ * `.acct-form` 这一组现在只剩「从系统凭据导入」面板在用（标题 / 列表 / 底部按钮）。
+ *
+ * v1.3 删掉了原来的「添加凭据」内联表单（站点 / 用户名 / 访问令牌），它专用的两条
+ * 规则随它一起走：`.acct-form-row`（站点 + 用户名两列栅格）与 `.acct-form-note`
+ * （令牌页链接那行灰字）。录入改走登录卡（`.lg-*`），这边不再需要。
+ */
 .acct-form {
   margin-top: 10px;
   padding: 12px;
   border: 1px solid var(--border-strong);
   border-radius: var(--r);
   background: var(--bg);
-}
-.acct-form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
-.acct-form .field { margin-bottom: 10px; }
-.acct-form-note {
-  color: var(--text-3);
-  font-size: var(--fs-2xs);
-  line-height: 1.6;
-  margin-top: -2px;
 }
 .acct-form-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
 .acct-form-head {
@@ -7675,8 +7674,8 @@ label.acct-row { cursor: pointer; user-select: none; }
  * 「所有把内容放进 .modal-b 的弹窗」生效。账号弹窗是第一个受害者 ——
  * `.acct-id` 里那两个 `<label class="field">` 被塞了 `margin-bottom: 10px`，
  * 最后一个（邮箱）还被 `:last-of-type` 压成 2px，两列署名框一高一矮。
- * `.field` 的完整用法清单：`AccountSettings.tsx`（不想要这些边距，自己
- * 用 `.acct-form .field` 管）与 `CloneModal.tsx`（要的就是这一套）。
+ * `.field` 的完整用法清单：`AccountSettings.tsx`（署名两列，边距由 `.acct-id` 的
+ * grid `gap` 管）与 `CloneModal.tsx`（要的就是这一套）。
  *
  * 以后再加「用 `.field` 的弹窗」，请**同时**把它的边距写在自己的作用域里，
  * 不要再往 `.modal-b` 上挂 —— 那正是这条回归的成因。

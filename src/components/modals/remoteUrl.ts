@@ -61,3 +61,33 @@ export function hostFromRemoteUrl(url: string): string {
   }
   return '';
 }
+
+/**
+ * 把用户在「站点」栏里打的一行字归一成凭据助手认得的 `host[:port]`（v1.3）。
+ *
+ * 为什么需要它：`hostFromRemoteUrl` 只认**完整远端地址**，裸主机一律返回空串 ——
+ * 而主动登录（账号弹窗的「添加凭据」）时用户手里没有远端地址，他只会在那一栏打
+ * `github.com`。三种写法都要认：
+ *
+ * 1. 裸主机：`github.com` / `192.168.8.160:8080`（最常见）；
+ * 2. 带协议：`https://github.com` / `http://192.168.8.160:8080/g/r.git`；
+ * 3. scp 风格（从命令行 `git remote -v` 里抄来的）：`git@github.com:a/b.git`。
+ *
+ * 先按原样交给 `hostFromRemoteUrl`（它认得 2、3），认不出（返回空串）才补一个协议
+ * 再解析一遍 —— 这就是 1 那条路。补的协议由 `protocolFromRemoteUrl` 决定，
+ * 所以 `http://` 开头的输入不会被改写成 https。
+ *
+ * 返回值**已小写**（`hostFromRemoteUrl` 内部就是小写），非默认端口原样保留。
+ * 解析不出来（空串 / 一堆空格 / 纯乱码）时返回空串，调用方据此拦住提交。
+ */
+export function normalizeSiteHost(text: string): string {
+  const trimmed = text.trim();
+  if (trimmed === '') {
+    return '';
+  }
+  const direct = hostFromRemoteUrl(trimmed);
+  if (direct !== '') {
+    return direct;
+  }
+  return hostFromRemoteUrl(`${protocolFromRemoteUrl(trimmed)}://${trimmed}`);
+}

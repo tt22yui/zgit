@@ -220,6 +220,23 @@ export type Overlay =
    * 没有参数：内容是一个固定的 `<AccountSettings />`，不存在「落到某个分组」的需求。
    */
   | { kind: 'account' }
+  /**
+   * **主动登录**（v1.3：账号弹窗里的「添加凭据 / 重新登录」）。
+   *
+   * 它与 `{ kind: 'error' }` 里的 `AUTH_REQUIRED` **共用同一张登录卡**
+   * （`components/modals/errorModal.tsx` 的 `loginOpen` 分支，`data-region="auth-login"`）——
+   * 那张卡已经有账号密码、凭据助手探测、GitHub 网页授权与保存，再造一套只会让
+   * 「怎么登录」这件事在代码里有两份实现，迟早对不上。
+   *
+   * 两处差别，都在 `errorModal.tsx` 的 `standalone` 里：
+   * 1. **主机名的来源** —— `error` 那条路是「推送 / 拉取 / 克隆被站点拒绝」，主机名
+   *    从远端地址推导；这条路是用户在账号页主动录入，没有「刚才那个远端」可言，所以
+   *    `host` 为空 / 省略 = 让用户在卡上**填站点**（登录卡会多一栏「站点」），
+   *    `host` 有值 = 带上预填（「重新登录」用这一支，站点 / 用户名都来自那一行凭据）；
+   * 2. **收尾** —— 保存成功或取消都回到账号弹窗（`{ kind: 'account' }`），
+   *    且不重试任何「刚才失败的操作」：这里根本没有失败的操作。
+   */
+  | { kind: 'login'; host?: string; username?: string }
   | { kind: 'diff'; path: string; context: string }
   /** R-4：游离 HEAD 上提交前的确认弹窗 */
   | { kind: 'detachedCommit' }

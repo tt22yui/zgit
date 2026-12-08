@@ -18,7 +18,7 @@ import type { CredentialProbe, DeviceCodeInfo, DevicePollInfo } from '../../lib/
 import { useAppStore, type ClonePrefill } from '../../store';
 import { IconAppTile, IconCopy, IconGitHub, IconWarn } from '../Icons';
 import { ModalShell } from './shell';
-import { hostFromRemoteUrl, protocolFromRemoteUrl } from './remoteUrl';
+import { hostFromRemoteUrl, normalizeSiteHost, protocolFromRemoteUrl } from './remoteUrl';
 
 /* ==================== R-7 / R-11：按错误码渲染的弹窗 ==================== */
 
@@ -57,6 +57,7 @@ export function ErrorModal({
   path,
   remoteUrl,
   prefill,
+  login,
 }: {
   error: AppError;
   context: string;
@@ -66,7 +67,26 @@ export function ErrorModal({
   remoteUrl?: string;
   /** clone 场景的回程票：保存成功后回到克隆框并把这两项填回去 */
   prefill?: ClonePrefill;
+  /**
+   * **独立登录**（v1.3）：账号弹窗的「添加凭据 / 重新登录」借这张卡，传的就是它。
+   *
+   * 传了它（哪怕是空对象）= 独立登录模式，四处行为跟「错误路径」分开：
+   * 1. 多一栏可编辑的「站点」（用户主动录入时手里没有远端地址可推导）；
+   * 2. 用户名 / 站点按调用方给的预填（「重新登录」用当前行的那两个值）；
+   * 3. 标题写死「登录站点」—— 这里没有「你还未登录」的上下文（不是某次操作被拒）；
+   * 4. 保存成功 / 取消都**回到账号弹窗**，且绝不重试任何操作。
+   *
+   * 省略它就是原来的错误路径，一个字都没变（`ErrorModal.auth.test.tsx` 守着这一条）。
+   */
+  login?: { host?: string; username?: string };
 }): ReactElement {
+  /**
+   * 独立登录模式（见上面的 `login` 说明）。
+   *
+   * 判定「传了没有」而不是「有没有值」：`{ host: undefined }` 也得算独立登录，
+   * 否则「添加凭据」（站点留空让用户自己填）会被当成错误路径。
+   */
+  const standalone = login !== undefined;
   const repo = useAppStore((state) => state.repo);
   const setOverlay = useAppStore((state) => state.setOverlay);
   const pushToast = useAppStore((state) => state.pushToast);
@@ -103,8 +123,19 @@ export function ErrorModal({
    * 原来默认 `git` —— 那是 SSH 远端约定俗成的账号名，在 HTTP(S) 这张表里几乎总是错的
    * （GitLab 要的是登录名 / 邮箱，GitHub 是你的账号名）。预填一个错值比留空更糟：
    * 用户不检查就直接点保存，然后拿到一次莫名其妙的 401。
+   *
+   * 这条理由只管**错误路径**：独立登录（账号弹窗的「重新登录」）时，用户名是调用方
+   * 从那一行凭据里带进来的真值，不是猜的，所以照填 —— 见 `login?.username`。
    */
-  const [username, setUsername] = useState('');
+  const [username, setUsername] = useState(login?.username ?? '');
+  /**
+   * 「站点」栏的值（v1.3，**只在独立登录模式渲染**）。
+   *
+   * 错误路径上主机名是推导出来的、用户改不了（他做的就是「登录这个远端」）；
+   * 主动登录时没有远端可推导 —— 「添加凭据」默认空，「重新登录」带当前行的 host，
+   * 用户也可能想顺手改成自建站点，所以这一栏是可编辑的真输入框。
+   */
+  const [site, setSite] = useState(login?.host ?? '');
   const [token, setToken] = useState('');
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState('');
@@ -134,9 +165,25 @@ export function ErrorModal({
   const workDir = path ?? repo?.path ?? '';
   const remoteName = repo?.remotes[0] ?? 'origin';
   const url = remoteUrl ?? repo?.remoteUrls?.[remoteName] ?? '';
-  const host = hostFromRemoteUrl(url);
-  /** 凭据要按远端真实协议存：http 站点按 https 存会「存成功但查不到」（克隆弹窗死循环） */
-  const protocol = protocolFromRemoteUrl(url);
+  /**
+   * 凭据归到哪台主机名下（`git credential approve` 的 `host=`）。
+   *
+   * 两条来源，**只有独立登录读用户输入**：
+   * - 错误路径：从远端地址推导（`hostFromRemoteUrl`），取不出来就是空串，
+   *   提交时拦住并让用户去终端配置；
+   * - 独立登录：读「站点」栏，经 `normalizeSiteHost` 归一 —— 用户打的是裸主机
+   *   `github.com`，而 `hostFromRemoteUrl` 只认完整地址，裸主机它一律返回空串，
+   *   不归一就会变成「填了站点还说认不出主机名」。
+   */
+  const siteHost = standalone ? normalizeSiteHost(site) : hostFromRemoteUrl(url);
+  const host = siteHost;
+  /**
+   * 凭据要按远端真实协议存：http 站点按 https 存会「存成功但查不到」（克隆弹窗死循环）。
+   *
+   * 独立登录时协议跟着「站点」栏走（用户打 `http://192.168.8.160:8080` 就得存 http），
+   * 默认 https。
+   */
+  const protocol = standalone ? protocolFromRemoteUrl(site) : protocolFromRemoteUrl(url);
   /** 一个凭据助手都没有：`approve` 存不了东西，表单不该出现 */
   const noHelper = probe !== null && !probe.hasHelper;
 
@@ -167,12 +214,19 @@ export function ErrorModal({
   /**
    * 主按钮文案：说清「点下去会发生什么」。
    *
+   * - 独立登录（账号页的「添加凭据 / 重新登录」）：只存，没有任何操作会因此重跑，
+   *   所以是「保存凭据」—— 这句话也是那个入口原来的按钮文案，用户的预期没变；
    * - clone 回来的一趟：凭据存好直接开始克隆（`登录并克隆`）；
    * - 有 `authRetry`（push 失败留下的记录）：存完自动重推（`保存并重试`）；
    * - 其余（例如 pull 失败）：只存，不假装会重试（`保存`）。
    */
-  const submitLabel =
-    prefill !== undefined ? '登录并克隆' : authRetry !== null ? '保存并重试' : '保存';
+  const submitLabel = standalone
+    ? '保存凭据'
+    : prefill !== undefined
+      ? '登录并克隆'
+      : authRetry !== null
+        ? '保存并重试'
+        : '保存';
 
   const openTerminal = (): void => {
     if (workDir === '') {
@@ -473,19 +527,24 @@ export function ErrorModal({
 
   /** 用户名输入框：登录面板展开时把焦点放进去，省得用户再点一次 */
   const userRef = useRef<HTMLInputElement | null>(null);
+  /** 「站点」输入框（只在独立登录时渲染）—— 那种模式下它才是表单的第一栏 */
+  const siteRef = useRef<HTMLInputElement | null>(null);
 
   /**
-   * 取消：**关掉整个弹窗**（v1.2.5）。
+   * 取消：**关掉整个弹窗**（v1.2.5）；独立登录时**回到账号弹窗**（v1.3）。
    *
    * 以前「取消」是退到那张「需要登录这个站点」的错误屏（那时登录卡是它上面的一层）。
    * 中间那层删掉之后，登录卡就是这一屏唯一的样子，退无可退 —— 取消的意思只能是
    * 「这次不登录了，放弃刚才那个操作」。顺带清掉已填内容：凭据没存成时留着它没有意义，
    * 下次打开还会看见上次的错值。
+   *
+   * 独立登录那一支不一样：它是从账号页**点开**的，取消就该回到账号页（那里还有半截
+   * 没做完的事），而不是把整个弹窗关掉扔回主界面。
    */
   const cancelLogin = (): void => {
     setFormError('');
     setToken('');
-    setOverlay(null);
+    setOverlay(standalone ? { kind: 'account' } : null);
   };
 
   /**
@@ -538,6 +597,9 @@ export function ErrorModal({
   /*
    * 卡片一出现（或从授权码面板退回来）就把焦点放到第一个输入框。
    *
+   * 「第一个」随模式变：独立登录时表单第一栏是「站点」，「重新登录」带进来的用户名
+   * 已经是真值、站点才可能要改；错误路径仍是用户名（主机名是推导出来的，没得填）。
+   *
    * 依赖里带 `probe` 是必需的：探测还没回来时表单**根本没渲染**（那时屏上是「正在检查凭据助手…」），
    * 首帧拿到的 ref 是 null；等探测回来、表单真正出现，才有东西可以聚焦。
    * `deviceOpening` 也要排除：那 1 秒屏上是「正在向 GitHub 申请授权码…」，表单还没出来。
@@ -547,8 +609,9 @@ export function ErrorModal({
     if (!loginOpen || device !== null || deviceOpening) {
       return;
     }
-    (userRef.current ?? passwordRef.current)?.focus();
-  }, [loginOpen, device, deviceOpening, probe]);
+    const first = standalone ? siteRef.current : userRef.current;
+    (first ?? userRef.current ?? passwordRef.current)?.focus();
+  }, [loginOpen, device, deviceOpening, probe, standalone]);
 
   /**
    * 粘贴时把前后的空白删掉（v1.2.x）。
@@ -578,7 +641,11 @@ export function ErrorModal({
     const user = username.trim();
     const secret = token.trim();
     if (host === '') {
-      setFormError('没能从远端地址里认出主机名，去终端配置更稳妥');
+      setFormError(
+        standalone
+          ? '请填写站点（例如 github.com）'
+          : '没能从远端地址里认出主机名，去终端配置更稳妥',
+      );
       return;
     }
     if (user === '') {
@@ -606,12 +673,20 @@ export function ErrorModal({
   /**
    * 凭据进系统助手之后的共同收尾（手填密码与网页授权拿到令牌，走同一条路）。
    *
+   * - **独立登录**（账号页点开的那条）：回到账号弹窗，列表会随之重新拉一次
+   *   （`AccountSettings` 挂载即 `load()`），用户马上能看见刚存的那一行。
+   *   这里**绝不** `retryAfterAuth()` —— 他没有「刚才失败的操作」，那是错误路径的事；
    * - clone 来的：直接开始克隆（v1.2.x；以前会把地址送回克隆框让用户再点一次，
    *   那一跳纯属多余，失败时仍带着同一张 `prefill` 回程票）；
    * - 其它（推送失败留下的记录）：关窗并重跑那次操作。
    */
   const finishAfterSaved = async (): Promise<void> => {
     setToken('');
+    if (standalone) {
+      pushToast('ok', '凭据已保存', '已交给系统凭据助手，命令行 git 也能用');
+      setOverlay({ kind: 'account' });
+      return;
+    }
     if (prefill !== undefined) {
       setOverlay(null);
       const failure = await cloneRepo(prefill.url, prefill.dir, {
@@ -702,7 +777,7 @@ export function ErrorModal({
           <IconAppTile />
         </div>
         <div className="lg-ttl" id="login-ttl">
-          {dev === null ? '你还未登录' : '请复制后粘贴到 GitHub'}
+          {dev === null ? (standalone ? '登录站点' : '你还未登录') : '请复制后粘贴到 GitHub'}
         </div>
 
         <div data-region="auth-login">
@@ -912,6 +987,33 @@ export function ErrorModal({
           ) : (
             /* ---------- 账号密码（正路） ---------- */
             <>
+              {/*
+                独立登录才有的「站点」栏（v1.3）。
+                错误路径上主机名从远端地址推导、用户改不了；主动登录时没有远端可推导
+                （「添加凭据」默认空，「重新登录」带当前行的 host），必须让人自己填。
+                版式复用 `.lg-field` / `.lg-field-k`，不新造类。
+              */}
+              {standalone ? (
+                <label className="lg-field">
+                  <span className="lg-field-k">站点</span>
+                  <input
+                    ref={siteRef}
+                    type="text"
+                    value={site}
+                    placeholder="github.com 或 https://github.com"
+                    autoComplete="off"
+                    spellCheck={false}
+                    disabled={saving}
+                    onChange={(event) => {
+                      setSite(event.target.value);
+                      setFormError('');
+                    }}
+                    onPaste={(event) => {
+                      pasteTrimmed(event, setSite);
+                    }}
+                  />
+                </label>
+              ) : null}
               <label className="lg-field">
                 <span className="lg-field-k">用户名</span>
                 <input

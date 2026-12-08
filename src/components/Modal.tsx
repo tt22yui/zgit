@@ -16,6 +16,7 @@
  */
 import type { ReactElement } from 'react';
 
+import { AppError } from '../lib/err';
 import { useAppStore } from '../store';
 import { usePresence } from '../hooks/usePresence';
 import { AccountModal } from './AccountModal';
@@ -50,6 +51,21 @@ import {
  */
 export { hostFromRemoteUrl } from './modals/remoteUrl';
 export { TabAliasModal, TabGroupModal };
+
+/**
+ * `{ kind: 'login' }` 借来的「错误」（v1.3）。
+ *
+ * 主动登录（账号弹窗的「添加凭据 / 重新登录」）用的是**同一张登录卡**，而那张卡的
+ * 入口契约是 `ErrorModal` 的 `error` prop —— 它按 `error.code` 决定初值
+ * （`loginOpen` 直接为 true）并按错误码表取标题 / 提示 / 动作。
+ *
+ * 这个常量就是为了满足那份契约：`AUTH_REQUIRED` 是唯一能「一进来就是登录卡」的错误码。
+ * **它不会被展示给用户** —— 独立登录模式下标题写死成「登录站点」（见 `errorModal.tsx`
+ * 里的 `standalone` 分支），码表里的 `title` / `hint` / `actions` 一个字都不渲染
+ * （那些人走的是 `ModalShell` 那一支，而独立登录必然是 `loginOpen === true`）。
+ * `message` 留着，是为了万一将来有人把它挤进错误屏时不至于空白一片。
+ */
+const LOGIN_ERROR = new AppError('AUTH_REQUIRED', '需要登录这个站点', null);
 
 /** 弹窗宿主：按 `overlay` 挂载对应弹窗（同一时刻只允许一个）。 */
 export function ModalHost(): ReactElement | null {
@@ -167,6 +183,24 @@ export function ModalHost(): ReactElement | null {
      * 否则「为什么拉不下来」会有两份判据，迟早对不上。
      */
     content = <PullBlockedModal info={overlay.info} />;
+  } else if (typeof overlay === 'object' && overlay.kind === 'login') {
+    /*
+     * 主动登录（v1.3）：账号弹窗的「添加凭据 / 重新登录」打开的登录卡。
+     *
+     * 与下面 `error` 那一支**同一张卡**（同一个组件、同一段 JSX），区别只在多传了
+     * `login` —— 它让卡片切到「独立登录」：多一栏可编辑的「站点」、保存 / 取消都
+     * 回到账号弹窗，绝不重试任何操作。逐条差异见 `errorModal.tsx` 的 `standalone`。
+     *
+     * 刻意排在 `error` **之前**：两支渲染的是同一张卡，挨着放才读得出
+     * 「一张卡两种入口」，也免得将来有人在中间插一条分支把这对拆开。
+     */
+    content = (
+      <ErrorModal
+        error={LOGIN_ERROR}
+        context="登录站点"
+        login={{ host: overlay.host, username: overlay.username }}
+      />
+    );
   } else if (typeof overlay === 'object' && overlay.kind === 'error') {
     // v0.3.4：`path` / `remoteUrl` / `prefill` 只在 clone 失败时有值（那时 store 里可能没有该仓库）
     content = (
@@ -190,7 +224,17 @@ export function ModalHost(): ReactElement | null {
       role="presentation"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) {
-          setOverlay(null);
+          /*
+           * 点蒙层 = 「取消」。绝大多数弹窗的取消就是关掉一切；独立登录是唯一例外
+           * （v1.3）：它是从账号页点开的，取消要回账号页 —— 与卡里那颗「取消」、
+           * 以及 Esc（`errorModal.tsx` 的 `cancelLogin`）保持一致。三条出口对一个
+           * 动作给出两种结果的界面，用户没法预期。
+           */
+          setOverlay(
+            typeof overlay === 'object' && overlay !== null && overlay.kind === 'login'
+              ? { kind: 'account' }
+              : null,
+          );
         }
       }}
     >
