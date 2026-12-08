@@ -10,9 +10,11 @@ import {
   credentialStatusText,
   credentialStatusTone,
   hostInitial,
+  importRows,
   tokenPageUrl,
   webAuthPageUrl,
 } from './account';
+import type { CredentialMeta, SystemCredential } from './types';
 
 describe('tokenPageUrl', () => {
   it('GitHub：带 repo + read:user 范围，描述写 ZGit', () => {
@@ -79,5 +81,52 @@ describe('hostInitial', () => {
     expect(hostInitial('github.com')).toBe('G');
     expect(hostInitial('  gitee.com')).toBe('G');
     expect(hostInitial('')).toBe('?');
+  });
+});
+
+/** 造一条扫描结果；只写测试关心的字段。 */
+function scanned(host: string, readable = true, protocol = 'https'): SystemCredential {
+  return { protocol, host, username: 'me', readable };
+}
+
+/** 造一条已有元数据。 */
+function existing(host: string): CredentialMeta {
+  return { protocol: 'https', host, username: 'me', addedAt: '', checkedAt: null, status: 'unknown' };
+}
+
+describe('importRows', () => {
+  it('已在列表里的标 exists，其余照原样', () => {
+    const rows = importRows([scanned('github.com'), scanned('gitee.com')], [existing('gitee.com')]);
+    expect(rows.map((row) => [row.host, row.exists])).toEqual([
+      ['github.com', false],
+      ['gitee.com', true],
+    ]);
+  });
+
+  it('exists 比对不区分大小写、容忍两侧空白', () => {
+    const rows = importRows([scanned(' GitHub.com ')], [existing('github.com')]);
+    expect(rows[0]?.exists).toBe(true);
+  });
+
+  it('排序：能读的在前、已有的沉底、同组按 host 字母序', () => {
+    const rows = importRows(
+      [
+        scanned('zeta.example.com'),
+        scanned('alpha.example.com'),
+        scanned('broken.example.com', false),
+        scanned('already.example.com'),
+      ],
+      [existing('already.example.com')],
+    );
+    expect(rows.map((row) => row.host)).toEqual([
+      'alpha.example.com',
+      'zeta.example.com',
+      'broken.example.com',
+      'already.example.com',
+    ]);
+  });
+
+  it('一条都没有时返回空数组（面板据此显示「没找到」）', () => {
+    expect(importRows([], [])).toEqual([]);
   });
 });

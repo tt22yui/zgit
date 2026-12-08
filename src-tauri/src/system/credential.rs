@@ -519,6 +519,155 @@ fn percent_encode(value: &str) -> String {
     out
 }
 
+/* ==================== 从系统凭据库导入（只补元数据，不搬令牌） ==================== */
+
+/// 系统凭据库里扫到的一条 git 记录（**不含令牌**）。
+///
+/// 它只是「本机还存着这个站点」的凭证（字面意思），用来把元数据表补全；
+/// 令牌本来就躺在助手里，导入动作不搬运任何密钥。
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SystemCredential {
+    /// `http` / `https`
+    pub protocol: String,
+    /// 归一化后的主机名（非默认端口会带上，如 `192.168.8.160:8080`）
+    pub host: String,
+    /// 助手回显的用户名；读不出来时是空串（GCM 不总是回显）
+    pub username: String,
+    /// 能不能真的用 `git credential fill` 换回令牌。
+    ///
+    /// `false` 的行前端只展示、不许勾选：勾了也只会得到一条「未验证、点开就说没找到」的记录。
+    pub readable: bool,
+}
+
+/// 从 `cmdkey /list` 的输出里抠出 git 的凭据目标（`git:<protocol>://<host>`）。
+///
+/// 为什么不按行、不按「目标:」前缀解析：`cmdkey` 用**控制台代码页**输出，中文 Windows 上是
+/// GBK，按 UTF-8 解会把「目标:」变成乱码。但目标名本身是纯 ASCII，换任何代码页都原样保留
+/// —— 所以只认这段模式，别的字节一概不管（本机实测四条全中，乱码也不影响）。
+///
+/// 同一台机器上 `http` 与 `https` 可能各存一份，而元数据表按 **host 唯一**
+/// （见 [`upsert_meta_with`]），所以这里就合并掉：优先留 `https` 那条。
+pub fn parse_cmdkey_targets(text: &str) -> Vec<(String, String)> {
+    let bytes = text.as_bytes();
+    let mut out: Vec<(String, String)> = Vec::new();
+    let mut consumed = 0usize;
+    for (start, _) in text.match_indices("git:") {
+        if start < consumed {
+            continue;
+        }
+        // `digit:` 这类假命中：前一个字符是字母数字就跳过
+        if start > 0 && bytes[start - 1].is_ascii_alphanumeric() {
+            continue;
+        }
+        let tail = &text[start + 4..];
+        let end = tail
+            .find(|ch: char| {
+                !(ch.is_ascii_alphanumeric() || matches!(ch, ':' | '/' | '.' | '-' | '_' | '@' | '[' | ']'))
+            })
+            .unwrap_or(tail.len());
+        consumed = start + 4 + end;
+        // 没有 `://` 的目标不是 URL 形态（`git:something`），跳过
+        let Some((scheme, host_port)) = tail[..end].split_once("://") else {
+            continue;
+        };
+        let protocol = normalize_protocol(scheme);
+        let host = normalize_host_for(host_port, &protocol);
+        if host.is_empty() {
+            continue;
+        }
+        match out.iter_mut().find(|(_, seen)| seen.eq_ignore_ascii_case(&host)) {
+            Some(slot) => {
+                if protocol == "https" {
+                    slot.0 = protocol;
+                }
+            }
+            None => out.push((protocol, host)),
+        }
+    }
+    out
+}
+
+/// 扫系统凭据库里的 git 记录（**只读、不联网、不改任何 git 配置**）。
+///
+/// Windows 走 `cmdkey /list` + `git credential fill`；其它平台返回空 —— macOS 的
+/// `osxkeychain` 没有枚举接口（`security dump-keychain` 要用户逐条点授权），
+/// Linux 的 Secret Service 同理，为一份「列表好看」换一串授权弹窗不划算。
+#[cfg(windows)]
+pub fn scan_system(repo: Option<&Path>) -> Vec<SystemCredential> {
+    let targets = parse_cmdkey_targets(&list_credential_targets());
+    ::log::debug!("系统凭据库扫到 {} 条 git 记录", targets.len());
+    targets
+        .into_iter()
+        .map(|(protocol, host)| {
+            let (username, readable) = fill_pair(&protocol, repo, &host);
+            SystemCredential {
+                protocol,
+                host,
+                username,
+                readable,
+            }
+        })
+        .collect()
+}
+
+#[cfg(not(windows))]
+pub fn scan_system(_repo: Option<&Path>) -> Vec<SystemCredential> {
+    Vec::new()
+}
+
+/// 只凭 `protocol + host` 从助手读回（用户名, 是否能读到令牌）。
+///
+/// 与 [`fill`] 的区别：这里**不知道用户名**（系统凭据库里可能存着任意账号），
+/// 所以载荷里不写 `username` 行 —— `git credential fill` 会把匹配到的那条的 username
+/// 一起回显（2026-12-08 本机实测：只喂 protocol / host，两者都能拿到）。
+///
+/// 令牌读出来只为证明「这条真能读」，**当场丢弃**：不进返回值、不进日志、不进错误。
+fn fill_pair(protocol: &str, repo: Option<&Path>, host: &str) -> (String, bool) {
+    let dir = working_dir(repo);
+    // 结尾的空行是 git 认「输入结束」的标记，少了会一直等
+    let payload = format!("protocol={protocol}\nhost={host}\n\n");
+    let args = ["-c", "credential.interactive=never", "credential", "fill"];
+    let Ok(out) = GitRunner::run(&dir, &args, Some(payload.as_str()), LOCAL_TIMEOUT) else {
+        return (String::new(), false);
+    };
+    if !out.ok() {
+        return (String::new(), false);
+    }
+    let (username, password) = parse_fill_output(&out.stdout);
+    let readable = password.is_some_and(|value| !value.is_empty());
+    (username.unwrap_or_default(), readable)
+}
+
+/// `cmdkey /list` 的 stdout（按 lossy UTF-8 解，中文头部会成为乱码，不影响目标名）。
+///
+/// 失败一律降级成空串：这只是「能不能多导几条」的锦上添花，不该让设置页报错。
+#[cfg(windows)]
+fn list_credential_targets() -> String {
+    use std::os::windows::process::CommandExt;
+
+    let mut cmd = Command::new("cmdkey");
+    cmd.arg("/list");
+    // 不读 stdin：这个命令从不提问，但保险一点不继承父进程的管道
+    cmd.stdin(Stdio::null());
+    // 与 `where` 探测同值：控制台程序不给这个 flag 会闪一下黑框
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    match cmd.output() {
+        Ok(out) if out.status.success() => String::from_utf8_lossy(&out.stdout).into_owned(),
+        Ok(out) => {
+            ::log::debug!(
+                "cmdkey /list 退出码 {:?}（视为没有可导入的记录）",
+                out.status.code()
+            );
+            String::new()
+        }
+        Err(e) => {
+            ::log::warn!("跑 cmdkey 失败（视为没有可导入的记录）：{e}");
+            String::new()
+        }
+    }
+}
+
 /* ==================== 凭据元数据（prefs.json，不含令牌） ==================== */
 
 /// 保存成功后记一条元数据；同一 host 只保留最新一条（V1 = 每站一把）。
@@ -999,5 +1148,51 @@ mod tests {
         assert_eq!(meta.added_at, "");
         assert_eq!(meta.checked_at, None);
         assert_eq!(meta.status, "ok");
+    }
+
+    #[test]
+    fn parse_cmdkey_targets_reads_localized_output() {
+        // 中文 Windows 的真实形态：前缀是控制台代码页的乱码（GBK 按 UTF-8 解 → U+FFFD），
+        // 目标名是纯 ASCII —— 解析只认那段模式，所以乱码不影响。
+        let text = "\u{FFFD}\u{FFFD}: LegacyGeneric:target=git:https://github.com\r\n\
+                    \u{FFFD}\u{FFFD}: LegacyGeneric:target=git:http://192.168.8.160\r\n\
+                    \u{FFFD}\u{FFFD}: Domain:target=TERMSRV/192.168.8.155\r\n";
+        assert_eq!(
+            parse_cmdkey_targets(text),
+            vec![
+                ("https".to_string(), "github.com".to_string()),
+                ("http".to_string(), "192.168.8.160".to_string()),
+            ]
+        );
+    }
+
+    #[test]
+    fn parse_cmdkey_targets_prefers_https_per_host() {
+        // http / https 在助手里是两条记录，但元数据表按 host 唯一 —— 合并时留 https
+        let text = "target=git:http://gitlab.local\ntarget=git:https://gitlab.local";
+        assert_eq!(
+            parse_cmdkey_targets(text),
+            vec![("https".to_string(), "gitlab.local".to_string())]
+        );
+    }
+
+    #[test]
+    fn parse_cmdkey_targets_keeps_non_default_port() {
+        // 自建服务常见 `:8443`：吃了端口就再也匹配不上助手里那条
+        assert_eq!(
+            parse_cmdkey_targets("target=git:https://gitlab.local:8443"),
+            vec![("https".to_string(), "gitlab.local:8443".to_string())]
+        );
+    }
+
+    #[test]
+    fn parse_cmdkey_targets_ignores_noise() {
+        assert!(parse_cmdkey_targets("").is_empty());
+        // 非 git 的凭据（远程桌面、微软账号…）
+        assert!(parse_cmdkey_targets("target=Domain:target=192.168.8.20").is_empty());
+        // 假命中：`digit:` 里也含 `git:`，靠前一个字符是字母数字排除
+        assert!(parse_cmdkey_targets("target=LegacyGeneric:target=digit:7").is_empty());
+        // 不是 URL 形态，没有 `://`
+        assert!(parse_cmdkey_targets("target=git:something").is_empty());
     }
 }

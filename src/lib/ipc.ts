@@ -45,6 +45,7 @@ import type {
   StashDetail,
   StashPopResult,
   StashPushResult,
+  SystemCredential,
   StatusSnapshot,
   SyncOutcome,
   TabsSession,
@@ -229,6 +230,31 @@ export function checkCredential(
     host,
     username,
   });
+}
+
+/**
+ * #94 `scan_system_credentials` —— 扫系统凭据库里的 git 记录（设置 → 账号「从系统凭据导入」）。
+ *
+ * **只读、不联网**：只回答「本机还存着哪些站点」，令牌不会返回前端。
+ * `readable: false` 表示凭据管理器里有这个目标名、但读不出内容（换了助手就会这样），
+ * 这种行界面上只展示、不许勾选。
+ *
+ * 只覆盖 Windows 凭据管理器；`store` / `cache` 这类助手扫不到，返回空数组。
+ */
+export function scanSystemCredentials(repo: string | null = null): Promise<SystemCredential[]> {
+  return call<SystemCredential[]>('scan_system_credentials', {
+    repo: repo === null || repo.trim() === '' ? null : repo,
+  });
+}
+
+/**
+ * #95 `import_system_credentials` —— 把选中的站点补进元数据表，返回新列表。
+ *
+ * 只写元数据，**不动凭据本身**（令牌本来就躺在助手那）；后端会重扫一次确认这条还在，
+ * 所以传错 host 也不会凭空造出一条记录。写进去的状态是「未验证」。
+ */
+export function importSystemCredentials(hosts: string[]): Promise<CredentialMeta[]> {
+  return call<CredentialMeta[]>('import_system_credentials', { hosts });
 }
 
 /**

@@ -216,6 +216,9 @@ pub fn run() {
             commands::env::list_credentials,
             commands::env::forget_credential,
             commands::env::check_credential,
+            // 94~95 账号页「从系统凭据导入」（读数只为补元数据，令牌不出后端）
+            commands::env::scan_system_credentials,
+            commands::env::import_system_credentials,
             // 92~93 v1.2.x GitHub Device Flow（登录弹窗「使用网页授权」）
             commands::env::github_device_start,
             commands::env::github_device_poll,

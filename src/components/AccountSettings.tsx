@@ -17,7 +17,9 @@ import {
   credentialStatusText,
   credentialStatusTone,
   hostInitial,
+  importRows,
   tokenPageUrl,
+  type ImportRow,
 } from '../lib/account';
 import { AppError, errorDetail, errorText } from '../lib/err';
 import { openExternal } from '../lib/external';
@@ -57,6 +59,14 @@ export function AccountSettings(): ReactElement {
   const [adding, setAdding] = useState(false);
   const [draft, setDraft] = useState(EMPTY_DRAFT);
   const [formError, setFormError] = useState('');
+  /* ---- 从系统凭据导入（只补元数据，令牌不出后端） ---- */
+  const [importOpen, setImportOpen] = useState(false);
+  const [scanning, setScanning] = useState(false);
+  /** `null` = 还没扫过；`[]` = 扫了但一条都没有 */
+  const [scanRows, setScanRows] = useState<ImportRow[] | null>(null);
+  /** 勾选的 host（元数据按 host 唯一，所以用 host 当键就够） */
+  const [picked, setPicked] = useState<string[]>([]);
+  const [importBusy, setImportBusy] = useState(false);
   /** 「重新登录」把表单滚进视野：凭据多的时候表单在列表下面。 */
   const formRef = useRef<HTMLDivElement | null>(null);
 
@@ -187,6 +197,55 @@ export function AccountSettings(): ReactElement {
     }
   };
 
+  /** 关掉导入面板并清干净扫描结果（重开一定是重新扫，不留上次的勾选）。 */
+  const closeImport = (): void => {
+    setImportOpen(false);
+    setScanRows(null);
+    setPicked([]);
+  };
+
+  /**
+   * 打开导入面板：**每次重扫**。
+   *
+   * 不缓存上一次结果：用户很可能就是去凭据管理器里删了一条又回来，
+   * 端着一张旧列表让他勾，勾完点导入才发现「后端说这条读不出来」，白跑一趟。
+   */
+  const openImport = async (): Promise<void> => {
+    setAdding(false);
+    setFormError('');
+    setImportOpen(true);
+    setPicked([]);
+    setScanRows(null);
+    setScanning(true);
+    try {
+      const found = await ipc.scanSystemCredentials(repoPath);
+      setScanRows(importRows(found, creds));
+    } catch (error) {
+      setScanRows([]);
+      pushToast('error', '扫描系统凭据失败', describe(error));
+    } finally {
+      setScanning(false);
+    }
+  };
+
+  const importPicked = async (): Promise<void> => {
+    if (picked.length === 0 || importBusy) {
+      return;
+    }
+    setImportBusy(true);
+    try {
+      const count = picked.length;
+      // 后端返回整张新列表：导入只写元数据，列表就是唯一需要刷新的东西
+      setCreds(await ipc.importSystemCredentials(picked));
+      closeImport();
+      pushToast('ok', '已导入', `${count} 个站点已加进列表，令牌仍在系统凭据助手里`);
+    } catch (error) {
+      pushToast('error', '导入失败', describe(error));
+    } finally {
+      setImportBusy(false);
+    }
+  };
+
   const draftTokenPage = tokenPageUrl(draft.host);
 
   if (loading) {
@@ -301,6 +360,16 @@ export function AccountSettings(): ReactElement {
             className="btn"
             type="button"
             onClick={() => {
+              void openImport();
+            }}
+          >
+            从系统凭据导入
+          </button>
+          <button
+            className="btn"
+            type="button"
+            onClick={() => {
+              closeImport();
               setAdding((open) => !open);
               setFormError('');
             }}
@@ -310,8 +379,83 @@ export function AccountSettings(): ReactElement {
         </div>
         <p className="set-note">
           每个站点一把访问令牌，交给系统凭据助手保存（ZGit 自己不落盘），命令行 git 也能用。
-          这里只列出在 ZGit 里保存过的站点；命令行里已有的凭据不会被自动发现。
+          这里只列出在 ZGit 里保存过的站点；命令行里早就存过的那些，点「从系统凭据导入」找回来。
         </p>
+
+        {importOpen ? (
+          <div className="acct-form">
+            <div className="acct-form-head">
+              <strong>系统凭据库里的记录</strong>
+              {scanning ? <span className="dim">扫描中…</span> : null}
+            </div>
+            {scanning ? null : scanRows !== null && scanRows.length === 0 ? (
+              <div className="acct-empty">
+                没找到可导入的记录。只认 Windows 凭据管理器里
+                <code> git:https://… </code> 这样的条目；换成
+                <code> store </code>
+                /
+                <code> cache </code>
+                这类助手就扫不到了。
+              </div>
+            ) : (
+              <div className="acct-list">
+                {(scanRows ?? []).map((row) => {
+                  const disabled = row.exists || !row.readable;
+                  return (
+                    <label
+                      className="acct-row"
+                      key={`${row.protocol}:${row.host}`}
+                      data-disabled={disabled ? '1' : undefined}
+                    >
+                      <input
+                        className="acct-pick"
+                        type="checkbox"
+                        checked={picked.includes(row.host)}
+                        disabled={disabled || importBusy}
+                        onChange={(event) => {
+                          setPicked((prev) =>
+                            event.target.checked
+                              ? [...prev, row.host]
+                              : prev.filter((host) => host !== row.host),
+                          );
+                        }}
+                      />
+                      <span className="acct-avatar" aria-hidden="true">
+                        {hostInitial(row.host)}
+                      </span>
+                      <span className="acct-main">
+                        <span className="acct-host">{row.host}</span>
+                        <span className="acct-user">
+                          {row.username === '' ? '未记录用户名' : row.username}
+                          {` · ${row.protocol}`}
+                          {row.readable ? '' : ' · 读不出令牌'}
+                        </span>
+                      </span>
+                      <span className="acct-chip" data-tone={row.exists ? 'muted' : row.readable ? 'ok' : 'warn'}>
+                        {row.exists ? '已在列表' : row.readable ? '可导入' : '不可读'}
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            )}
+            <div className="acct-form-actions">
+              <button className="btn" type="button" disabled={importBusy} onClick={closeImport}>
+                取消
+              </button>
+              <button
+                className="btn primary"
+                type="button"
+                disabled={picked.length === 0 || importBusy || scanning}
+                onClick={() => {
+                  void importPicked();
+                }}
+              >
+                {importBusy ? '导入中…' : picked.length === 0 ? '导入' : `导入 ${picked.length} 条`}
+              </button>
+            </div>
+          </div>
+        ) : null}
 
         {noHelper ? (
           <div className="inline-notice" role="alert">
@@ -395,6 +539,7 @@ export function AccountSettings(): ReactElement {
                         type="button"
                         disabled={busy}
                         onClick={() => {
+                          closeImport();
                           setAdding(true);
                           setFormError('');
                           setDraft({ host: cred.host, username: cred.username, token: '' });

@@ -7390,6 +7390,27 @@ body.is-col-resizing { cursor: col-resize; user-select: none; }
   margin-top: -2px;
 }
 .acct-form-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+.acct-form-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  font-size: var(--fs-sm);
+}
+/* 「从系统凭据导入」的勾选行：整行就是 label，点哪儿都能勾 */
+label.acct-row { cursor: pointer; user-select: none; }
+.acct-pick {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+/* 已在列表 / 读不出来的行：看得见、勾不动 */
+.acct-row[data-disabled] { opacity: 0.55; cursor: default; }
+.acct-row[data-disabled]:hover { border-color: var(--border); }
+.acct-row[data-disabled] .acct-pick { cursor: not-allowed; }
 
 .seg {
   display: inline-flex;

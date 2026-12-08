@@ -6,7 +6,7 @@
 
 use tauri::State;
 
-use crate::credential::{self, CredentialCheck, CredentialProbe};
+use crate::credential::{self, CredentialCheck, CredentialProbe, SystemCredential};
 use crate::error::AppError;
 use crate::identity::{self, GitIdentity};
 use crate::models::{CredentialMeta, GitProbe, Prefs, RecentRepo};
@@ -217,6 +217,58 @@ pub async fn check_credential(
         ::log::warn!("校验结果没能写盘：{}", e.message);
     }
     Ok(result)
+}
+
+/// #94 `scan_system_credentials` —— 扫系统凭据库里的 git 记录（设置 → 账号「从系统凭据导入」）。
+///
+/// **只读**：不改 git 配置、不写任何文件、不联网。
+/// 返回里**没有令牌** —— 后端只是用 `fill` 确认「这条能不能读出来」，令牌当场丢弃。
+///
+/// 动机：`prefs.json` 里的元数据只有 ZGit 自己保存过才有，于是命令行时代留下的凭据
+/// 在设置页里完全看不见（实测：本机凭据管理器有 4 条，列表是空的）。
+#[tauri::command]
+pub async fn scan_system_credentials(repo: Option<String>) -> Result<Vec<SystemCredential>, AppError> {
+    let path = repo
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+        .map(std::path::PathBuf::from);
+    off_thread(move || Ok(credential::scan_system(path.as_deref()))).await
+}
+
+/// #95 `import_system_credentials` —— 把选中的站点补进元数据表，返回新的列表。
+///
+/// 只写元数据，**不动凭据本身**（令牌本来就躺在助手里，连写都不用写）。
+/// 这里**重扫一次**而不是信任前端传回来的协议 / 用户名：前端「看到过」不构成写入依据，
+/// 只有「现在这条还在、还读得出来」才写。
+///
+/// 写进去的状态是「未验证」（`upsert_meta`）—— 我们确实没问过站点这枚令牌还活着没，
+/// 想知道就点一次「测试连接」。
+#[tauri::command]
+pub async fn import_system_credentials(
+    hosts: Vec<String>,
+    state: State<'_, AppState>,
+) -> Result<Vec<CredentialMeta>, AppError> {
+    let wanted: Vec<String> = hosts
+        .iter()
+        .map(|host| credential::normalize_host(host))
+        .filter(|host| !host.is_empty())
+        .collect();
+    if wanted.is_empty() {
+        return Ok(state.prefs().credentials);
+    }
+    let found = off_thread(move || Ok(credential::scan_system(None))).await?;
+    state.update_prefs(|prefs| {
+        for item in &found {
+            if !item.readable {
+                continue;
+            }
+            if !wanted.iter().any(|host| host.eq_ignore_ascii_case(&item.host)) {
+                continue;
+            }
+            credential::upsert_meta(prefs, &item.protocol, &item.host, &item.username);
+        }
+    })?;
+    Ok(state.prefs().credentials)
 }
 
 /// #92 `github_device_start` —— 申请 GitHub 设备码（登录弹窗「使用网页授权」第一步）。

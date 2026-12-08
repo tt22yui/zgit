@@ -148,6 +148,23 @@ export interface CredentialMeta {
 }
 
 /**
+ * 系统凭据库里扫到的一条 git 记录（**不含令牌**）。
+ *
+ * 来源是 `cmdkey /list`（Windows 凭据管理器）+ `git credential fill`：
+ * 只在 ZGit 之外存过的凭据才会出现在这里，用来把它们补进上面那张列表。
+ */
+export interface SystemCredential {
+  /** `http` / `https` */
+  protocol: string;
+  /** 归一化后的主机名；非默认端口会带上 */
+  host: string;
+  /** 助手回显的用户名；读不出来时是空串 */
+  username: string;
+  /** 能不能真的读出令牌；`false` 的行不许勾选 */
+  readable: boolean;
+}
+
+/**
  * `github_device_start` 的返回（GitHub Device Flow）。
  *
  * 用户要做的只有一件事：在 `verificationUri` 里输入 `userCode` 并点授权。
