@@ -8678,6 +8678,18 @@ select:focus-visible,
   box-shadow: var(--shadow);
   animation: tipIn var(--dur-fast) var(--ease-out);
 }
+/*
+ * 加宽变体（2026-12-10）：整段文字（提交信息全文）用。
+ *
+ * `wide` 只改宽度上限，不动断行策略 —— `overflow-wrap: break-word` 从 `.tip` 继承下来，
+ * 长中文照样在 460px 内折行。为什么 460：13px 字大约一行 33 个汉字，一句 60 字的
+ * 提交信息折两行，正好是「一眼扫完」的宽度；再宽就要跨到行外、还容易压住泳道列。
+ * 第二条 `min()` 与 `.tip` 同款，只为窄窗口留 8px 缝（旧 WebView2 不认就退回 460px）。
+ */
+.tip[data-wide] {
+  max-width: 460px;
+  max-width: min(460px, calc(100vw - 16px));
+}
 /* 方案 C 三段式：主行 / 说明行 / 命令行。字号取现有阶梯，色阶取三级文字令牌 */
 .tip .ti-t {
   font-size: var(--fs-md);

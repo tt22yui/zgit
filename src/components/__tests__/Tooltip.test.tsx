@@ -95,6 +95,65 @@ describe('Tooltip 自检', () => {
     expect(screen.getByRole('tooltip').getAttribute('data-tone')).toBe('warn');
   });
 
+  it('when 返回 false 时不弹（连排期都不排）', async () => {
+    render(
+      <>
+        <button type="button" {...tip('不该弹', { when: () => false })}>
+          条件按钮
+        </button>
+        <TooltipLayer />
+      </>,
+    );
+    fireEvent.mouseOver(screen.getByText('条件按钮'));
+    // 延迟 480ms；多等一倍，真有 timer 的话此时早该弹了
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    expect(screen.queryByRole('tooltip')).toBeNull();
+  });
+
+  it('when 拿到的是触发元素本身，返回 true 就照常弹', async () => {
+    const seen: HTMLElement[] = [];
+    render(
+      <>
+        <button
+          type="button"
+          {...tip('条件成立', {
+            when: (el) => {
+              seen.push(el);
+              return true;
+            },
+          })}
+        >
+          条件按钮
+        </button>
+        <TooltipLayer />
+      </>,
+    );
+    const button = screen.getByText('条件按钮');
+    fireEvent.mouseOver(button);
+    await waitFor(() => {
+      expect(screen.getByRole('tooltip')).toHaveTextContent('条件成立');
+    }, { timeout: 2000 });
+    expect(seen).toContain(button);
+  });
+
+  it('wide 只会给气泡加 `data-wide`，不改变三段结构', async () => {
+    render(
+      <>
+        <button type="button" {...tip({ title: '一整段提交信息', wide: true })}>
+          宽气泡
+        </button>
+        <TooltipLayer />
+      </>,
+    );
+    fireEvent.mouseOver(screen.getByText('宽气泡'));
+    await waitFor(() => {
+      expect(screen.getByRole('tooltip')).toHaveTextContent('一整段提交信息');
+    }, { timeout: 2000 });
+    const bubble = screen.getByRole('tooltip');
+    expect(bubble.getAttribute('data-wide')).toBe('');
+    expect(bubble.querySelector('.ti-d')).toBeNull();
+  });
+
   it('window 级 pointerdown 能收掉气泡（元素上不再自带 onPointerDown）', async () => {
     const props = tip('点掉我');
     // 结构性保证：TipProps 不再注入 onPointerDown，元素自己的拖拽 handler 不会被 spread 覆盖

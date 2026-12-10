@@ -38,6 +38,11 @@ async function tipOf(el: Element): Promise<{ t: string; d: string; c: string }> 
   };
 }
 
+/** 等过气泡 480ms 的排期窗口：判「不该弹」的用例用它。 */
+async function sleep(ms: number): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, ms));
+}
+
 /** 列表 + 气泡层（断言气泡必须挂上 `TooltipLayer`）。 */
 function renderList(): HTMLElement {
   return render(
@@ -270,7 +275,7 @@ describe('HistoryList · 未推送区间', () => {
     expect(container.querySelector('.hist-row.is-unpushed')).toBeNull();
   });
 
-  it('未推送提示只在气泡里（悬停可看，不占版面）', async () => {
+  it('未推送不占版面、也不再有「未推送」气泡（状态只在泳道 / 详情里表达）', async () => {
     reset();
     installMockGit({ unpushed: ['feat: ZGit 一期原型'] });
     await openRepo();
@@ -278,9 +283,15 @@ describe('HistoryList · 未推送区间', () => {
     const container = renderList();
     const first = container.querySelector('.hist-row') as HTMLElement;
     expect(first.getAttribute('title')).toBeNull();
-    expect((await tipOf(first)).t).toContain('还没推送到上游');
-    const pushed = container.querySelectorAll('.hist-row')[1] as HTMLElement;
-    expect((await tipOf(pushed)).t).not.toContain('未推送');
+    // 行根不再挂气泡：悬停它不该冒出任何东西（等过 480ms 的排期窗口再判）
+    fireEvent.mouseOver(first);
+    await sleep(800);
+    expect(screen.queryByRole('tooltip')).toBeNull();
+    // 提交信息本身也没被截断（jsdom 无布局 → 判「没截断」），同样不弹
+    const msg = container.querySelector('.hist-row .msg') as HTMLElement;
+    fireEvent.mouseOver(msg);
+    await sleep(800);
+    expect(screen.queryByRole('tooltip')).toBeNull();
   });
 
   it('is-unpushed 只是行级语义标记（背景不再由它承载），与 is-sel 可以并存', async () => {
@@ -451,13 +462,14 @@ describe('HistoryList · 已丢弃（后端 orphaned）', () => {
 
     for (const row of rows.slice(0, 2)) {
       expect(row.className).toContain('is-orphaned');
-      // v0.5：主行说「已不在任何分支上」，reflog 与「右键重置」进说明行
-      const parts = await tipOf(row);
-      expect(parts.t).toContain('已不在任何分支上');
+      // 2026-12-10：行根不再挂气泡 —— 「怎么找回来」挂在**能指认状态**的那枚角标上
+      const chip = row.querySelector('.ref.orphaned') as HTMLElement;
+      expect(chip?.textContent).toBe('已丢弃');
+      const parts = await tipOf(chip);
+      expect(parts.t).toContain('已丢弃');
       expect(parts.d).toContain('reflog');
+      expect(parts.d).toContain('重置…到此版本');
       expect(`${parts.t}${parts.d}`).not.toContain('还没推送到上游');
-      expect(parts.c).toContain('git reflog');
-      expect(row.querySelector('.ref.orphaned')?.textContent).toBe('已丢弃');
       // 节点：空心 + 虚线 + 灰描边（实心会说「已推送、还在分支上」）
       const node = row.querySelector('svg circle');
       expect(node?.getAttribute('stroke-dasharray')).toBe('3 2');
@@ -509,7 +521,7 @@ describe('HistoryList · 已丢弃（后端 orphaned）', () => {
     expect(container.querySelectorAll('.hist-row.is-orphaned').length).toBe(2);
     // 重拉之后行元素会被复用，节点引用要重新取（别用重拉前抓到的那一个）
     const second = container.querySelectorAll('.hist-row')[1] as HTMLElement;
-    expect((await tipOf(second)).t).toContain('已不在任何分支上');
+    expect((await tipOf(second.querySelector('.ref.orphaned') as Element)).t).toBe('已丢弃');
   });
 
   it('没标 orphaned 的仓库一条都不带（常态：锚点 = HEAD）', async () => {

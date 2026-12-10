@@ -31,6 +31,7 @@ import {
   type GraphRow,
 } from '../lib/graph';
 import { buildRefChips, capChips, splitPrimaryBranch, type RefChip } from '../lib/refs';
+import { isEllipsized } from '../lib/ellipsis';
 import { baseName, dirName } from '../lib/paths';
 import { rememberScroll, takeScroll } from '../lib/scrollMemory';
 import { fmtListTime } from '../lib/time';
@@ -80,6 +81,16 @@ const NAMETAG_KIND: Record<RefChip['kind'], string> = {
 /** 「上方提交退后」的错开：第一行 90ms 起，每往上一行 +26ms（与原型一致）。 */
 const OFF_DELAY_START_MS = 90;
 const OFF_DELAY_STEP_MS = 26;
+
+/**
+ * 只取提交信息的第一行（气泡里只放标题行）。
+ *
+ * `split(/\r?\n/, 1)` 一次拿到首段，比 `split('\n').join(...)` 之类少造一个数组；
+ * `?? msg` 只是给 `noUncheckedIndexedAccess` 一个落点（空串时 `[0]` 是 `''`，照样返回）。
+ */
+function firstLine(msg: string): string {
+  return msg.split(/\r?\n/, 1)[0] ?? msg;
+}
 
 interface HistoryRowProps {
   row: GraphRow;
@@ -174,6 +185,13 @@ export const HistoryRow = memo(function HistoryRow({
   const commit = row.commit;
   const short = commit.hash.slice(0, 7);
   /*
+   * 气泡里只放**标题行**。
+   *
+   * 后端的 `msg` 是 `%s`（本就是首行），这里再切一刀是为了不依赖那个格式：哪天换成
+   * `%B`（带正文）而这里忘了改，气泡会突然变四五倍高、还盖住半屏历史。
+   */
+  const subject = firstLine(commit.msg);
+  /*
    * 泳道名条（v0.3.17，计划第 21 条）：分支头那一行在提交信息**最前面**放一枚名条，
    * 被它占用的那个分支因此不再出 chip（一行只说一次）。
    *
@@ -216,27 +234,14 @@ export const HistoryRow = memo(function HistoryRow({
       role="button"
       tabIndex={0}
       /*
-       * v0.5：**在行组件自己的 render 里**给 DOM spread `{...tip()}` 是安全的 ——
-       * `memo` 只浅比较**父传进来的 props**，这些 handler 不出现在 props 里、不参与比较。
-       * 不安全的是反过来的写法：把 `tip()` 的结果当 props 传给 memo 组件（见
-       * `FileRow` / `ChangeList` 那几处「只能传字符串 `title`」的注释）。
+       * 行根**不挂气泡**（2026-12-10）：原来这里按四档说话（已丢弃 / 不在链上 / 未推送 /
+       * 「短 sha · 提交信息」），四种行的悬停结果于是变成四种不同的东西，而未推送那几十行
+       * 更是只剩同一句话 —— 扫视历史时它既不给信息、还把下面几行挡住。
+       *
+       * 现在状态说明只留在**能指认状态的元素**上：`已丢弃` 角标自己带气泡（含 reflog 与
+       * 右键重置），未推送 / 不在链上靠泳道与压淡表达，要看细节就点开右侧详情（状态一栏
+       * 有完整说明）。行根只保留一个用途 —— 提交信息被截断时展开全文（见下面 `.msg`）。
        */
-      {...tip(
-        orphaned
-          ? {
-              title: '已不在任何分支上',
-              desc: '重置把它从分支上摘了下来：本地只剩 reflog（默认 30 天后会被 git 清理）· 右键「重置…到此版本」可以把它放回分支',
-              cmd: 'git reflog',
-            }
-          : offChain
-            ? {
-                title: '不在当前分支的链上',
-                desc: '它仍被别的分支 / 标签指着，只是这条路上到不了它',
-              }
-            : unpushed
-              ? '已提交，还没推送到上游'
-              : `${short} · ${commit.msg}`,
-      )}
       onClick={() => {
         onPick(commit.hash);
       }}
@@ -378,7 +383,25 @@ export const HistoryRow = memo(function HistoryRow({
             +{hidden}
           </span>
         ) : null}
-        <span className="msg">{commit.msg}</span>
+        {/*
+          提交信息：**只有被截断时才**挂气泡，且只放标题行（2026-12-10）。
+
+          - 判据是 `isEllipsized`（`scrollWidth - clientWidth > 1`），在悬停那一刻算，
+            不是渲染期算的 —— 列宽被拖动、虚拟行被回收都不需要重新测量；
+          - 没截断就不弹：文字已经在行里看全了，弹出来只是把同一句话重复一遍，
+            还挡住下面两行历史；
+          - `wide` 把气泡放宽到 460px：一句 60 字的提交信息折两行就能读完，
+            默认 300px 会折成一根四行的竖条。
+
+          spread 在组件自己的 render 里是安全的：`memo` 只浅比较**父传进来的 props**，
+          这些 handler 不进 props、不参与比较（反过来的写法才有问题 —— 见 `FileRow`）。
+        */}
+        <span
+          className="msg"
+          {...tip({ title: subject, wide: true }, { when: isEllipsized })}
+        >
+          {commit.msg}
+        </span>
       </div>
       <div className="time">{fmtListTime(commit.ts, timeMode)}</div>
       <div className="author">{commit.author}</div>

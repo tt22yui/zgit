@@ -15,6 +15,10 @@
  *
  * 字符串形式是对象形式的语法糖（`normalize()` 负责转换），19 处存量调用一个字都不用改。
  *
+ * 第二个参数是**触发条件**（`TipOptions.when`）：默认悬停即弹；给了 `when` 就等触发那一刻
+ * 求值，返回 `false` 则连排队都不排。目前唯一的用法是历史行的提交信息 —— 文字没被截断时
+ * 弹出来只是把行里已有的字重复一遍（见 `HistoryList.tsx` 的 `.msg`）。
+ *
  * 返回的 props 里**带 `aria-label`**（只有 `tipIcon` 给）：原生 `title` 顺带承担了可访问名，
  * 换掉之后必须补回来，否则读屏软件读到的就是一个无名按钮。原来写了 `aria-label` 的地方
  * 直接删掉，别重复。
@@ -62,10 +66,29 @@ export interface TipSpec {
   cmd?: string;
   /** `'warn'` = 危险变体（底色边框与主行走警示色）。 */
   tone?: 'warn';
+  /**
+   * 加宽变体：460px（默认 300px）。
+   *
+   * 默认那档是给按钮 / 徽标的一两句短说明定的。整段文字（如历史行的提交信息全文）
+   * 塞进 300px 会折成 4~5 行的一根竖条，读起来比截断还累；加宽之后同样字数折 2~3 行。
+   */
+  wide?: boolean;
 }
 
 /** `tip()` / `tipIcon()` 接受的形式：字符串是 `{ title }` 的简写。 */
 export type TipLabel = string | TipSpec;
+
+/** `tip()` 的**触发**选项（与「气泡长什么样」无关，所以不进 `TipSpec`）。 */
+export interface TipOptions {
+  /**
+   * 触发时求值，返回 `false` 就不弹。
+   *
+   * 给「值不值得展开」取决于元素**当下状态**的场景用 —— 目前只有历史行的提交信息：
+   * 文字没被截断就没有可看的东西，弹出来只是重复一遍行内已有的字。
+   * 判据在触发那一刻算（不是渲染期），行被回收 / 列宽被拖动都不会用到过期结果。
+   */
+  when?: (el: HTMLElement) => boolean;
+}
 
 interface TipState {
   spec: TipSpec;
@@ -152,6 +175,9 @@ function normalize(label: TipLabel): TipSpec | null {
   }
   if (label.tone === 'warn') {
     spec.tone = 'warn';
+  }
+  if (label.wide === true) {
+    spec.wide = true;
   }
   return spec;
 }
@@ -243,11 +269,25 @@ export interface TipProps {
   onBlur: () => void;
 }
 
-function handlers(label: TipLabel): Omit<TipProps, 'aria-label'> {
+function handlers(label: TipLabel, options?: TipOptions): Omit<TipProps, 'aria-label'> {
   const spec = normalize(label);
+  /**
+   * 所有触发路径的唯一入口：先问 `options.when`（如果给了），再排延迟。
+   *
+   * 不放行时**顺手 `hideTip()`** —— 光标从「截断的那一行」挪到「没截断的那一行」，
+   * 上一颗气泡（或还在 480ms 倒计时里的 timer）必须跟着走；否则用户看到的是
+   * 上一个元素的文案挂在新元素旁边，比不弹更糊涂。
+   */
+  const open = (el: HTMLElement, from: 'pointer' | 'focus'): void => {
+    if (options?.when !== undefined && !options.when(el)) {
+      hideTip();
+      return;
+    }
+    schedule(spec, el, from);
+  };
   return {
     onMouseEnter: (event) => {
-      schedule(spec, event.currentTarget, 'pointer');
+      open(event.currentTarget, 'pointer');
     },
     /**
      * `onMouseEnter` 的兜底，**不是冗余**。
@@ -263,12 +303,12 @@ function handlers(label: TipLabel): Omit<TipProps, 'aria-label'> {
       if (related instanceof Node && el.contains(related)) {
         return;
       }
-      schedule(spec, el, 'pointer');
+      open(el, 'pointer');
     },
     onMouseLeave: hideTip,
     // 键盘 Tab 过来也要能看到（原生 title 在这种情况下根本不出）：不设「重新激活」门槛
     onFocus: (event) => {
-      schedule(spec, event.currentTarget, 'focus');
+      open(event.currentTarget, 'focus');
     },
     onBlur: hideTip,
   };
@@ -278,9 +318,10 @@ function handlers(label: TipLabel): Omit<TipProps, 'aria-label'> {
  * 给**有可见文字**的元素挂 tooltip（按钮文字本身就是可访问名，不补 `aria-label`）。
  *
  * @param label 气泡规格，字符串即 `{ title: 字符串 }`
+ * @param options 触发条件（`when`），不给就是「悬停即弹」
  */
-export function tip(label: TipLabel): TipProps {
-  return handlers(label);
+export function tip(label: TipLabel, options?: TipOptions): TipProps {
+  return handlers(label, options);
 }
 
 /**
@@ -415,6 +456,7 @@ export function TooltipLayer(): ReactElement | null {
       role="tooltip"
       data-side={pos === null ? 'above' : pos.side}
       data-tone={spec.tone}
+      data-wide={spec.wide === true ? '' : undefined}
       style={{
         left: pos === null ? 0 : `${pos.left}px`,
         top: pos === null ? 0 : `${pos.top}px`,

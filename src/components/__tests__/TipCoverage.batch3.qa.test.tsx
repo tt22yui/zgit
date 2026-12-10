@@ -109,7 +109,7 @@ beforeEach(() => {
 });
 
 /* ==================================================================
- * 一、HistoryRow 的 7 处（行根四档 / 名条 / 当前 / 已丢弃 / chip / +N / hash）
+ * 一、HistoryRow（提交信息只在截断时弹 / 名条 / 当前 / 已丢弃 / chip / +N / hash）
  * ================================================================== */
 
 const FULL_HASH = 'a1b2c3d4e5f60718293a4b5c6d7e8f9012345678';
@@ -172,42 +172,92 @@ function noop3(_hash: string, _x: number, _y: number): void {
   /* 同上 */
 }
 
-describe('历史行 · 行根气泡四档（原生 title 已撤）', () => {
-  it('常态：主行仍是「短 sha · 提交信息」，且行根没有 title 属性', async () => {
+/**
+ * 提交信息气泡（2026-12-10 改版）：**只在该行文字被截断时弹**，且只放标题行。
+ *
+ * 旧版是「行根四档」（已丢弃 / 不在链上 / 未推送 / 「短 sha · 提交信息」）：未推送的
+ * 几十行悬停出来全是同一句「已提交，还没推送到上游」，扫历史时既不给信息、还挡住下面
+ * 两行。现在状态说明只挂在**能指认状态**的元素上（`已丢弃` 角标、右侧详情的状态一栏），
+ * 行根一个气泡都没有。
+ */
+describe('历史行 · 提交信息气泡（只在被截断时弹）', () => {
+  /** jsdom 不做布局：`scrollWidth` / `clientWidth` 恒为 0，得手动摆出「截断 / 不截断」。 */
+  function fakeWidth(el: HTMLElement, scrollWidth: number, clientWidth: number): void {
+    Object.defineProperty(el, 'scrollWidth', { configurable: true, value: scrollWidth });
+    Object.defineProperty(el, 'clientWidth', { configurable: true, value: clientWidth });
+  }
+
+  /** 等过 480ms 的排期窗口：真有 timer 的话这时候早就弹了。 */
+  async function expectNoTip(): Promise<void> {
+    await new Promise((resolve) => setTimeout(resolve, 800));
+    expect(screen.queryByRole('tooltip')).toBeNull();
+  }
+
+  it('行根不挂气泡：行 `title` 属性为 null，悬停也不弹', async () => {
     const container = renderHistoryRow(commitOf());
     const row = container.querySelector('.hist-row') as HTMLElement;
     expect(row.getAttribute('title')).toBeNull();
-    const parts = await hover(row);
-    expect(parts.title).toBeNull();
-    expect(parts.t).toBe(`${FULL_HASH.slice(0, 7)} · feat: 常态提交`);
+    fireEvent.mouseOver(row);
+    await expectNoTip();
   });
 
-  it('未推送档：主行是「已提交，还没推送到上游」', async () => {
-    const container = renderHistoryRow(commitOf({ unpushed: true }));
+  it('未推送 / 不在链上：行根同样不弹，那句通用话术彻底没有入口', async () => {
+    // 两个状态同时为真：旧实现里行根会给「不在链上」那一档，现在哪一档都不给
+    const container = renderHistoryRow(commitOf({ unpushed: true, offChain: true }));
     const row = container.querySelector('.hist-row') as HTMLElement;
-    expect(row.getAttribute('title')).toBeNull();
-    expect((await hover(row)).t).toBe('已提交，还没推送到上游');
+    fireEvent.mouseOver(row);
+    await expectNoTip();
+    expect(container.textContent).not.toContain('还没推送到上游');
   });
 
-  it('不在当前链上档：标题说清「不在链上」，说明行保住「仍被别的分支 / 标签指着」', async () => {
-    const container = renderHistoryRow(commitOf({ offChain: true }));
-    const row = container.querySelector('.hist-row') as HTMLElement;
-    const parts = await hover(row);
-    expect(parts.t).toBe('不在当前分支的链上');
-    expect(parts.d).toContain('别');
-    expect(parts.d).toContain('标签');
-    expect(parts.d).toContain('到不了它');
-  });
-
-  it('orphaned 档：reflog + 「右键重置…到此版本」两条后果性说明都在，并给了 git reflog', async () => {
+  it('已丢弃：行根不弹，「已丢弃」角标自己留着 reflog 说明', async () => {
     const container = renderHistoryRow(commitOf({ orphaned: true }));
     const row = container.querySelector('.hist-row') as HTMLElement;
-    const parts = await hover(row);
-    expect(parts.t).toBe('已不在任何分支上');
+    fireEvent.mouseOver(row);
+    await expectNoTip();
+
+    // 状态说明没丢：角标的气泡仍带 reflog 与右键重置（下面「已丢弃角标」那条有全文断言）
+    const chip = container.querySelector('.ref.orphaned') as HTMLElement;
+    const parts = await hover(chip);
+    expect(parts.t).toBe('已丢弃');
     expect(parts.d).toContain('reflog');
-    expect(parts.d).toContain('30 天后会被 git 清理');
-    expect(parts.d).toContain('右键「重置…到此版本」可以把它放回分支');
-    expect(parts.c).toBe('git reflog');
+  });
+
+  it('没被截断 → 不弹（文字已经看全了，弹出来只是重复一遍）', async () => {
+    const container = renderHistoryRow(commitOf());
+    const msg = container.querySelector('.msg') as HTMLElement;
+    fakeWidth(msg, 240, 240);
+    fireEvent.mouseOver(msg);
+    await expectNoTip();
+  });
+
+  it('被截断 → 弹全文，且只有标题行、没有「短 sha ·」前缀', async () => {
+    const container = renderHistoryRow(commitOf({ msg: 'feat: 一段很长的提交信息\n\n正文段落不该出现在气泡里' }));
+    const msg = container.querySelector('.msg') as HTMLElement;
+    fakeWidth(msg, 900, 240);
+    const parts = await hover(msg);
+    expect(parts.t).toBe('feat: 一段很长的提交信息');
+    expect(parts.t).not.toContain('正文段落');
+    expect(parts.t).not.toContain(FULL_HASH.slice(0, 7));
+    // 单行气泡，没有说明行 / 命令行
+    expect(parts.d).toBe('');
+    expect(parts.c).toBe('');
+  });
+
+  it('截断时走加宽变体（一行能多放字，折行更少）', async () => {
+    const container = renderHistoryRow(commitOf({ msg: 'feat: 一段很长的提交信息' }));
+    const msg = container.querySelector('.msg') as HTMLElement;
+    fakeWidth(msg, 900, 240);
+    await hover(msg);
+    expect(screen.getByRole('tooltip').getAttribute('data-wide')).toBe('');
+  });
+
+  it('亚像素级的「多出 1px 以内」不算截断（正好铺满的行不该弹）', async () => {
+    const container = renderHistoryRow(commitOf());
+    const msg = container.querySelector('.msg') as HTMLElement;
+    fakeWidth(msg, 240.6, 240);
+    fireEvent.mouseOver(msg);
+    await expectNoTip();
   });
 });
 

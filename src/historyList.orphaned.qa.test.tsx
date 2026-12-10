@@ -156,8 +156,12 @@ describe('需求 B · 被丢弃的行画成独立一档（不是已推送、也�
       expect(row.className).not.toContain('is-unpushed');
       // 行内徽标
       expect(row.querySelector('.ref.orphaned')?.textContent).toBe('已丢弃');
-      // 悬停说明要讲清「怎么找回来」，不能只说「不在分支上」
-      fireEvent.mouseOver(row);
+      /*
+       * 悬停说明要讲清「怎么找回来」，不能只说「不在分支上」。
+       * 2026-12-10 起说明挂在**角标**上（行根不再挂气泡：那一档要被「提交信息被截断」
+       * 独占，否则未推送的几十行悬停出来全是同一句话）。
+       */
+      fireEvent.mouseOver(row.querySelector('.ref.orphaned') as Element);
       const bubble = await waitFor(() => screen.getByRole('tooltip'));
       const text = `${bubble.querySelector('.ti-t')?.textContent ?? ''} ${
         bubble.querySelector('.ti-d')?.textContent ?? ''

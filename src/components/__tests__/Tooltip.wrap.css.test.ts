@@ -62,6 +62,13 @@ describe('气泡 · 长名字必须折行', () => {
     expect(body).not.toContain('overflow: hidden');
   });
 
+  it('长文本变体 `[data-wide]` 只放宽上限（460px），仍然不写 width', () => {
+    const wide = block('.tip[data-wide]');
+    expect(wide).toContain('max-width: 460px');
+    expect(wide).toContain('min(460px, calc(100vw - 16px))');
+    expect(wide).not.toMatch(/(^|\n)\s*width\s*:/);
+  });
+
   it('命令行仍保留换行（多条命令不能挤成一行）', () => {
     expect(block('.tip .ti-c')).toContain('white-space: pre-wrap');
   });
