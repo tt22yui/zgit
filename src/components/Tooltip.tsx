@@ -88,12 +88,33 @@ export interface TipOptions {
    * 判据在触发那一刻算（不是渲染期），行被回收 / 列宽被拖动都不会用到过期结果。
    */
   when?: (el: HTMLElement) => boolean;
+  /**
+   * 气泡落在触发元素的哪一侧。
+   *
+   * - `'auto'`（默认）：上方优先，顶部放不下翻到下方 —— 按钮 / 徽标这类**孤立**元素用；
+   * - `'right'`：贴右侧、垂直居中，右边放不下翻到左边 —— **菜单项**专用。
+   *
+   * 为什么菜单项必须换一侧：菜单是一列等高行，气泡从上方弹出会盖住**上面那一行**
+   * （`.tip` 是 z-index 190，`.menu` 只有 90，`pointer-events: none` 不挡点击但挡视线），
+   * 而用户此刻正盯着那一片；往右让开这一列，才谈得上「提示是补充，不是遮挡」。
+   */
+  place?: 'auto' | 'right';
+  /**
+   * 要不要给键盘焦点也挂气泡（默认挂）。
+   *
+   * 菜单里必须传 `false`：菜单一打开就把焦点放到第一行，`onFocus` 会让一个没人请求的
+   * 气泡在 480ms 后自己冒出来；↑↓ 换行时它还跟着一路弹。原生 `title` 在焦点下本来
+   * 也不出，关掉才是行为一致。
+   */
+  focus?: boolean;
 }
 
 interface TipState {
   spec: TipSpec;
   /** 触发元素的视口矩形（在 `show` 时快照） */
   anchor: { left: number; top: number; width: number; height: number };
+  /** 落点（`TipOptions.place`，已归一成具体值；`'auto'` 在这里表示「上方优先」） */
+  place: 'auto' | 'right';
   /**
    * 触发元素本身，**弱引用**：只用来在气泡挂着的这段时间里判断「它还在不在 DOM 里」。
    *
@@ -193,7 +214,12 @@ export function hideTip(): void {
   }
 }
 
-function schedule(spec: TipSpec | null, el: HTMLElement, from: 'pointer' | 'focus'): void {
+function schedule(
+  spec: TipSpec | null,
+  el: HTMLElement,
+  from: 'pointer' | 'focus',
+  place: 'auto' | 'right',
+): void {
   if (spec === null) {
     return;
   }
@@ -214,6 +240,7 @@ function schedule(spec: TipSpec | null, el: HTMLElement, from: 'pointer' | 'focu
     const box = el.getBoundingClientRect();
     emit({
       spec,
+      place,
       el: new WeakRef(el),
       anchor: { left: box.left, top: box.top, width: box.width, height: box.height },
     });
@@ -265,12 +292,18 @@ export interface TipProps {
   onMouseEnter?: (event: { currentTarget: HTMLElement }) => void;
   onMouseOver?: (event: { currentTarget: HTMLElement; relatedTarget: unknown }) => void;
   onMouseLeave: () => void;
-  onFocus: (event: { currentTarget: HTMLElement }) => void;
-  onBlur: () => void;
+  /**
+   * 键盘触发（`focus` / `blur`）**可选**：`TipOptions.focus === false` 时整个不给
+   * （菜单项那一条路 —— 菜单一打开就替用户把焦点放到第一行，焦点气泡纯属噪音）。
+   * 不给就等于「这个元素不支持键盘气泡」，原生 `title` 在焦点下本来也不出。
+   */
+  onFocus?: (event: { currentTarget: HTMLElement }) => void;
+  onBlur?: () => void;
 }
 
 function handlers(label: TipLabel, options?: TipOptions): Omit<TipProps, 'aria-label'> {
   const spec = normalize(label);
+  const place = options?.place === 'right' ? 'right' : 'auto';
   /**
    * 所有触发路径的唯一入口：先问 `options.when`（如果给了），再排延迟。
    *
@@ -283,7 +316,7 @@ function handlers(label: TipLabel, options?: TipOptions): Omit<TipProps, 'aria-l
       hideTip();
       return;
     }
-    schedule(spec, el, from);
+    schedule(spec, el, from, place);
   };
   return {
     onMouseEnter: (event) => {
@@ -307,10 +340,14 @@ function handlers(label: TipLabel, options?: TipOptions): Omit<TipProps, 'aria-l
     },
     onMouseLeave: hideTip,
     // 键盘 Tab 过来也要能看到（原生 title 在这种情况下根本不出）：不设「重新激活」门槛
-    onFocus: (event) => {
-      open(event.currentTarget, 'focus');
-    },
-    onBlur: hideTip,
+    ...(options?.focus === false
+      ? {}
+      : {
+          onFocus: (event: { currentTarget: HTMLElement }) => {
+            open(event.currentTarget, 'focus');
+          },
+          onBlur: hideTip,
+        }),
   };
 }
 
@@ -345,9 +382,15 @@ export function tipIcon(label: TipLabel, ariaLabel?: string): TipProps {
 export function TooltipLayer(): ReactElement | null {
   const state = useSyncExternalStore(subscribe, getSnapshot);
   const ref = useRef<HTMLDivElement | null>(null);
-  const [pos, setPos] = useState<{ left: number; top: number; side: 'above' | 'below'; arrowLeft: number } | null>(
-    null,
-  );
+  const [pos, setPos] = useState<{
+    left: number;
+    top: number;
+    side: 'above' | 'below' | 'left' | 'right';
+    /** 上 / 下方落点用：小箭头的水平位置（相对气泡左缘） */
+    arrowLeft: number;
+    /** 左 / 右侧落点用：小箭头的垂直位置（相对气泡上缘） */
+    arrowTop: number;
+  } | null>(null);
 
   useLayoutEffect(() => {
     if (state === null) {
@@ -361,6 +404,27 @@ export function TooltipLayer(): ReactElement | null {
     const width = node.offsetWidth;
     const height = node.offsetHeight;
     const { anchor } = state;
+    /*
+     * 菜单项专用（`place: 'right'`）：贴**右侧**、垂直居中。
+     *
+     * 为什么不复用上方那条路：菜单是一列等高行，气泡从上面弹出必然盖住上一行
+     * （`.tip` 190 > `.menu` 90），提示反而挡住用户正在看的那一片。往右让开这一列，
+     * 气泡与菜单并排，谁都不遮谁。
+     *
+     * 右侧放不下（菜单贴窗口右缘）就翻到左边 —— 翻过去之后箭头改画在气泡右缘。
+     * 垂直方向只夹进窗口，不翻：气泡高度远小于菜单，夹一下顶端/底端即可。
+     */
+    if (state.place === 'right') {
+      const right = anchor.left + anchor.width + GAP;
+      const side: 'left' | 'right' = right + width <= window.innerWidth - GAP ? 'right' : 'left';
+      const left = side === 'right' ? right : Math.max(GAP, anchor.left - width - GAP);
+      const cy = anchor.top + anchor.height / 2;
+      const top = Math.max(GAP, Math.min(cy - height / 2, window.innerHeight - height - GAP));
+      // 箭头钉在**锚点垂直中心**，再夹进气泡内部（留 10px 圆角余量）
+      const arrowTop = Math.min(Math.max(cy - top - 4, 10), Math.max(10, height - 18));
+      setPos({ left, top, side, arrowLeft: 0, arrowTop });
+      return;
+    }
     // 水平居中在触发元素上，再夹进窗口（左右各留 8px）
     const left = Math.max(GAP, Math.min(anchor.left + anchor.width / 2 - width / 2, window.innerWidth - width - GAP));
     // 上方优先；顶部放不下就翻到下面
@@ -371,7 +435,7 @@ export function TooltipLayer(): ReactElement | null {
     // 钉错位置箭头就指着空气。再夹进气泡内部，留 10px 圆角余量。
     const cx = anchor.left + anchor.width / 2 - left;
     const arrowLeft = Math.min(Math.max(cx - 4, 10), Math.max(10, width - 18));
-    setPos({ left, top, side, arrowLeft });
+    setPos({ left, top, side, arrowLeft, arrowTop: 0 });
   }, [state]);
 
   // 滚动之后气泡就跟元素脱节了：直接收掉，不重算（用户已经在移动视口了）。
@@ -466,7 +530,22 @@ export function TooltipLayer(): ReactElement | null {
       <div className="ti-t">{spec.title}</div>
       {spec.desc ? <div className="ti-d">{spec.desc}</div> : null}
       {spec.cmd ? <div className="ti-c">{spec.cmd}</div> : null}
-      <span className="arw" aria-hidden="true" style={{ left: pos === null ? 0 : `${pos.arrowLeft}px` }} />
+      {/*
+        箭头位置两套：上 / 下方落点调 `left`（钉在锚点水平中心），左 / 右侧落点调 `top`
+        （钉在锚点垂直中心）。**不能全都写进 inline style** —— inline 的 `left` 会盖掉
+        CSS 里 `.tip[data-side='right'] .arw { left: -5px }`，箭头就被拉回气泡里面了。
+      */}
+      <span
+        className="arw"
+        aria-hidden="true"
+        style={
+          pos === null
+            ? undefined
+            : pos.side === 'left' || pos.side === 'right'
+              ? { top: `${pos.arrowTop}px` }
+              : { left: `${pos.arrowLeft}px` }
+        }
+      />
     </div>
   );
 }

@@ -9,7 +9,7 @@
  *   `count('push')`），不断言 store 里的状态 —— 假后端顺手算对的状态会让用例在
  *   坏实现下也绿（见 `ai/02-lessons.md` 里 amend 那条）；
  * - 对「界面写了什么」断言 `.ti-t`（主行）而不是整段 `textContent`：
- *   后者是子串匹配，「推送」二字在「推送所有」「强制推送」里都有。
+ *   后者是子串匹配，「推送」二字在「一键推送」「强制推送」里都有。
  */
 import { describe, expect, it, beforeEach, vi } from 'vitest';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
@@ -173,7 +173,7 @@ describe('v0.3.18 · 推送按钮按 push_context 分流', () => {
      * 主行说「发生了什么」，说明行交代影响面（不影响当前操作）。
      */
     const entry = screen.getByText(/强推过/);
-    expect(entry.getAttribute('title')).toBeNull();
+    expect(entry.getAttribute('data-tip')).toBeNull();
     fireEvent.mouseOver(entry);
     await waitFor(() => {
       const bubble = screen.getByRole('tooltip');
@@ -200,7 +200,7 @@ describe('v0.3.18 · 推送按钮按 push_context 分流', () => {
     // （`FloatingMenu` 的禁用项就是原生 `disabled` 的 button，没有额外的 data 属性）
     expect(row?.hasAttribute('disabled')).toBe(true);
     // 禁用原因写在 title 里（D-10 ③），不是一句话的「不可用」
-    expect(row?.getAttribute('title') ?? '').toContain('没有需要覆盖的东西');
+    expect(row?.getAttribute('data-tip') ?? '').toContain('没有需要覆盖的东西');
   });
 
   it('needsLink 时「强制推送」也不可用（只缺关联，不需要覆盖）', async () => {
@@ -214,7 +214,7 @@ describe('v0.3.18 · 推送按钮按 push_context 分流', () => {
       (item.textContent ?? '').includes('强制推送'),
     );
     expect(row?.hasAttribute('disabled')).toBe(true);
-    expect(row?.getAttribute('title') ?? '').toContain('只需要建立关联');
+    expect(row?.getAttribute('data-tip') ?? '').toContain('只需要建立关联');
   });
 
   it('点「强制推送」打开的是强推弹窗（不是强更弹窗）', async () => {

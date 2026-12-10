@@ -161,7 +161,7 @@ export function Toolbar(): ReactElement {
   const pullBtnRef = useRef<HTMLButtonElement | null>(null);
   const pullSplitRef = useRef<HTMLSpanElement | null>(null);
   const pullStuff = usePullStuff();
-  /* v0.3.17（计划第 28 条）：获取更新 / 推送所有的一对多动效 */
+  /* v0.3.17（计划第 28 条）：获取更新 / 一键推送的一对多动效 */
   const allStuff = useAllStuff();
   const pushBtnRef = useRef<HTMLButtonElement | null>(null);
 
@@ -371,7 +371,7 @@ export function Toolbar(): ReactElement {
    * 「强制推送」（v0.3.18）：`git push --force-with-lease=<ref>:<expect>`，用本地覆盖远端。
    *
    * 与「强制更新」是镜像方向，所以文案、图标、位置都成对：那一条在拉取菜单的最下面，
-   * 这一条在推送菜单里「推送所有」之后、分隔线之下 —— 两边都是「常规在前、危险在后」。
+   * 这一条在推送菜单里「一键推送」之后、分隔线之下 —— 两边都是「常规在前、危险在后」。
    *
    * 五态不可用（`newBranch` / `upstreamDeleted` 明显不需要覆盖；`needsLink` 只需关联；
    * 另两种根本推不了）。判据来自 `FORCE_PUSH_BLOCKED_STATES`，不在这里另写一遍 ——
@@ -399,7 +399,12 @@ export function Toolbar(): ReactElement {
           : forcePushBlockedReason(pushCtxHere.state),
   };
   /**
-   * 「推送所有」：当前分支的提交 + 全部本地标签（**不碰其他分支**）。
+   * 「一键推送」（2026-12-10 由「推送所有」改名）：当前分支的提交 + 全部本地标签
+   * （**不碰其他分支**）。
+   *
+   * 为什么改文案：「推送所有」听起来像「把所有分支 / 所有东西都推上去」，实际只管
+   * 当前分支 + 标签；而它的用途恰恰是「这次发版我一把推完」——「一键推送」说的是
+   * 用户想要的那件事，也不用再靠 tooltip 解释范围。
    *
    * 它取代了 v0.2.1 的「推送标签…」—— 那条只推标签，用户点完还得再点一次主按钮
    * 才把提交送上去，而这两件事在「我要把这次发版同步出去」时是同一个动作。
@@ -412,7 +417,7 @@ export function Toolbar(): ReactElement {
    */
   const pushAllItem: MenuItem = {
     key: 'pushAll',
-    label: '推送所有',
+    label: '一键推送',
     icon: <IconPushAll />,
     disabled: !hasRemote || busyHere,
     title: !hasRemote
@@ -427,7 +432,7 @@ export function Toolbar(): ReactElement {
    * 之前两个箭头共用一份两项菜单，结果「强制更新」出现在推送按钮下、
    * 「撤销提交」出现在拉取按钮下 —— 功能错位，用户会以为点错了。
    * 现在：拉取 →「获取更新」+「合并更新」+「变基更新」+ 分隔线 +「强制更新」；
-   * 推送 →「推送所有」+ 分隔线 +「强制推送」+ 分隔线 +「撤销提交」。
+   * 推送 →「一键推送」+ 分隔线 +「强制推送」+ 分隔线 +「撤销提交」。
    * 两边都是「常规动作在前、危险动作在后」，结构对称。
    */
   const syncMenuItems: MenuItem[] = [
@@ -1017,7 +1022,7 @@ export function Toolbar(): ReactElement {
             }
             if (key === 'pushAll') {
               /*
-               * 推送所有（v0.3.17 · 计划第 28 条）：单位是「一摞提交 + 几片标签」，
+               * 一键推送（v0.3.17 · 计划第 28 条）：单位是「一摞提交 + 几片标签」，
                * 不是分支。未推送的行只轻收（不隐藏），抵达按钮时用第 29 条的
                * `is-thunk` + `is-taken` 作回执。
                */

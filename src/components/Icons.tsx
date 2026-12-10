@@ -613,7 +613,7 @@ export function IconPush(props: IconProps): ReactElement {
   );
 }
 
-/** 「推送所有」（提交 + 标签）：两支上箭头 + 顶线，和单支的 `IconPush` 一眼分得开。 */
+/** 「一键推送」（提交 + 标签）：两支上箭头 + 顶线，和单支的 `IconPush` 一眼分得开。 */
 export function IconPushAll(props: IconProps): ReactElement {
   return (
     <svg viewBox="0 0 16 16" fill="none" aria-hidden="true" {...props}>

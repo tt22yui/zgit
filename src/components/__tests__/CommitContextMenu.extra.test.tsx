@@ -131,7 +131,7 @@ describe('HEAD 判定 · 真实后端的短 hash 形状（回归）', () => {
     contextRow(container, 1);
     const amend = screen.getByRole('button', { name: '修改提交信息…' });
     expect(amend).toBeDisabled();
-    expect(amend.getAttribute('title')).toContain('只能改最新提交');
+    expect(amend.getAttribute('data-tip')).toContain('只能改最新提交');
   });
 
   it('短 hash 形状下，HEAD 行改提交信息能真的发 amend_message', async () => {

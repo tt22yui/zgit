@@ -103,7 +103,7 @@ describe('RefContextMenu · 远端分支的删除入口', () => {
     const row = rowButton('删除 origin/feat…');
     expect(row.disabled).toBe(false);
     expect(row.dataset.danger).toBe('1');
-    expect(row.title).toBe('git push origin --delete feat');
+    expect(row.dataset['tip']).toBe('git push origin --delete feat');
   });
 
   it('点下去只开确认弹窗：remote / branch 两段拆对（分支名自带 / 也拆得对）', async () => {
@@ -131,12 +131,12 @@ describe('RefContextMenu · 远端分支的删除入口', () => {
     expect(useAppStore.getState().overlay).toEqual({ kind: 'deleteBranch', name: 'feat' });
   });
 
-  it('本仓库有写操作在跑 → 删除项禁用（不给 title，与其它 busy 项一致）', () => {
+  it('本仓库有写操作在跑 → 删除项禁用（不给提示，与其它 busy 项一致）', () => {
     useAppStore.setState({ busy: { kind: 'pull', label: '拉取中', path: REPO } });
     openMenu('remote', 'origin/feat');
     const row = rowButton('删除 origin/feat…');
     expect(row.disabled).toBe(true);
-    expect(row.title).toBe('');
+    expect(row.dataset['tip']).toBeUndefined();
   });
 });
 

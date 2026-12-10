@@ -15,7 +15,7 @@
  * 3. **无障碍不退化**：图标槽 `aria-hidden`、图标 svg 的 `viewBox` / 有效线宽、
  *    两个菜单的图标不是同一个形状、`id` / `aria-label` / `title` / 文案一字未变。
  *
- * v0.2.1 的变更：推送菜单多了一项「推送所有」（在「撤销提交」之前，中间一条分隔线）。
+ * v0.2.1 的变更：推送菜单多了一项「一键推送」（在「撤销提交」之前，中间一条分隔线）。
  * 本文件凡是用 `firstRow` 隐式代表「那一项」的断言，都改成按文案点名（`rowByLabel`），
  * 并补上「新项走 IPC 而不是弹窗」的分叉断言 —— 行序变了，语义没变。
  */
@@ -91,7 +91,7 @@ function firstRow(menu: HTMLElement): HTMLElement {
 /**
  * 按文案取菜单行（v0.2.1）。
  *
- * 推送那颗菜单现在有两行（「推送所有」+「撤销提交」），`firstRow` 不再等于
+ * 推送那颗菜单现在有两行（「一键推送」+「撤销提交」），`firstRow` 不再等于
  * 「那一项」。凡是钉住某一条具体链路的断言都要按文案点名，否则会因为行序变化而误判。
  */
 function rowByLabel(menu: HTMLElement, text: string): HTMLElement {
@@ -272,7 +272,7 @@ describe('键盘：焦点落第一行、↑↓ 不逃逸、Enter 触发、Esc �
   });
 
   it('推送菜单的 Enter 走到撤销弹窗（图标/样式改动没有把 key 弄错）', async () => {
-    // v0.2.1：推送菜单第一行变成「推送所有」（点击直接发 IPC），所以要 ↓ 到撤销那一行
+    // v0.2.1：推送菜单第一行变成「一键推送」（点击直接发 IPC），所以要 ↓ 到撤销那一行
     installMockGit({ ahead: 1, unpushed: ['9b43b16aa'], tags: ['v1.0.0'] });
     await openRepo();
     render(<Toolbar />);
@@ -281,7 +281,7 @@ describe('键盘：焦点落第一行、↑↓ 不逃逸、Enter 触发、Esc �
     expect(document.activeElement).toBe(firstRow(toolMenu() as HTMLElement));
 
     /*
-     * v0.3.18：「强制推送」插在「推送所有」与「撤销提交」之间，所以要多按一次 ↓。
+     * v0.3.18：「强制推送」插在「一键推送」与「撤销提交」之间，所以要多按一次 ↓。
      * 这一行默认是可聚焦的（假后端给的是 `ahead` 态，强推可用）。
      */
     await userEvent.keyboard('{ArrowDown}{ArrowDown}');
@@ -307,13 +307,13 @@ describe('键盘：焦点落第一行、↑↓ 不逃逸、Enter 触发、Esc �
     await waitFor(() => {
       expect(useAppStore.getState().toasts[0]?.title).toBe('已推送 1 个提交、2 个标签');
     });
-    // 关键分叉：「推送所有」是动作，不该开任何弹窗
+    // 关键分叉：「一键推送」是动作，不该开任何弹窗
     expect(useAppStore.getState().overlay).toBeNull();
   });
 
-  it('焦点只落在可用项：撤销项禁用时不抢焦点，落在「推送所有」上', async () => {
+  it('焦点只落在可用项：撤销项禁用时不抢焦点，落在「一键推送」上', async () => {
     // 默认 log 的 HEAD 是「已推送」→ 撤销项 disabled；
-    // 「推送所有」现在不再依赖「本地有标签」（它还要推提交），所以它是可聚焦的那一行
+    // 「一键推送」现在不再依赖「本地有标签」（它还要推提交），所以它是可聚焦的那一行
     installMockGit({});
     await openRepo();
     render(<Toolbar />);
@@ -323,7 +323,7 @@ describe('键盘：焦点落第一行、↑↓ 不逃逸、Enter 触发、Esc �
     expect(menu).not.toBeNull();
     expect(rowByLabel(menu as HTMLElement, '撤销提交')).toBeDisabled();
     // 不把焦点塞给 disabled 的那一行，也不丢回 body
-    expect(document.activeElement).toBe(rowByLabel(menu as HTMLElement, '推送所有'));
+    expect(document.activeElement).toBe(rowByLabel(menu as HTMLElement, '一键推送'));
   });
 });
 
@@ -400,11 +400,11 @@ describe('id / aria-label / 气泡文案一字未变（视觉改动不许动它�
     await userEvent.click(byId('syncMenuBtn'));
     await userEvent.click(byId('pushMenuBtn'));
     /*
-     * v0.2.1：推送菜单从「只有撤销」变成「推送所有 + 分隔线 + 撤销提交」。
+     * v0.2.1：推送菜单从「只有撤销」变成「一键推送 + 分隔线 + 撤销提交」。
      * 这里钉住**整份文案清单与顺序**（顺序也是需求的一部分：标签在撤销之前）。
      */
-    // v0.3.18：「强制推送」自成一组，插在「推送所有」之后
-    expect(labels(toolMenu() as HTMLElement)).toEqual(['推送所有', '强制推送', '撤销提交']);
+    // v0.3.18：「强制推送」自成一组，插在「一键推送」之后
+    expect(labels(toolMenu() as HTMLElement)).toEqual(['一键推送', '强制推送', '撤销提交']);
   });
 
   it('每个菜单项的文字都是 .mi-main 里的唯一文本节点（图标槽不掺文字）', async () => {
@@ -450,7 +450,7 @@ describe('浮层尺寸：.menu-tool 264px 容得下最长一条，不换行也�
     await userEvent.click(byId('pushMenuBtn'));
     /*
      * v0.3.1 之前最长的标签是「撤销提交…」（5 个字符，带省略号），所以这条用例按它点名做
-     * 宽度预算；去掉句尾省略号之后，五个标签（获取更新 / 变基更新 / 强制更新 / 推送所有 /
+     * 宽度预算；去掉句尾省略号之后，五个标签（获取更新 / 变基更新 / 强制更新 / 一键推送 /
      * 撤销提交）全是 4 个字、等宽 —— 拿其中任意一条算都等价，仍按文案点名取「撤销提交」。
      */
     const label = rowByLabel(toolMenu() as HTMLElement, '撤销提交').querySelector<HTMLElement>(
@@ -469,7 +469,7 @@ describe('浮层尺寸：.menu-tool 264px 容得下最长一条，不换行也�
     expect(available - used).toBeGreaterThan(40);
   });
 
-  it('推送菜单里每一行（含新增的「推送所有」）都在 264px 内放得下', async () => {
+  it('推送菜单里每一行（含新增的「一键推送」）都在 264px 内放得下', async () => {
     installMockGit({ ahead: 1, unpushed: ['9b43b16aa'], tags: ['v1.0.0'] });
     await openRepo();
     render(<Toolbar />);
@@ -559,7 +559,7 @@ describe('图标：aria-hidden、24 viewBox、15px 下有效线宽 ≥1px、两�
     render(<Toolbar />);
 
     await userEvent.click(byId('pushMenuBtn'));
-    // v0.2.1：第一行是「推送所有」（16 viewBox 的小图标），撤销图标按文案点名
+    // v0.2.1：第一行是「一键推送」（16 viewBox 的小图标），撤销图标按文案点名
     const svg = iconOfLabel('撤销提交');
     expect(svg.getAttribute('viewBox')).toBe('0 0 24 24');
 

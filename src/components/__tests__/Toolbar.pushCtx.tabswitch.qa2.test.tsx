@@ -389,6 +389,6 @@ describe('第三轮 · 强制推送菜单项在「跟上上游」的仓库里可
     expect(row).toBeDefined();
     expect(row?.hasAttribute('disabled')).toBe(false);
     // 不是「这条分支已被删除，重新发布即可」那句（上一轮 upstreamDeleted 会命中它）
-    expect(row?.getAttribute('title') ?? '').toContain('用本地覆盖远端');
+    expect(row?.getAttribute('data-tip') ?? '').toContain('用本地覆盖远端');
   });
 });

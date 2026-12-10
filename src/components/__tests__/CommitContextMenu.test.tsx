@@ -129,7 +129,7 @@ describe('CommitContextMenu · 菜单项与禁用状态', () => {
     contextRow(container, 1);
     const amend = screen.getByRole('button', { name: '修改提交信息…' });
     expect(amend).toBeDisabled();
-    expect(amend.getAttribute('title')).toContain('只能改最新提交');
+    expect(amend.getAttribute('data-tip')).toContain('只能改最新提交');
   });
 });
 

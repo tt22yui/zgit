@@ -148,7 +148,7 @@ describe('UndoCommitModal', () => {
     await userEvent.click(document.querySelector('#pushMenuBtn') as HTMLElement);
     const item = screen.getByRole('button', { name: '撤销提交' });
     expect(item).toBeDisabled();
-    expect(item.getAttribute('title')).toBe(
+    expect(item.getAttribute('data-tip')).toBe(
       '这条提交已经推送，撤销会改写远端历史，本版本不支持',
     );
   });
@@ -185,6 +185,6 @@ describe('UndoCommitModal', () => {
     await userEvent.click(document.querySelector('#pushMenuBtn') as HTMLElement);
     const item = screen.getByRole('button', { name: '撤销提交' });
     expect(item).not.toBeDisabled();
-    expect(item.getAttribute('title')).toContain('把最近一次提交撤回');
+    expect(item.getAttribute('data-tip')).toContain('把最近一次提交撤回');
   });
 });

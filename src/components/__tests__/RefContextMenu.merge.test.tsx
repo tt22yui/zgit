@@ -125,19 +125,19 @@ describe('RefContextMenu · 合并分支的文案', () => {
 });
 
 describe('RefContextMenu · 五条禁用条件', () => {
-  it('本仓库有写操作在跑 → 禁用，且不给 title（与其它 busy 项一致）', () => {
+  it('本仓库有写操作在跑 → 禁用，且不给提示（与其它 busy 项一致）', () => {
     useAppStore.setState({ busy: { kind: 'pull', label: '拉取中', path: REPO } });
     openMenu('local', 'feat');
     const row = rowButton('合并 feat 到 main…');
     expect(row.disabled).toBe(true);
-    expect(row.title).toBe('');
+    expect(row.dataset['tip']).toBeUndefined();
   });
 
   it('右键的就是当前分支 → 禁用 + 原因', () => {
     openMenu('local', 'main');
     const row = rowButton('合并 main 到 main…');
     expect(row.disabled).toBe(true);
-    expect(row.title).toBe('已经在这个分支上，不用合并');
+    expect(row.dataset['tip']).toBe('已经在这个分支上，不用合并');
   });
 
   it('游离 HEAD → 禁用 + 原因', () => {
@@ -152,7 +152,7 @@ describe('RefContextMenu · 五条禁用条件', () => {
     openMenu('local', 'feat');
     const row = rowButton('合并 feat 到 HEAD…');
     expect(row.disabled).toBe(true);
-    expect(row.title).toBe('游离 HEAD 上不能合并：先切到一个分支');
+    expect(row.dataset['tip']).toBe('游离 HEAD 上不能合并：先切到一个分支');
   });
 
   it('空仓库（headHash 为空）→ 禁用 + 原因', () => {
@@ -160,7 +160,7 @@ describe('RefContextMenu · 五条禁用条件', () => {
     openMenu('local', 'feat');
     const row = rowButton('合并 feat 到 main…');
     expect(row.disabled).toBe(true);
-    expect(row.title).toBe('这个仓库还没有提交');
+    expect(row.dataset['tip']).toBe('这个仓库还没有提交');
   });
 
   it('仓库停在合并中间 → 禁用 + 原因（Esc 退出冲突视图后最容易踩这一条）', () => {
@@ -168,7 +168,7 @@ describe('RefContextMenu · 五条禁用条件', () => {
     openMenu('local', 'feat');
     const row = rowButton('合并 feat 到 main…');
     expect(row.disabled).toBe(true);
-    expect(row.title).toBe('仓库停在合并/变基中间，先在冲突视图里收尾');
+    expect(row.dataset['tip']).toBe('仓库停在合并/变基中间，先在冲突视图里收尾');
   });
 });
 

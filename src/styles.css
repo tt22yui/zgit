@@ -8729,6 +8729,25 @@ select:focus-visible,
   border-bottom: 0;
   border-right: 0;
 }
+/*
+ * 左右落点（2026-12-10）：菜单项的提示贴着一列等高行的**右边**弹出，不盖住上一行。
+ *
+ * 小箭头仍然是那个旋转 45° 的方块，只是保留的边换成「朝外那两条」：
+ * 气泡在右 → 箭头画在气泡左缘、朝左指（留 bottom + left）；
+ * 气泡在左（右边放不下翻过去）→ 箭头画在气泡右缘、朝右指（留 top + right）。
+ * 只写 `left` / `right`，垂直位置由 `TooltipLayer` 内联 `top` 给 —— 那里钉的是
+ * 锚点垂直中心，气泡被窗口上下夹过之后还得再夹一次（见 Tooltip.tsx 的 `arrowTop`）。
+ */
+.tip[data-side='right'] .arw {
+  left: -5px;
+  border-top: 0;
+  border-right: 0;
+}
+.tip[data-side='left'] .arw {
+  right: -5px;
+  border-bottom: 0;
+  border-left: 0;
+}
 /* 危险变体：只换边框与主行颜色，底色不变（底色一换就跟 `.menu` 的悬浮态撞） */
 .tip[data-tone='warn'] {
   border-color: var(--warn-line);

@@ -99,7 +99,7 @@ describe('Toolbar · 撤销提交的禁用判定（口径 7）', () => {
     const item = await undoItem();
 
     expect(item).toBeDisabled();
-    expect(item.getAttribute('title')).toBe('这条提交已经推送，撤销会改写远端历史，本版本不支持');
+    expect(item.getAttribute('data-tip')).toBe('这条提交已经推送，撤销会改写远端历史，本版本不支持');
     // 禁用项点不动：不该打开弹窗
     await userEvent.click(item);
     expect(useAppStore.getState().overlay).toBeNull();
@@ -142,6 +142,6 @@ describe('Toolbar · 撤销提交的禁用判定（口径 7）', () => {
     render(<Toolbar />);
     const item = await undoItem();
     expect(item).toBeDisabled();
-    expect(item.getAttribute('title')).toBe('这是初始提交，没有上一条可以退回');
+    expect(item.getAttribute('data-tip')).toBe('这是初始提交，没有上一条可以退回');
   });
 });

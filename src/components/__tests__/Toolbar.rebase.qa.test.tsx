@@ -221,7 +221,7 @@ describe('禁用矩阵：三种情况下用不了，且一帧 IPC 都不发', ()
 
     // detached 时 caret 仍可用（只是拉取动作没有意义），所以菜单打得开
     expect(row('变基更新').disabled).toBe(true);
-    expect(row('变基更新').title).toContain('detached');
+    expect(row('变基更新').dataset['tip'] ?? '').toContain('detached');
     // 同菜单里的「获取更新」在 detached 下仍是可点的 —— 说明禁用是这一项自己的判断，
     // 不是整颗菜单一起灰（那样就没「变基无法进行」这层语义了）
     expect(row('获取更新').disabled).toBe(false);

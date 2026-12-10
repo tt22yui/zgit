@@ -11,7 +11,7 @@
  * 5. 「拉取」（v0.2.5）= 只 `pull --ff-only` 当前分支；「获取更新」（同一颗按钮的 caret
  *    菜单里）= 拉取 + 后台顺带更新其他分支：
  *    成功且有旁支更新 → 第二条 toast「已顺带更新 N 个其他分支」；0 更新 → 静默；
- * 6. caret 菜单里的「强制更新」开对应弹窗；推送那颗菜单里是「推送所有」（直接发
+ * 6. caret 菜单里的「强制更新」开对应弹窗；推送那颗菜单里是「一键推送」（直接发
  *    `push_all`，提交 + 标签一把推，不碰其他分支）+「撤销提交」（开弹窗）；
  * 7. 「变基更新」（`git pull --rebase`）：菜单行序、点它调的是 `pull_rebase`、
  *    工作区脏时只提醒不发 IPC、冲突（`OPERATION_CONFLICT`）单独一条提示。
@@ -542,14 +542,14 @@ describe('Toolbar · caret 菜单（v0.3.1）', () => {
     expect(useAppStore.getState().overlay).toEqual({ kind: 'forceUpdate' });
   });
 
-  it('推送 caret → 「推送所有」+「撤销提交」，不含「强制更新」', async () => {
+  it('推送 caret → 「一键推送」+「撤销提交」，不含「强制更新」', async () => {
     // HEAD 标成「未推送」→ 撤销项可用（已推送的情况由 SyncSplitModals 单独钉）
     mock = installMockGit({ ahead: 1, unpushed: ['9b43b16aa'], tags: ['v1.0.0', 'v1.1.0'] });
     await openRepo();
 
     renderSync();
     await userEvent.click(byId('pushMenuBtn'));
-    expect(screen.getByText('推送所有')).toBeInTheDocument();
+    expect(screen.getByText('一键推送')).toBeInTheDocument();
     expect(screen.getByText('撤销提交')).toBeInTheDocument();
     // 推送那颗菜单里永远不该出现「强制更新」（它属于获取更新）
     expect(screen.queryByText('强制更新')).toBeNull();
@@ -559,16 +559,16 @@ describe('Toolbar · caret 菜单（v0.3.1）', () => {
   });
 
   /**
-   * 「推送所有」是**动作**而不是弹窗 —— 点它直接发 `push_all`
+   * 「一键推送」是**动作**而不是弹窗 —— 点它直接发 `push_all`
    * （一次把当前分支的提交 + 本地全部标签推上去），且只发一次。
    */
-  it('推送 caret → 点「推送所有」调用 push_all 一次，并给成功 toast', async () => {
+  it('推送 caret → 点「一键推送」调用 push_all 一次，并给成功 toast', async () => {
     mock = installMockGit({ ahead: 1, unpushed: ['9b43b16aa'], tags: ['v1.0.0', 'v1.1.0'] });
     await openRepo();
 
     renderSync();
     await userEvent.click(byId('pushMenuBtn'));
-    await userEvent.click(screen.getByText('推送所有'));
+    await userEvent.click(screen.getByText('一键推送'));
 
     await waitFor(() => {
       expect(mock.count('push_all')).toBe(1);
@@ -583,19 +583,19 @@ describe('Toolbar · caret 菜单（v0.3.1）', () => {
   /**
    * v0.2.3：**没有标签也能用**。
    *
-   * 这条原来是反过来的（没标签 → 禁用）。改成「推送所有」之后，它同时承担推提交，
+   * 这条原来是反过来的（没标签 → 禁用）。改成「一键推送」之后，它同时承担推提交，
    * 所以禁用条件只剩「没有 remote / 正在忙」—— 否则一个还没打过 tag 的仓库永远
    * 用不了这个入口，恰好是最需要「一把推干净」的场景。
    */
-  it('本地没有标签 → 「推送所有」仍然可用（它还要推提交）', async () => {
+  it('本地没有标签 → 「一键推送」仍然可用（它还要推提交）', async () => {
     mock = installMockGit({ ahead: 1, unpushed: ['9b43b16aa'] });
     await openRepo();
 
     renderSync();
     await userEvent.click(byId('pushMenuBtn'));
-    const item = screen.getByText('推送所有').closest('button');
+    const item = screen.getByText('一键推送').closest('button');
     expect(item).not.toBeDisabled();
-    expect(item?.getAttribute('title')).toBe(
+    expect(item?.getAttribute('data-tip')).toBe(
       '推送当前分支的提交 + 全部本地标签（不推其他分支）',
     );
   });
@@ -607,7 +607,7 @@ describe('Toolbar · caret 菜单（v0.3.1）', () => {
    * 1. 两项之间那条分隔线还在（分隔线不是 `.mi-main`，少了它断言照样绿）；
    * 2. 推送这颗菜单里没有混进获取更新那颗的「强制更新」（反向也要看一眼）。
    */
-  it('推送菜单 =「推送所有」→ 分隔线 →「强制推送」「撤销提交」，且不混入「强制更新」', async () => {
+  it('推送菜单 =「一键推送」→ 分隔线 →「强制推送」「撤销提交」，且不混入「强制更新」', async () => {
     mock = installMockGit({ ahead: 1, unpushed: ['9b43b16aa'], tags: ['v1.0.0'] });
     await openRepo();
 
@@ -626,18 +626,18 @@ describe('Toolbar · caret 菜单（v0.3.1）', () => {
      * （`Toolbar.tsx` 里既有注释：「常规动作在前、危险动作在后，中间一条分隔线隔开」）。
      */
     expect(structure).toEqual([
-      '推送所有',
+      '一键推送',
       '—— 分隔线 ——',
       '强制推送',
       '撤销提交',
     ]);
     expect(menu?.textContent).not.toContain('强制更新');
 
-    // 反向：获取更新那颗仍是单一项，没被「推送所有」串过去
+    // 反向：获取更新那颗仍是单一项，没被「一键推送」串过去
     await userEvent.click(byId('syncMenuBtn'));
     const syncMenu = document.querySelector<HTMLElement>('.menu.menu-tool');
     expect(syncMenu?.textContent).toContain('强制更新');
-    expect(syncMenu?.textContent).not.toContain('推送所有');
+    expect(syncMenu?.textContent).not.toContain('一键推送');
   });
 
   /**
@@ -647,13 +647,13 @@ describe('Toolbar · caret 菜单（v0.3.1）', () => {
    * `pushAll` 顺手接到了 `syncPush` 上（或者两个都调），数 `push_all` 依然是 1。
    * 这里把反面也钉住，顺带钉住成功 toast 的三个字段（kind / 主 / 副）。
    */
-  it('点「推送所有」绝不发 push，成功 toast 是 ok + 数量文案', async () => {
+  it('点「一键推送」绝不发 push，成功 toast 是 ok + 数量文案', async () => {
     mock = installMockGit({ ahead: 2, unpushed: ['9b43b16aa'], tags: ['v1.0.0', 'v1.1.0'] });
     await openRepo();
 
     renderSync();
     await userEvent.click(byId('pushMenuBtn'));
-    await userEvent.click(screen.getByText('推送所有'));
+    await userEvent.click(screen.getByText('一键推送'));
 
     await waitFor(() => {
       expect(useAppStore.getState().toasts.length).toBeGreaterThan(0);

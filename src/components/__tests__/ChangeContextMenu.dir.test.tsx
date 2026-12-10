@@ -99,7 +99,7 @@ describe('目录右键 · 作用域按路径前缀展开', () => {
     // 子菜单项在父项展开后才进 DOM；这里断父项本身是 disabled
     const ignore = screen.getByText('忽略').closest('button');
     expect(ignore).toBeDisabled();
-    expect(ignore?.getAttribute('title')).toBe('请对具体目录操作');
+    expect(ignore?.getAttribute('data-tip')).toBe('请对具体目录操作');
   });
 });
 
@@ -314,7 +314,7 @@ describe('变更右键 · 分组（v0.3.17，计划第 8 条）', () => {
     useAppStore.setState({ sel: ['a.ts'] });
     render(<ChangeContextMenu x={10} y={20} path="a.ts" onClose={() => undefined} />);
 
-    expect(screen.getByText('打开目录').closest('button')?.getAttribute('title')).toBe(
+    expect(screen.getByText('打开目录').closest('button')?.getAttribute('data-tip')).toBe(
       '在文件管理器中打开仓库根目录',
     );
 

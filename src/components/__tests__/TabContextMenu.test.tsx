@@ -307,7 +307,7 @@ describe('TabContextMenu · 禁用态与 title', () => {
     openMenu();
     const row = rowButton('从分组中移除') as HTMLButtonElement;
     expect(row.disabled).toBe(true);
-    expect(row.title).toBe('这个标签还没有分组');
+    expect(row.dataset['tip']).toBe('这个标签还没有分组');
   });
 
   it('无 remote → 「复制仓库地址」禁用 + 原因', () => {
@@ -315,7 +315,7 @@ describe('TabContextMenu · 禁用态与 title', () => {
     openMenu();
     const row = rowButton('复制仓库地址') as HTMLButtonElement;
     expect(row.disabled).toBe(true);
-    expect(row.title).toBe('这个仓库没有配置远程地址');
+    expect(row.dataset['tip']).toBe('这个仓库没有配置远程地址');
   });
 
   it('未加载的标签 → 「复制仓库地址」禁用 + 原因（且提到先点一下标签）', () => {
@@ -326,7 +326,7 @@ describe('TabContextMenu · 禁用态与 title', () => {
     openMenu(B);
     const row = rowButton('复制仓库地址') as HTMLButtonElement;
     expect(row.disabled).toBe(true);
-    expect(row.title).toContain('这个标签还没加载，先点一下标签');
+    expect(row.dataset['tip'] ?? '').toContain('这个标签还没加载，先点一下标签');
   });
 
   it('写操作期间不再置灰任何条目（关闭族已删，剩下的都是可逆的元数据改动）', () => {

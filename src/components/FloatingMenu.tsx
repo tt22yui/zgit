@@ -24,6 +24,7 @@ import {
 import { isEditableTarget } from '../lib/dom';
 import { clampToViewport } from '../lib/menu';
 import { IconCheck, IconSubArrow } from './Icons';
+import { tip, type TipProps } from './Tooltip';
 
 /** 一个菜单项（可带子菜单）。 */
 export interface MenuItem {
@@ -108,6 +109,16 @@ export interface MenuItem {
    * 其余菜单的排版一个字都不动。
    */
   icon?: ReactNode;
+}
+
+/**
+ * 菜单项的气泡 props：`tip()` 的那一套 handler，外加 `data-tip`（文案的 DOM 出口）。
+ *
+ * 为什么多一个 `data-tip`：气泡由 `TooltipLayer` 统一画，行元素上不再有原文；
+ * 测试与排障需要「这一行的说明是什么」，读属性比悬停等 480ms 可靠得多。
+ */
+interface MenuTipProps extends Partial<TipProps> {
+  'data-tip'?: string;
 }
 
 /** 锚点：矩形（挂在按钮下面）或鼠标点（右键菜单）。 */
@@ -446,6 +457,30 @@ export function FloatingMenu({
       );
     };
     /*
+     * 菜单项的提示（2026-12-10）：**自绘气泡**，不再是原生 `title`。
+     *
+     * 之前这里连着两处注释「故意保留原生 title，因为 .tip(190) 会遮住上面那一行」——
+     * 那个「遮挡」是真问题，但结论错了：气泡改成往**右侧**弹出（`place: 'right'`）之后
+     * 它跟菜单并排，一行都不盖，原生那块浅灰方角气泡也就没有理由留下。
+     *
+     * `focus: false` 也是必需的：菜单一打开就把焦点放到第一行，`onFocus` 会让一个
+     * 没人请求的气泡自己冒出来，↑↓ 换行时还跟着一路弹。
+     */
+    const tipProps = (entry: MenuItem): MenuTipProps =>
+      entry.title === undefined || entry.title === ''
+        ? {}
+        : {
+            /*
+             * `data-tip` 是提示文案在 **DOM 里**的唯一出口：气泡本体由 `TooltipLayer`
+             * 画在别处，原文不再落在行元素上（原生 `title` 已经撤掉了）。
+             * 它同时是测试与排障的抓手 —— 想知道「这一行为什么不能点」，看一眼属性即可，
+             * 不必去悬停等 480ms。
+             */
+            'data-tip': entry.title,
+            ...tip(entry.title, { place: 'right', focus: false }),
+          };
+
+    /*
      * 主行的画法（v1.3）：文字包进 `.mi-lab`，可选的第二行 `.mi-desc` 跟在后面。
      *
      * 为什么文字要单独一层：`text-overflow` 只对**块级 / inline-block** 生效，
@@ -491,14 +526,7 @@ export function FloatingMenu({
               type="button"
               data-row="1"
               disabled
-              /*
-               * 菜单项的提示**故意保留原生 `title`**，别换成 `{...tip()}`：
-               * 自绘气泡是 `.tip { z-index: 190 }`，而 `.menu` 只有 `z-index: 90` ——
-               * 气泡会遮住**上方那一行菜单项**（480ms 后出现，`pointer-events: none`
-               * 不挡点击，但会盖住正要看的那一条）。菜单项文案本来就短
-               * （`item.title` 一句），系统气泡够用。
-               */
-              title={item.title}
+              {...tipProps(item)}
             >
               {iconSlot(item)}
               {mainCell(item)}
@@ -541,8 +569,8 @@ export function FloatingMenu({
           type="button"
           data-row="1"
           disabled={item.disabled === true}
-          /* 同上：`.tip`(190) 会遮住上方那一行菜单项（`.menu` 是 90），菜单项一律用原生 `title` */
-          title={item.title}
+          /* 气泡走 `tipProps`：贴右侧自绘，见上面那块注释 */
+          {...tipProps(item)}
           data-danger={item.danger === true ? '1' : '0'}
           onClick={() => {
             onPick(item.key, item);
