@@ -16,6 +16,7 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
 
 import { change, installMockGit, type MockGit } from './test/gitMock';
 import { cloneDefaults } from './lib/prefs';
+import { CUSTOM_KEY } from './lib/tools';
 import { useAppStore } from './store';
 import type { TabMeta } from './lib/tabs';
 import type { RepoSnapshot } from './lib/types';
@@ -790,5 +791,94 @@ describe('store · moveTab', () => {
     });
     expect(useAppStore.getState().moveTab(A, B, 'after')).toBe(false);
     expect(useAppStore.getState().openTabs).toEqual([A, B]);
+  });
+});
+
+/*
+ * `openInShell` 的 toast 文案：`dir` / `term` 也必须有「空路径 → 系统默认」分支。
+ *
+ * ## 为什么这三条要单独钉
+ *
+ * editor 那条空路径分支早就有（`用系统默认程序打开项目`），但 `dir` / `term` 当初是
+ * 直接 `在 ${toolName(...)}中打开目录`：程序路径为空时后端收到 `null`、起的是系统默认程序，
+ * 文案却会写成「在 自定义程序中打开目录」—— 一个现实里不存在的程序名。
+ * 这是同一个 Bug 的第三种形态（前两种：显示名回落成 VS Code；迁移层回填假路径）。
+ *
+ * ## 为什么必须同时断言 `program === null`
+ *
+ * 文案对了、但 `program` 悄悄从 `null` 变成 `''` 是最危险的错法：后端只认 `null` 走
+ * 「系统默认」分支，`''` 可能被当成一个空白路径去 `is_file()`。所以两条一起断言。
+ */
+describe('store · openInShell 的空程序文案（dir / term）', () => {
+  /** 把某一类工具改成「自定义 + 指定路径」（等价于设置里选「自定义…」并粘贴 / 清空路径）。 */
+  function setCustomTool(kind: 'dir' | 'term', path: string): void {
+    const prefs = useAppStore.getState().prefs;
+    if (kind === 'term') {
+      useAppStore.setState({ prefs: { ...prefs, shell: CUSTOM_KEY, shellPath: path } });
+      return;
+    }
+    useAppStore.setState({ prefs: { ...prefs, filesMgr: CUSTOM_KEY, filesMgrPath: path } });
+  }
+
+  /** 跑一次 `openInShell`，取本次新加的那条 toast 标题（最后一条 = 本次动作的结果）。 */
+  async function toastTitleOf(kind: 'dir' | 'term' | 'editor'): Promise<string> {
+    const before = useAppStore.getState().toasts.length;
+    await act(async () => {
+      await useAppStore.getState().openInShell(kind);
+    });
+    const toasts = useAppStore.getState().toasts;
+    expect(toasts.length).toBe(before + 1);
+    return toasts[toasts.length - 1]?.title ?? '';
+  }
+
+  it('自定义文件管理器 + 空路径 → 「用系统默认程序打开目录」，program 传 null', async () => {
+    await openA();
+    for (const empty of ['', '   ']) {
+      setCustomTool('dir', empty);
+      expect(await toastTitleOf('dir')).toBe('用系统默认程序打开目录 · D:/tmp/repo-a');
+      expect(mock.lastArgs('open_in_shell')?.['program']).toBeNull();
+      // 文案里不能出现凭空编出来的程序名
+      expect(useAppStore.getState().toasts.slice(-1)[0]?.title).not.toContain('自定义程序');
+    }
+  });
+
+  it('自定义终端 + 空路径 → 「用系统默认程序打开终端」，program 传 null', async () => {
+    await openA();
+    for (const empty of ['', '   ']) {
+      setCustomTool('term', empty);
+      expect(await toastTitleOf('term')).toBe('用系统默认程序打开终端 · D:/tmp/repo-a');
+      expect(mock.lastArgs('open_in_shell')?.['program']).toBeNull();
+    }
+  });
+
+  it('有路径时仍报真实程序名（空路径分支不能把这条吃掉）', async () => {
+    await openA();
+    setCustomTool('dir', 'D:\\Tools\\TotalCMD\\TOTALCMD64.EXE');
+    // 注意：`TOTALCMD64` 与「中打开目录」之间的那道空格问题是既有文案，本次**不动**
+    expect(await toastTitleOf('dir')).toBe('在 TOTALCMD64中打开目录 · D:/tmp/repo-a');
+    setCustomTool('term', 'D:\\Tools\\Cmder\\Cmder.exe');
+    expect(await toastTitleOf('term')).toBe('在项目目录打开 Cmder · D:/tmp/repo-a');
+    expect(mock.lastArgs('open_in_shell')?.['program']).toBe('D:\\Tools\\Cmder\\Cmder.exe');
+  });
+
+  /*
+   * 反向护栏：判据是「**自定义档** + 空路径」，不是「空路径」。
+   *
+   * 这条防的是修过头的实现（`program.trim() === ''` 就写「用系统默认程序」）：mac 的
+   * Finder / 终端预设**默认就是空路径**（`tools.ts` 文件头写明这是设计），一律套用新文案
+   * 会让 mac 用户看到的 toast 从「在 Finder中打开目录」退化成一个更含糊的说法。
+   * Windows 上没有空路径的 dir / term 预设，所以用两种等价形态来钉这条规则。
+   */
+  it('预设档即使路径为空也照旧写名字（判据是自定义档，不是空路径）', async () => {
+    await openA();
+    const prefs = useAppStore.getState().prefs;
+
+    // ① 预设「系统默认程序」：名字本身就说清了，两条分支理应给出同一句话
+    useAppStore.setState({ prefs: { ...prefs, editor: 'system', editorPath: '' } });
+    expect(await toastTitleOf('editor')).toBe('用系统默认程序打开项目 · D:/tmp/repo-a');
+
+    // ② 预设 + 被清空的路径 → 仍写表里的名字，不套用「系统默认」文案
+    useAppStore.setState({ prefs: { ...prefs, filesMgr: 'explorer', filesMgrPath: '' } });
+    expect(await toastTitleOf('dir')).toBe('在 Windows 资源管理器中打开目录 · D:/tmp/repo-a');
   });
 });

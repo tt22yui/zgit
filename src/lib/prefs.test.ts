@@ -288,6 +288,42 @@ describe('跨平台偏好迁移（v0.8）', () => {
     expect(prefs.filesMgrPath).toBe('');
   });
 
+  it('自定义档缺少路径字段 → 留空，**不**回填表里第一项（v1.3.1）', () => {
+    /*
+     * 这条断言在 v1.3.1 之前是「回填默认路径」—— 那是**在钉一个 Bug**：
+     * `defaultPathOf(kind, 'custom')` = `progOf(list, 'custom').p`，找不到 key 就兜底到
+     * 表里第一项，于是 `{editor:'custom'}`（老版本没存过路径 / 手改坏）在 mac 上会变成
+     * `/Applications/Visual Studio Code.app` —— 一个用户从没选过的路径，还带着 VS Code 的名字
+     * 冒进提示气泡 / toast。
+     *
+     * 现在留空：自定义档本来就没有「默认路径」可回填（同「别平台形态」那条的口径），
+     * 留空则前端提示重选，用户不会再被一个假路径骗。key 仍是 `custom`，用户的选择不丢。
+     */
+    const onMac = sanitizePrefs({ v: 1, editor: 'custom' }, 'mac');
+    expect(onMac.editor).toBe('custom');
+    expect(onMac.editorPath).toBe('');
+
+    const onWin = sanitizePrefs({ v: 1, editor: 'custom' }, 'windows');
+    expect(onWin.editor).toBe('custom');
+    expect(onWin.editorPath).toBe('');
+
+    // 三类工具一致（filesMgr / shell 也有 custom 档）
+    expect(sanitizePrefs({ v: 1, filesMgr: 'custom' }, 'mac').filesMgrPath).toBe('');
+    expect(sanitizePrefs({ v: 1, shell: 'custom' }, 'windows').shellPath).toBe('');
+  });
+
+  it('自定义档带着合法路径 → 原样保留（改缺路径那条不能顺手改过头）', () => {
+    const win = 'D:\\App\\CodeBuddy\\CodeBuddy.exe';
+    const onWin = sanitizePrefs({ v: 1, editor: 'custom', editorPath: win }, 'windows');
+    expect(onWin.editor).toBe('custom');
+    expect(onWin.editorPath).toBe(win);
+
+    const mac = '/opt/homebrew/bin/code';
+    const onMac = sanitizePrefs({ v: 1, editor: 'custom', editorPath: mac }, 'mac');
+    expect(onMac.editor).toBe('custom');
+    expect(onMac.editorPath).toBe(mac);
+  });
+
   it('cloneDefaults 与 DEFAULT_PREFS 都按当前平台生成', () => {
     expect(cloneDefaults('mac').shell).toBe('terminal');
     expect(cloneDefaults('mac').filesMgr).toBe('finder');

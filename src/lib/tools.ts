@@ -236,6 +236,97 @@ export function defaultPathOf(kind: ToolKind, key: string, platform: Platform = 
   return progOf(toolList(kind, platform), key).p;
 }
 
+/** 取显示名时要剥掉的已知可执行 / 应用后缀（小写比较，保留原文件名的大小写）。 */
+const NAME_SUFFIXES: readonly string[] = ['.exe', '.cmd', '.bat', '.com', '.lnk', '.app', '.sh'];
+
+/** 自定义档路径为空时的兜底显示名（跨平台迁移后路径可能被清掉）。 */
+const CUSTOM_FALLBACK_NAME = '自定义程序';
+
+/**
+ * 去掉粘贴进来的双引号（Windows 资源管理器「复制为路径」会带成对引号）。
+ *
+ * 两种形态都要认：
+ * 1. 整串被一对引号包住 —— `"D:\App\CodeBuddy\CodeBuddy.exe"`，这是「复制为路径」的原样输出；
+ * 2. 只剩一侧 —— 用户手动删了一半，或引号恰好落在末段里（`CodeBuddy.exe"`）。
+ *
+ * 为什么不直接 `replace(/"/g, '')`：那会把路径**中间**的引号也吃掉，一个本来能认的
+ * 名字会被改坏。而落单的一侧可以放心删：Windows 文件名里 `"` 是非法字符，
+ * 「程序名的一部分」这种可能性不存在。
+ */
+function stripQuotes(value: string): string {
+  const paired = value.replace(/^"(.*)"$/, '$1');
+  if (paired !== value) {
+    return paired;
+  }
+  return value.replace(/^"/, '').replace(/"$/, '');
+}
+
+/**
+ * 某类工具、某个 key 在 UI 上的**显示名**（提示气泡 / toast 用）。
+ *
+ * ## 为什么不能直接 `progOf(toolList(kind), key).n`
+ *
+ * 1. `progOf` 在 key 找不到时兜底到 `list[0]`，而编辑器表的 `list[0]` 恰好是 `vscode`；
+ * 2. `'custom'` **有意不在** `toolList()` 的表里（见 `CUSTOM_KEY` 的注释：它没有默认路径、
+ *    不参与探测），于是 `progOf(toolList('editor'), 'custom')` 必然回落成
+ *    「Visual Studio Code」—— 用户明明选了 CodeBuddy，实际也确实用 CodeBuddy 打开了，
+ *    按钮提示与成功 toast 却写着 VS Code。这正是本函数要消掉的那种「说的和做的不一致」。
+ *
+ * ## 自定义档为什么从路径里取文件名
+ *
+ * 自定义档没有名字可查，路径是唯一的线索。这里**不用** `normalizePath()`：它会
+ * `toLowerCase()`，显示名会变成 `codebuddy` —— 能认出来但很难看。所以只把分隔符
+ * 统一成 `/` 后取最后一段，大小写原样保留。
+ *
+ * 后缀只剥已知的那几个：`D:\Tools\myeditor` 这种没有后缀（或后缀不在集合里）时
+ * 原样返回，盲目 `slice` 会得到 `myedi` 这种更糟的结果。
+ *
+ * @param kind 工具类别（非自定义档按它查表）
+ * @param key 偏好里存的 key（`vscode` / `custom`…）
+ * @param path 偏好里存的路径（只有自定义档用得上）
+ * @param platform 目标平台；默认当前平台
+ */
+export function toolName(
+  kind: ToolKind,
+  key: string,
+  path: string,
+  platform: Platform = PLATFORM,
+): string {
+  if (!isCustomKey(key)) {
+    return progOf(toolList(kind, platform), key).n;
+  }
+  const trimmed = path.trim().replace(/\\/g, '/');
+  /*
+   * Windows 资源管理器 Shift+右键「复制为路径」给的是带**成对**引号的形式
+   * （`"D:\App\CodeBuddy\CodeBuddy.exe"`）—— 用户整段粘贴过来是常态。
+   * 不剥引号的话末段会变成 `CodeBuddy.exe"`：后缀不匹配、名字末尾还多一个引号。
+   *
+   * 顺序有讲究：先剥**整串**的引号再切末段，否则首引号随第一段被切走、
+   * 末段只剩一个落单的尾引号，成对匹配就再也对不上了。末段再剥一次兜「只有末段带引号」。
+   * 剥完才判空，于是 `""` 这种退化成空串的写法会落到「自定义程序」。
+   */
+  const base0 = stripQuotes(trimmed).split('/').pop() ?? '';
+  /*
+   * 剥完引号还要再 `trim()` 一次：`path.trim()` 发生在**剥引号之前**，于是
+   * `'" "'`（引号里就一个空格 —— 复制粘贴时手抖很容易留下）会剥成一个 `' '`，
+   * 判空判不到、后缀也剥不到，toast 最后变成「用  打开项目」。
+   * 只做这一处 trim（不是「判空用 trim、返回值不 trim」那种双份逻辑），
+   * 顺手把 `" CodeBuddy.exe "` 这种连空白一起粘进来的形态也收干净。
+   */
+  const base = stripQuotes(base0).trim();
+  if (base === '') {
+    return CUSTOM_FALLBACK_NAME;
+  }
+  const lower = base.toLowerCase();
+  for (const suffix of NAME_SUFFIXES) {
+    // 长度必须大于后缀长度：文件名恰好叫 `.exe` 时不该被剥成空串
+    if (lower.endsWith(suffix) && base.length > suffix.length) {
+      return base.slice(0, base.length - suffix.length);
+    }
+  }
+  return base;
+}
+
 /**
  * 该平台某类工具的默认 key（= 表里第一项）。
  *

@@ -32,6 +32,7 @@ import {
   toolInstalled,
   toolKeys,
   toolList,
+  toolName,
 } from './tools';
 
 describe('tools · Windows 表（回归）', () => {
@@ -263,5 +264,89 @@ describe('tools · 「自定义」这一档', () => {
   it('isCustomKey 只认自己', () => {
     expect(isCustomKey('vscode')).toBe(false);
     expect(isCustomKey('')).toBe(false);
+  });
+});
+
+/*
+ * `toolName` 是提示气泡 / toast 的显示名来源。
+ *
+ * 这一组的核心是**回归护栏**：`progOf(toolList('editor'), 'custom')` 会兜底到表里第一项
+ * （`vscode` = 「Visual Studio Code」），于是选了 CodeBuddy 之后按钮提示与成功 toast
+ * 仍然写「用 Visual Studio Code 打开项目」—— 实际却用 CodeBuddy 打开了。
+ * 断言写成「等于 CodeBuddy」而不是「不等于 VS Code」，是为了让失败信息直接指出该是什么。
+ */
+describe('tools · toolName（显示名）', () => {
+  it('自定义档：从路径里取文件名主干，大小写原样保留', () => {
+    expect(toolName('editor', 'custom', 'D:\\App\\CodeBuddy\\CodeBuddy.exe')).toBe('CodeBuddy');
+  });
+
+  it('自定义档：mac 的 .app 包（目录路径）也能剥干净', () => {
+    expect(toolName('editor', 'custom', '/Applications/Sublime Text.app')).toBe('Sublime Text');
+  });
+
+  it('自定义档 + 空路径 → 兜底名（跨平台迁移后路径可能被清掉）', () => {
+    expect(toolName('editor', 'custom', '')).toBe('自定义程序');
+    expect(toolName('editor', 'custom', '   ')).toBe('自定义程序');
+    expect(toolName('editor', 'custom', 'D:\\App\\CodeBuddy\\')).toBe('自定义程序');
+  });
+
+  it('自定义档：非常见后缀 → 原样文件名，不盲删扩展名', () => {
+    expect(toolName('editor', 'custom', 'D:\\Tools\\myeditor')).toBe('myeditor');
+    // `.txt` 不在已知后缀里，保留原样（多剥一层只会得到 `notes`，更难认）
+    expect(toolName('editor', 'custom', '/opt/tools/notes.txt')).toBe('notes.txt');
+  });
+
+  it('自定义档：资源管理器「复制为路径」带的成对引号要先剥掉', () => {
+    // Shift+右键 → 复制为路径 的原样输出，用户整段粘贴是常态
+    expect(toolName('editor', 'custom', '"D:\\App\\CodeBuddy\\CodeBuddy.exe"')).toBe('CodeBuddy');
+    expect(toolName('editor', 'custom', '"D:\\Tools\\myeditor"')).toBe('myeditor');
+    // 只有一侧引号的粘贴残留同样要认（Windows 文件名里 `"` 是非法字符）
+    expect(toolName('editor', 'custom', 'D:\\App\\CodeBuddy\\CodeBuddy.exe"')).toBe('CodeBuddy');
+    expect(toolName('editor', 'custom', '"D:\\App\\CodeBuddy\\CodeBuddy.exe')).toBe('CodeBuddy');
+    // 剥完是空串 → 落到兜底名，而不是留下一个 `""`
+    expect(toolName('editor', 'custom', '""')).toBe('自定义程序');
+    // 引号里只剩空白：`path.trim()` 发生在剥引号**之前**，不补一次 trim 就会
+    // 得到一个 " " 的显示名（toast 变成「用  打开项目」）
+    expect(toolName('editor', 'custom', '" "')).toBe('自定义程序');
+    expect(toolName('editor', 'custom', '"   "')).toBe('自定义程序');
+    // 连空白一起粘进来（`" D:\x\CodeBuddy.exe "`）→ 两侧空白也要收干净
+    expect(toolName('editor', 'custom', '" D:\\App\\CodeBuddy\\CodeBuddy.exe "')).toBe('CodeBuddy');
+    // 只剥成对的：中间/单侧不该被大范围扫掉（这里只有一个尾引号，剥它是对的；
+    // 而名字里的引号不会被误删 —— 见上面 `stripQuotes` 的注释）
+    expect(toolName('editor', 'custom', '"C:\\a b\\My Tool.app"')).toBe('My Tool');
+  });
+
+  it('自定义档：其余后缀（.cmd / .bat / .sh / .lnk / .com / .EXE）同样剥掉', () => {
+    expect(toolName('editor', 'custom', 'D:\\Tools\\mybot.cmd')).toBe('mybot');
+    expect(toolName('editor', 'custom', 'D:\\Tools\\run.bat')).toBe('run');
+    expect(toolName('editor', 'custom', '/usr/local/bin/edit.sh')).toBe('edit');
+    expect(toolName('editor', 'custom', 'D:\\App\\X.lnk')).toBe('X');
+    expect(toolName('editor', 'custom', 'C:\\Windows\\cmd.com')).toBe('cmd');
+    // 后缀大小写不敏感
+    expect(toolName('editor', 'custom', 'D:\\App\\CodeBuddy\\CodeBuddy.EXE')).toBe('CodeBuddy');
+  });
+
+  it('预设档不受影响：仍用表里的名字，不看路径', () => {
+    expect(toolName('editor', 'vscode', 'C:\\Program Files\\Microsoft VS Code\\bin\\code.cmd')).toBe(
+      'Visual Studio Code',
+    );
+    // 路径为空也是预设自己的名字（「系统默认程序」/ Finder / 终端都靠空串工作）
+    expect(toolName('editor', 'system', '')).toBe('系统默认程序');
+    expect(toolName('filesMgr', 'explorer', 'C:\\Windows\\explorer.exe')).toBe('Windows 资源管理器');
+    expect(toolName('shell', 'pwsh', 'C:\\Program Files\\PowerShell\\7\\pwsh.exe')).toBe('PowerShell 7');
+    // 未知 key 仍按 `progOf` 的兜底语义走（这条行为**没有**被改变）
+    expect(toolName('editor', 'not-exist', 'D:\\App\\X.exe')).toBe('Visual Studio Code');
+  });
+
+  it('预设档按平台取表（mac 上不会写出 Windows 名字）', () => {
+    expect(toolName('filesMgr', 'finder', '', 'mac')).toBe('Finder');
+    expect(toolName('shell', 'iterm', '', 'mac')).toBe('iTerm');
+    expect(toolName('editor', 'sublime', '', 'mac')).toBe('Sublime Text');
+  });
+
+  it('回归护栏：自定义档绝不能回落成表里第一项（本次 Bug）', () => {
+    expect(toolName('editor', 'custom', 'D:\\App\\CodeBuddy\\CodeBuddy.exe')).not.toBe(
+      'Visual Studio Code',
+    );
   });
 });

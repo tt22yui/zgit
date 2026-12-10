@@ -77,7 +77,7 @@ import {
   type UiSnapshot,
 } from './lib/tabs';
 // 程序名要按**当前平台**取：mac 上还印着「Windows 资源管理器」会让人以为按钮坏了
-import { progOf, toolList } from './lib/tools';
+import { isCustomKey, toolName } from './lib/tools';
 import type {
   BranchDeletePreview,
   BranchSet,
@@ -7372,20 +7372,41 @@ export const useAppStore = create<AppStore>()((set, get) => {
           : kind === 'term'
             ? prefs.shellPath
             : prefs.editorPath;
+      /*
+       * `noProgram`：后端收到的是 `null`，也就是「交给系统默认程序」。
+       *
+       * 但「没有路径」不等于「没有名字可报」：`custom` + 空路径时 `toolName` 只能兜底成
+       * 「自定义程序」，写进文案就是个现实里不存在的程序名（「在 自定义程序中打开目录」）；
+       * 而**预设档**即使路径为空也有真名字 —— mac 的 Finder / 终端、编辑器的
+       * 「系统默认程序」默认就是空路径（见 `tools.ts` 文件头），照旧写名字，
+       * 否则 mac 用户的默认文案会从「在 Finder中打开目录」退化成更含糊的说法。
+       */
+      const noProgram = program.trim() === '';
+      const customKey =
+        kind === 'dir'
+          ? isCustomKey(prefs.filesMgr)
+          : kind === 'term'
+            ? isCustomKey(prefs.shell)
+            : isCustomKey(prefs.editor);
+      const unnamed = noProgram && customKey;
       const label =
         kind === 'reveal'
           ? '打开目录'
           : kind === 'openFile'
             ? '打开文件'
             : kind === 'dir'
-              ? `在 ${progOf(toolList('filesMgr'), prefs.filesMgr).n}中打开目录`
+              ? unnamed
+                ? '用系统默认程序打开目录'
+                : `在 ${toolName('filesMgr', prefs.filesMgr, prefs.filesMgrPath)}中打开目录`
               : kind === 'term'
-                ? `在项目目录打开 ${progOf(toolList('shell'), prefs.shell).n}`
-                : program.trim() === ''
+                ? unnamed
+                  ? '用系统默认程序打开终端'
+                  : `在项目目录打开 ${toolName('shell', prefs.shell, prefs.shellPath)}`
+                : noProgram
                   ? '用系统默认程序打开项目'
-                  : `用 ${progOf(toolList('editor'), prefs.editor).n} 打开项目`;
+                  : `用 ${toolName('editor', prefs.editor, prefs.editorPath)} 打开项目`;
       try {
-        await ipc.openInShell(fullPath, kind, program.trim() === '' ? null : program);
+        await ipc.openInShell(fullPath, kind, noProgram ? null : program);
         get().pushToast('info', `${label} · ${fullPath}`);
       } catch (e) {
         const error = asAppError(e);

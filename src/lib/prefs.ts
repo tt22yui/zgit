@@ -362,7 +362,16 @@ function migrateTool(
     return { key, path: defaultPathOf(kind, key, platform) };
   }
   const key = rawKey as string;
-  const stored = typeof rawPath === 'string' ? rawPath : defaultPathOf(kind, key, platform);
+  /*
+   * 路径字段缺失（老版本没存过 / 被手改坏）时才需要回填 —— 但 `custom` **没有**默认路径可回填。
+   *
+   * 为什么不能对 custom 走 `defaultPathOf`：它是 `progOf(list, key).p`，找不到 key 就兜底到
+   * 表里第一项（编辑器 = VS Code）。于是 `{editor:'custom'}` 缺路径会变成
+   * `/Applications/Visual Studio Code.app` —— 一个用户从没选过的路径，还带着 VS Code 的名字
+   * 冒到提示气泡 / toast 里（与 `toolName` 修掉的是同一个谎，只是藏在迁移层）。
+   * 留空才诚实：前端会提示重新选一个（同下面「别平台形态」那条的口径）。
+   */
+  const stored = typeof rawPath === 'string' ? rawPath : isCustomKey(key) ? '' : defaultPathOf(kind, key, platform);
   if (isForeignPath(stored, platform)) {
     // 自定义档没有「默认路径」可回填：清空比塞一个别的平台的路径诚实（前端会提示重选）
     return { key, path: isCustomKey(key) ? '' : defaultPathOf(kind, key, platform) };

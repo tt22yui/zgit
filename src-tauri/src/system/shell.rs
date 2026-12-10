@@ -626,11 +626,47 @@ fn accepts_target(is_file: bool, is_dir: bool, is_app_bundle: bool, platform: Pl
     platform.is_mac() && is_dir && is_app_bundle
 }
 
+/// 这个**已展开**的路径现在能不能当程序拉起（查文件系统，只做判定，不改值）。
+fn accepts_program_path(expanded: &str, platform: Platform) -> bool {
+    let target = Path::new(expanded);
+    accepts_target(target.is_file(), target.is_dir(), is_app_bundle(expanded), platform)
+}
+
+/// 去掉粘贴带来的双引号（Windows 资源管理器 Shift+右键「复制为路径」给的就是这个形态）。
+///
+/// 两种都要认，与前端 `tools.ts::stripQuotes` 同口径 —— 两边判断不一致就会回到
+/// 「气泡说用 CodeBuddy 打开、点下去报找不到」那种自相矛盾：
+/// 1. 首尾成对的引号：`"D:\App\CodeBuddy\CodeBuddy.exe"`；
+/// 2. 落单的一侧：用户手动删了一半。`"` 在 Windows 文件名里是非法字符，
+///    粘进来的引号不可能是名字的一部分。
+///
+/// 不用 `replace('"', "")` 整串删：路径中间的引号虽然罕见，但那是**真的**路径内容。
+fn strip_pasted_quotes(value: &str) -> &str {
+    let trimmed = value.trim();
+    if trimmed.len() >= 2 && trimmed.starts_with('"') && trimmed.ends_with('"') {
+        // 剥完再 trim 一次：`" D:\x\y.exe "` 这种连空白一起粘进来的写法
+        return trimmed[1..trimmed.len() - 1].trim();
+    }
+    trimmed.trim_start_matches('"').trim_end_matches('"').trim()
+}
+
 /// 把设置里的程序路径变成可执行路径：替换占位符、按平台校验存在。
 ///
 /// - `None` / `""` / 纯空白 → `Ok(None)`（走 legacy 固定行为）；
 /// - 不存在 → `GIT_FAILED "找不到 <program>，请在 设置 → 工具 里重新选择"`（X-07），
 ///   macOS 追加「（可以是 .app 或可执行文件）」—— 那里 `.app` 是目录，提示必须说清楚。
+///
+/// ## 为什么要处理「带引号的粘贴」
+///
+/// 用户在设置里粘的常常是资源管理器「复制为路径」的原样输出
+/// （`"D:\App\CodeBuddy\CodeBuddy.exe"`）。前端显示名会把它剥成 `CodeBuddy`
+/// （`tools.ts::toolName`），可启动这边若只认字面量，`is_file()` 就是 false ——
+/// 于是「气泡说用 CodeBuddy 打开」「点下去报找不到」，两句话互相打脸。
+///
+/// ## 为什么是「先按原样判、失败才剥」
+///
+/// 零风险优先：第一步不动任何既有行为（正确路径一个字节都不变），
+/// 剥引号只发生在原本**必然失败**的分支上，不可能把一条今天能用的路径改成不能用。
 pub fn resolve_program_for(
     platform: Platform,
     program: Option<&str>,
@@ -642,19 +678,34 @@ pub fn resolve_program_for(
     let username = current_username(platform);
     let home = std::env::var("HOME").ok().filter(|value| !value.is_empty());
     let expanded = expand_placeholders(raw, username.as_deref(), home.as_deref());
-    let target = Path::new(&expanded);
-    let is_file = target.is_file();
-    let is_dir = target.is_dir();
-    let app = is_app_bundle(&expanded);
-    if !accepts_target(is_file, is_dir, app, platform) {
-        let hint = if platform.is_mac() { "（可以是 .app 或可执行文件）" } else { "" };
-        return Err(AppError::new(
-            ErrCode::GitFailed,
-            format!("找不到 {expanded}，请在 设置 → 工具 里重新选择{hint}"),
-        )
-        .with_detail(expanded));
+    // 第一步：原样判定。命中就原样返回（既有路径行为完全不变）。
+    if accepts_program_path(&expanded, platform) {
+        return Ok(Some(expanded));
     }
-    Ok(Some(expanded))
+    /*
+     * 第二步：只给「粘贴引号」一次重试机会。
+     *
+     * 返回的必须是**剥过引号的**那份：调用方要拿它去 `Command::new` / 拼命令行，
+     * 只用于判定等于没修 —— 进程照样会因为路径里那个 `"` 起不来。
+     */
+    let unquoted = strip_pasted_quotes(&expanded);
+    if unquoted != expanded.as_str() && accepts_program_path(unquoted, platform) {
+        return Ok(Some(unquoted.to_string()));
+    }
+    /*
+     * 两次都不中 → 照旧报 GIT_FAILED，但**展示**剥过引号的那份：
+     * 用户要看到的是 `D:\App\...\CodeBuddy.exe`，而不是他自己粘进来的引号 ——
+     * 否则他会以为程序名里真的带引号，改也改不对。
+     *
+     * 边界：剥完是空串（粘了个 `"` 或 `""`）时退回原来的展开值，
+     * 免得提示语变成「找不到 ，请在……」。这类输入本来就没有可读形态。
+     */
+    let shown = if unquoted.is_empty() { expanded.as_str() } else { unquoted };
+    let hint = if platform.is_mac() { "（可以是 .app 或可执行文件）" } else { "" };
+    Err(
+        AppError::new(ErrCode::GitFailed, format!("找不到 {shown}，请在 设置 → 工具 里重新选择{hint}"))
+            .with_detail(shown.to_string()),
+    )
 }
 
 /// `resolve_program_for(Platform::current(), program)` 的便捷包装。
@@ -1131,6 +1182,95 @@ mod tests {
         let err = resolve_program_for(Platform::MacOS, Some("/definitely/not/here")).expect_err("应失败");
         assert!(err.message.contains("找不到"), "message={}", err.message);
         assert!(err.message.contains(".app"), "message={}", err.message);
+    }
+
+    /* ------------------ 粘贴引号：显示名与启动必须同口径（v1.2.7） ------------------ */
+
+    /// 造一个真实存在的临时文件，返回它的路径字符串（`TempPath` 随返回值一起交给调用方，
+    /// 出作用域即删除 —— 不能只返回 `String`，那样临时文件会活到进程退出）。
+    fn temp_program(suffix: &str) -> (tempfile::TempPath, String) {
+        let file = tempfile::Builder::new()
+            .prefix("ZGitProgram")
+            .suffix(suffix)
+            .tempfile()
+            .expect("tempfile");
+        let text = file.path().to_string_lossy().to_string();
+        (file.into_temp_path(), text)
+    }
+
+    /// 资源管理器「复制为路径」给的是**带成对引号**的形态。
+    ///
+    /// 前端显示名会把它剥成 `CodeBuddy`（`tools.ts::stripQuotes`），启动这边不剥就是
+    /// 「气泡说用 CodeBuddy 打开、点下去报找不到」。断言的是**返回值**而不只是「不报错」：
+    /// 调用方要拿这个字符串去 `Command::new`，返回带引号的等于没修。
+    #[test]
+    fn quoted_program_path_is_unquoted_before_launching() {
+        let (_guard, real) = temp_program(".exe");
+        let quoted = format!("\"{real}\"");
+        let resolved = resolve_program_for(Platform::Windows, Some(&quoted)).expect("带引号路径应能解析");
+        assert_eq!(resolved.as_deref(), Some(real.as_str()), "应返回剥过引号的那份");
+        // 两侧引号都被剥掉，不能只剥一边
+        assert!(!resolved.as_deref().unwrap_or_default().contains('"'), "resolved={resolved:?}");
+    }
+
+    /// 落单的一侧引号（用户手动删了一半）同样要认 —— 与前端 `stripQuotes` 同口径。
+    #[test]
+    fn dangling_quote_is_tolerated_as_well() {
+        let (_guard, real) = temp_program(".exe");
+        for pattern in [format!("\"{real}"), format!("{real}\"")] {
+            let resolved = resolve_program_for(Platform::Windows, Some(&pattern))
+                .unwrap_or_else(|e| panic!("pattern={pattern} 应能解析：{}", e.message));
+            assert_eq!(resolved.as_deref(), Some(real.as_str()), "pattern={pattern}");
+        }
+    }
+
+    /// 第一步（按原样判定）的既有行为必须一个字节都不变：正确路径原样返回，不改写。
+    ///
+    /// 这条是「加了引号重试」之后最容易被顺手改坏的地方（比如实现成「无条件先剥」，
+    /// 那会把路径首尾**真的**带引号这种极端值也改写掉）。
+    #[test]
+    fn plain_existing_program_path_is_returned_verbatim() {
+        let (_guard, real) = temp_program(".exe");
+        assert_eq!(
+            resolve_program_for(Platform::Windows, Some(&real)).expect("应通过").as_deref(),
+            Some(real.as_str())
+        );
+        // 前后空白仍按既有行为裁掉
+        let padded = format!("  {real}  ");
+        assert_eq!(
+            resolve_program_for(Platform::Windows, Some(&padded)).expect("应通过").as_deref(),
+            Some(real.as_str())
+        );
+    }
+
+    /// 两次都不命中 → 仍是原来那条 `GIT_FAILED`，但**展示**剥过引号的那份路径。
+    ///
+    /// 用户看到的必须是 `D:\...\CodeBuddy.exe`：把引号一起显示出来，他会以为
+    /// 程序名里真带引号，怎么改都改不对。
+    #[test]
+    fn quoted_missing_program_still_fails_and_reports_unquoted_path() {
+        let quoted = "\"D:\\definitely\\not\\here\\CodeBuddy.exe\"";
+        let err = resolve_program_for(Platform::Windows, Some(quoted)).expect_err("应失败");
+        assert_eq!(err.code, ErrCode::GitFailed);
+        assert!(err.message.contains("找不到"), "message={}", err.message);
+        assert!(
+            err.message.contains("D:\\definitely\\not\\here\\CodeBuddy.exe"),
+            "message={}",
+            err.message
+        );
+        assert!(!err.message.contains('"'), "提示语里不该出现引号：message={}", err.message);
+        // detail 也必须是剥过引号的那份（前端日志 / 排障看的是它）
+        assert_eq!(err.detail.as_deref(), Some("D:\\definitely\\not\\here\\CodeBuddy.exe"));
+    }
+
+    /// 剥完只剩空串（粘了个 `"`）不能让提示语退化成「找不到 ，请在……」。
+    #[test]
+    fn quote_only_program_still_reports_a_readable_path() {
+        let err = resolve_program_for(Platform::Windows, Some("\"")).expect_err("应失败");
+        assert_eq!(err.code, ErrCode::GitFailed);
+        assert!(err.message.contains("找不到"), "message={}", err.message);
+        // 没有出现「找不到 ，」（空路径插进去的那个形态）
+        assert!(!err.message.contains("找不到 ，"), "message={}", err.message);
     }
 
     /* --------------------- [QA] 验收补充用例 --------------------- */

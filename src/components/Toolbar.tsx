@@ -42,7 +42,7 @@ import { useClickAnim } from '../hooks/useClickAnim';
 import { useAllStuff } from '../hooks/useAllStuff';
 import { usePullStuff } from '../hooks/usePullStuff';
 import { fetchRelative, fullTime } from '../lib/time';
-import { progOf, toolList } from '../lib/tools';
+import { isCustomKey, toolName } from '../lib/tools';
 /* v0.3.18：推送按钮的「写什么 / 点下去干什么」由这个纯函数决定（带单测） */
 import { FORCE_PUSH_BLOCKED_STATES, derivePushUi, forcePushBlockedReason } from '../lib/pushUi';
 import { isBusyFor, sameRepo, useAppStore, type PullOutcome } from '../store';
@@ -629,12 +629,25 @@ export function Toolbar(): ReactElement {
   };
 
   // 右端三个图标的文案随设置里的程序名变化（B-06 ②）；程序表按当前平台取，
-  // 否则 mac 上 tooltip 还会写「Windows 资源管理器」
-  const filesMgrName = progOf(toolList('filesMgr'), prefs.filesMgr).n;
-  const shellName = progOf(toolList('shell'), prefs.shell).n;
-  const editorName = progOf(toolList('editor'), prefs.editor).n;
+  // 否则 mac 上 tooltip 还会写「Windows 资源管理器」。
+  // 走 `toolName` 而不是 `progOf`：后者对 `custom` 会兜底成表里第一项
+  // （= Visual Studio Code），于是选了 CodeBuddy 也照样写 VS Code。
+  const filesMgrName = toolName('filesMgr', prefs.filesMgr, prefs.filesMgrPath);
+  const shellName = toolName('shell', prefs.shell, prefs.shellPath);
+  const editorName = toolName('editor', prefs.editor, prefs.editorPath);
   const editorTitle =
     prefs.editorPath.trim() === '' ? '用系统默认程序打开项目' : `用 ${editorName} 打开项目`;
+  /*
+   * `dir` / `term` 的说明行与 `editorTitle` 同口径，但判据更窄：只有**自定义档 + 空路径**
+   * 才是「没有名字可报」（那时 `toolName` 兜底成「自定义程序」，气泡会写
+   * 「在 自定义程序中打开」，一个不存在的程序）。预设档即使路径为空也有真名字 ——
+   * mac 的 Finder / 终端默认就是空路径（`tools.ts` 文件头），照旧写名字，
+   * 否则 mac 用户看到的气泡会从「在 Finder中打开」退化。
+   */
+  const dirUnnamed = prefs.filesMgrPath.trim() === '' && isCustomKey(prefs.filesMgr);
+  const termUnnamed = prefs.shellPath.trim() === '' && isCustomKey(prefs.shell);
+  const filesMgrTitle = dirUnnamed ? '用系统默认程序打开目录' : `在 ${filesMgrName}中打开`;
+  const shellTitle = termUnnamed ? '用系统默认程序打开终端' : `在项目目录打开 ${shellName}`;
 
   return (
     <div className="toolbar" data-region="B">
@@ -915,7 +928,7 @@ export function Toolbar(): ReactElement {
             type="button"
             id="openDirBtn"
             data-fx="nudge"
-            {...tipIcon({ title: '打开目录', desc: `在 ${filesMgrName}中打开` })}
+            {...tipIcon({ title: '打开目录', desc: filesMgrTitle })}
             disabled={repo === null}
             onClick={(event) => {
               playClickAnim(event.currentTarget, 160);
@@ -929,7 +942,7 @@ export function Toolbar(): ReactElement {
             type="button"
             id="openTermBtn"
             data-fx="pop"
-            {...tipIcon({ title: '打开终端', desc: `在项目目录打开 ${shellName}` })}
+            {...tipIcon({ title: '打开终端', desc: shellTitle })}
             disabled={repo === null}
             onClick={(event) => {
               playClickAnim(event.currentTarget, 240);

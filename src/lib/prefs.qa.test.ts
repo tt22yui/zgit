@@ -125,6 +125,46 @@ describe('QA · 分支③：用户手填的自定义路径必须原样保留', (
   });
 });
 
+describe('QA · 自定义档缺路径不能回填成表里第一项', () => {
+  /*
+   * `{editor:'custom'}` 但 `editorPath` 字段缺失（老版本没存过 / 手改坏）。
+   *
+   * v1.3.1 之前这里走 `defaultPathOf(kind,'custom')`，而那是
+   * `progOf(list,'custom').p` —— `custom` 不在表里，兜底到第一项，于是 mac 上得到
+   * `/Applications/Visual Studio Code.app`。用户从没选过它，提示气泡 / toast 却会写
+   * 「用 Visual Studio Code 打开项目」，实际启动的又是空路径（= 系统默认）。
+   * 与 `toolName` 修的是同一类「说的和做的不一致」，只是藏在迁移层。
+   *
+   * 现在留空：自定义档没有默认路径可回填，留空 = 前端提示重选。
+   */
+  it('mac 上 {editor:"custom"} 无 editorPath → key 保留、路径为空', () => {
+    const prefs = sanitizePrefs({ v: 1, editor: 'custom' }, 'mac');
+    expect(prefs.editor).toBe('custom');
+    expect(prefs.editorPath).toBe('');
+  });
+
+  it('Windows 上同样留空（两个平台口径一致）', () => {
+    const prefs = sanitizePrefs({ v: 1, editor: 'custom' }, 'windows');
+    expect(prefs.editor).toBe('custom');
+    expect(prefs.editorPath).toBe('');
+  });
+
+  it('filesMgr / shell 的 custom 档同样留空', () => {
+    expect(sanitizePrefs({ v: 1, filesMgr: 'custom' }, 'mac').filesMgrPath).toBe('');
+    expect(sanitizePrefs({ v: 1, shell: 'custom' }, 'windows').shellPath).toBe('');
+  });
+
+  it('custom + 合法路径仍原样保留（不能改过头）', () => {
+    const path = 'D:\\App\\CodeBuddy\\CodeBuddy.exe';
+    const prefs = sanitizePrefs({ v: 1, editor: 'custom', editorPath: path }, 'windows');
+    expect(prefs.editor).toBe('custom');
+    expect(prefs.editorPath).toBe(path);
+    // 显式空串也是合法值（= 用户清空 = 交给系统默认），不能被回填
+    const cleared = sanitizePrefs({ v: 1, editor: 'custom', editorPath: '' }, 'windows');
+    expect(cleared.editorPath).toBe('');
+  });
+});
+
 describe('QA · 其它平台方向的迁移', () => {
   it('mac 老 prefs 在 Windows 上打开 → 回到 cmd / explorer / code.cmd', () => {
     const prefs = sanitizePrefs(
