@@ -108,11 +108,24 @@ import type {
   UpdateProgress,
 } from './lib/types';
 
-/** 历史分页大小（R-10 默认 2000）。 */
-export const LOG_PAGE_SIZE = 2000;
+/**
+ * 历史分页大小（v1.2.6：2000 → 500）。
+ *
+ * 首屏一次拉 2000 条，在历史多的仓库上光 IPC 传输（约 300KB JSON）+ 图计算 +
+ * 首帧渲染就要多花几百毫秒，而用户第一眼只看得到一屏（约 30 行）。500 条仍是
+ * 一屏的十几倍，滚动到底继续增量加载（`loadMore`），感知更快、内存更小。
+ *
+ * 不更小（200）的原因：滚动加载的触发点会变得太频繁，滚动条总长度也会一直跳。
+ */
+export const LOG_PAGE_SIZE = 500;
 
-/** R-10：超过该行数启用虚拟滚动（架构 §A7）。 */
-export const VIRTUAL_THRESHOLD = 500;
+/**
+ * R-10：超过该行数启用虚拟滚动（架构 §A7；v1.2.6：500 → 200）。
+ *
+ * 必须**小于** `LOG_PAGE_SIZE`：一页 500 条时首屏就得走虚拟渲染，否则
+ * 「首屏 500 行全量渲染一帧」会把分页改小省下的时间又还回去。
+ */
+export const VIRTUAL_THRESHOLD = 200;
 
 export type View = 'history' | 'changes' | 'conflict';
 
@@ -1131,7 +1144,7 @@ export interface AppStore {
    * 侧栏标签右键「跳转到该标签」。
    *
    * 与「查看历史」的区别只在**要不要动筛选器**：提交已经在当前这段历史里时，只选中
-   * 并滚过去（不动筛选器，用户的空间感不被打断）；不在（更老的标签，只加载了 2000 条）
+   * 并滚过去（不动筛选器，用户的空间感不被打断）；不在（更老的标签，只加载了一页）
    * 才以它为起点重拉一段，并把选择器切成「标签 · x」。
    */
   revealCommit: (hash: string, tagName: string) => Promise<void>;

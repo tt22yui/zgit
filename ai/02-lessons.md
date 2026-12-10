@@ -501,6 +501,26 @@
   做法：`sed -i 's/\r$//' <文件>` 逐份修回，再看 `git diff --stat`，数字应落到真实改动量
   （那次从 2662/1655 收敛到 1193/186）。**收口前扫一眼 diff 规模**，别把行尾噪音当产出。
 
+- **`git log --all --date-order` 的成本与 `--max-count` 无关**（2026-12-10）→
+  症状：休眠项目打开，历史加载特别慢；历史越多越慢，且改分页大小（2000 → 500）没用。
+  原因：`--date-order` 在 git 内部走 `limit_list()`，必须把可达提交**全部**读出来排序，
+  `--max-count` 起不到提前终止作用 —— 成本 ≈ O(仓库总提交数)。合成仓库实测（6 万提交）：
+  `-n 10` 与 `-n 2000` 都是 254ms；去掉 `--date-order` 是 87ms；单分支 `git log HEAD` 85ms。
+  判据：`time git log --all --date-order -n 10` 与 `-n 2000` 耗时一样，就是这条。
+  做法：① 打开仓库时后台补 `.git/objects/info/commit-graph`（`git commit-graph write
+  --reachable`，generation number 让它能提前收敛，同仓库 254ms → 85ms；休眠仓库通常没写过，
+  活跃仓库常被 IDE / gc 顺手写）——`git/graph_cache.rs`，一天最多重写一次；
+  ② 首屏页大小 500（不是 2000），滚动增量加载。
+
+- **虚拟列表「首帧退回全量渲染」是隐藏的卡顿源**（2026-12-10）→
+  症状：历史列表数据到了以后要顿一下，历史越多越明显；分页改小后仍能感觉到。
+  原因：`useVirtualizer` 在渲染那一刻 `getScrollElement()` 还是 null（ref 要等 commit 后有值），
+  量不到容器 → `getVirtualItems()` 为空 → 调用方为了不白屏退回 `rows.map()` **全量渲染**
+  一帧（500~2000 行，每行泳道 SVG + 五列）。那一帧立刻被虚拟渲染替换，但成本已经付了。
+  做法：给 `useVirtualizer` 传 `initialRect`（本项目 `useVirtualRows` 的 `initialRows`，
+  历史列表传 40 行）——首帧按估算视口产出可见窗口，真实尺寸到了再修正。
+  注意 `VIRTUAL_THRESHOLD` 必须**小于** `LOG_PAGE_SIZE`，否则首屏那一页根本不走虚拟。
+
 ---
 
 ## 已废弃做法（别再回头用）

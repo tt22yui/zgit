@@ -5,6 +5,8 @@ pub mod commit;
 pub mod conflict;
 pub mod diff;
 pub mod diff_window;
+/// v1.2.6：打开仓库时后台补一次 commit-graph（`--all --date-order` 的历史首屏快 3 倍）。
+pub mod graph_cache;
 pub mod history;
 pub mod ignore;
 pub mod log;

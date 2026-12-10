@@ -633,12 +633,23 @@ export function HistoryList(): ReactElement {
     estimateSize: ROW_HEIGHT,
     parentRef: scrollRef,
     enabled: wantVirtual,
+    /*
+     * v1.2.6：首帧先按「一屏 40 行」估算可见窗口。
+     *
+     * 不给的话，渲染时 `scrollRef.current` 还是 null → `getVirtualItems()` 为空 →
+     * 下面的兜底退回**全量渲染**：首屏 500 行、一次加载更多后 1000 行，每行都是
+     * 泳道 SVG + 五列文本，一帧就是几百毫秒。真机上那一帧虽然立刻被虚拟渲染替换，
+     * 但成本已经付出去了。
+     *
+     * 40 行 ≈ 1440×900 下滚出两屏还有余量，第二帧真实高度一到就换成真实区间。
+     */
+    initialRows: 40,
   });
 
   /*
-   * 兜底：虚拟器在首帧还没量到滚动容器时 `getVirtualItems()` 是空的
-   * （jsdom 里没有任何尺寸度量，永远是空；面板处于隐藏态时同理）。
-   * 这时必须退回全量渲染 —— 宁可多挂一帧 DOM，也不能让用户看到一张空白列表。
+   * 兜底：虚拟器连估算视口都拿不到时 `getVirtualItems()` 仍是空的
+   * （目前只在面板尺寸恒为 0 的极端情况下发生）。这时退回全量渲染 ——
+   * 宁可多挂一帧 DOM，也不能让用户看到一张空白列表。
    * 与 `ChangeList` 的 `virtual = wantVirtual && virtualItems.length > 0` 同一口径。
    */
   const virtualItems = virtualizer.getVirtualItems();

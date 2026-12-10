@@ -156,6 +156,16 @@ pub fn snapshot(path: &str, with_status: bool, git_version: &str) -> Result<Repo
         snapshot.behind = Some(0);
     }
 
+    /*
+     * v1.2.6：后台补一次 commit-graph（首屏 `git log --all --date-order` 快约 3 倍）。
+     *
+     * 放在最后、且**不 await**：它是纯优化，快照该多快回来还是多快。
+     * 空仓库没有提交，写了也是空文件，跳过。
+     */
+    if !snapshot.head_hash.is_empty() {
+        crate::git::graph_cache::warm_in_background(&root);
+    }
+
     Ok(snapshot)
 }
 
