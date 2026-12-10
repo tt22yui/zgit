@@ -29,6 +29,7 @@ import {
   laneLineVar,
   laneTintVar,
   type GraphRow,
+  type GraphTerminal,
 } from '../lib/graph';
 import { buildRefChips, capChips, splitPrimaryBranch, type RefChip } from '../lib/refs';
 import { isEllipsized } from '../lib/ellipsis';
@@ -141,6 +142,13 @@ interface HistoryRowProps {
   offDelay: number;
   /** 这一行是不是「刚落到这儿」的 HEAD（900ms 瞬态）：播两下内描边脉冲 */
   landing: boolean;
+  /**
+   * 这一行是不是整份历史的尽头（`'first'` 首行 / `'root'` 根提交），见 `lib/graph.ts`。
+   *
+   * 由上层按「真的到头了」判定：搜索 / 文件范围截断的首行、还有下一页的末行一律 null。
+   * 是字符串不是对象 —— 它进 `memo(HistoryRow)` 的浅比较，必须是稳定值。
+   */
+  terminal: GraphTerminal | null;
   onPick: (hash: string) => void;
   /** 右键：把这一行设为选中并弹出提交菜单（位置用视口坐标） */
   onContext: (hash: string, x: number, y: number) => void;
@@ -167,6 +175,7 @@ export const HistoryRow = memo(function HistoryRow({
   isHead,
   offDelay,
   landing,
+  terminal,
   onPick,
   onContext,
 }: HistoryRowProps): ReactElement {
@@ -181,6 +190,7 @@ export const HistoryRow = memo(function HistoryRow({
     prevHash,
     orphanedSet,
     offChainSet,
+    terminal,
   );
   const commit = row.commit;
   const short = commit.hash.slice(0, 7);
@@ -309,6 +319,78 @@ export const HistoryRow = memo(function HistoryRow({
               strokeWidth={1.5}
             />
           ))}
+          {/*
+            端头收口（2026-12-10）：整份历史的最顶 / 最底那一行不再是硬切。
+
+            - 首行 → 一段从行顶淡入的桩子（`start`）。线「从无到有」是起点的通用画法，
+              也恰好说了真话：顶部只是当前最新，将来还会往上长，不是尽头。
+            - 根提交 → 一条横杠当地基（`end`）。那才是真的到头了（永远不会再有父提交）。
+
+            渐隐的**浓度由 CSS 控**（`.hist-row.is-unpushed .cap-start` → `--lane-un-op`），
+            与「线」同一套语言；横杠不吃压淡 —— 它是符号，不是历史线，压到 0.3 就等于没画。
+          */}
+          {geometry.cap === null ? null : geometry.cap.kind === 'start' ? (
+            <>
+              {/*
+                渐变必须 `userSpaceOnUse`：垂直线的 bounding box 宽度是 0，用
+                `objectBoundingBox`（默认）会被规范判成退化图形，**整条线不渲染** ——
+                表现是「代码看着对，屏幕上什么都没有」，排查很久。
+              */}
+              <defs>
+                <linearGradient
+                  id={`cap-${commit.hash}`}
+                  gradientUnits="userSpaceOnUse"
+                  x1="0"
+                  y1={geometry.cap.y1}
+                  x2="0"
+                  y2={geometry.cap.y2}
+                >
+                  <stop offset="0" stopColor={geometry.cap.color} stopOpacity="0" />
+                  <stop offset="0.5" stopColor={geometry.cap.color} stopOpacity="0.5" />
+                  <stop offset="1" stopColor={geometry.cap.color} stopOpacity="1" />
+                </linearGradient>
+              </defs>
+              <line
+                /* 与上面的线同一套压淡语言：未推送 → `.un`（3 成）、丢弃 → `.orphaned`（1.6 成）。
+                   首行常常是「刚提交还没推」，端头跟着压淡才对得上；这也是这一版偏柔的原因。 */
+                className={
+                  orphaned ? 'cap-start orphaned' : unpushed ? 'cap-start un' : 'cap-start'
+                }
+                x1={geometry.cap.x}
+                y1={geometry.cap.y1}
+                x2={geometry.cap.x}
+                y2={geometry.cap.y2}
+                stroke={`url(#cap-${commit.hash})`}
+                strokeWidth={1.5}
+                strokeLinecap="round"
+              />
+            </>
+          ) : (
+            <>
+              {/* 横杠不吃压淡：它是符号，不是历史线（见 lib/graph.ts 的端头说明）。
+                  挂 `cap-end` 只为让断言能把端头与泳道线区分开。 */}
+              <line
+                className="cap-end"
+                x1={geometry.cap.x}
+                y1={geometry.cap.y1}
+                x2={geometry.cap.x}
+                y2={geometry.cap.y2}
+                stroke={geometry.cap.color}
+                strokeWidth={1.5}
+                strokeLinecap="round"
+              />
+              <line
+                className="cap-end"
+                x1={geometry.cap.x - geometry.cap.half}
+                y1={geometry.cap.y2}
+                x2={geometry.cap.x + geometry.cap.half}
+                y2={geometry.cap.y2}
+                stroke={geometry.cap.color}
+                strokeWidth={2}
+                strokeLinecap="round"
+              />
+            </>
+          )}
           <circle
             cx={geometry.node.cx}
             cy={geometry.node.cy}
@@ -957,6 +1039,30 @@ export function HistoryList(): ReactElement {
     return OFF_DELAY_START_MS + (headIndex - 1 - index) * OFF_DELAY_STEP_MS;
   };
 
+  /**
+   * 这一行是不是「真的到头」—— 决定泳道端头要不要收口（2026-12-10）。
+   *
+   * 判据必须是**真的到头**，不是「这一行位于列表两端」：
+   * - 搜索词或文件范围生效时，整份列表只是历史的一个子集，上下都被截断 —— 两端都不收口；
+   * - 末行还要 `parents.length === 0`（根提交）。分页只加载了一页时末行照样有父提交，
+   *   线该继续往下画，收口会谎报「这里就是最早的提交」。
+   *
+   * 首行不必再判「上面没有更多」：`log` 是 `--date-order` 的时间序，第一行必然是最新提交。
+   */
+  const graphFiltered = q.trim() !== '' || fileScope !== null;
+  const terminalOf = (row: GraphRow, index: number): GraphTerminal | null => {
+    if (graphFiltered) {
+      return null;
+    }
+    if (index === 0) {
+      return 'first';
+    }
+    if (index === rows.length - 1 && row.commit.parents.length === 0) {
+      return 'root';
+    }
+    return null;
+  };
+
   const rowProps = (row: GraphRow, index: number): HistoryRowProps => ({
     row,
     index,
@@ -979,6 +1085,7 @@ export function HistoryList(): ReactElement {
      */
     offDelay: offDelayOf(index),
     landing: landHash !== null && row.commit.hash === landHash,
+    terminal: terminalOf(row, index),
     onPick,
     onContext,
   });

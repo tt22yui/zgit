@@ -314,7 +314,7 @@ describe('HistoryList · 未推送区间', () => {
 
     const { container } = render(<HistoryList />);
     const rows = [...container.querySelectorAll('.hist-row')];
-    const lines = (index: number): Element[] => [...(rows[index]?.querySelectorAll('svg line') ?? [])];
+    const lines = (index: number): Element[] => [...(rows[index]?.querySelectorAll('svg line:not(.cap-start):not(.cap-end)') ?? [])];
     const dim = (line: Element): boolean => line.getAttribute('class') === 'un';
 
     // 第 1 行未推送：连向父提交的那一段淡
@@ -476,7 +476,7 @@ describe('HistoryList · 已丢弃（后端 orphaned）', () => {
       expect(node?.getAttribute('stroke')).toBe('var(--text-3)');
       expect(node?.getAttribute('fill')).toBe('var(--row-bg)');
       // 泳道线单独一档（`.orphaned`），不复用未推送的 `.un`
-      const lines = [...row.querySelectorAll('svg line')];
+      const lines = [...row.querySelectorAll('svg line:not(.cap-start):not(.cap-end)')];
       expect(lines.length).toBeGreaterThan(0);
       expect(lines.every((line) => line.getAttribute('class') === 'orphaned')).toBe(true);
     }
@@ -682,5 +682,83 @@ describe('HistoryList · 泳道名条', () => {
     const parts = await tipOf(tag as Element);
     expect(parts.t).toBe('origin/main');
     expect(parts.d).toContain('远程分支');
+  });
+});
+
+/*
+ * 端头收口（2026-12-10，原型 prototype/lane-cap.html 选定的 E1）。
+ *
+ * 两端不对称是故意的：顶部只是「当前最新」（将来还会往上长）→ 渐隐；
+ * 底部是根提交（永远不会再有父提交）→ 横杠。
+ */
+describe('HistoryList · 泳道端头', () => {
+  const capStart = (row: Element | null): Element | null => row?.querySelector('.cap-start') ?? null;
+  const capEnd = (row: Element | null): Element | null => row?.querySelector('.cap-end') ?? null;
+
+  it('首行画渐隐桩、末行（根提交）画横杠，中间行两样都没有', async () => {
+    installMockGit({});
+    await openRepo();
+    const { container } = render(<HistoryList />);
+    const rows = [...container.querySelectorAll('.hist-row')];
+    expect(rows.length).toBe(3);
+
+    expect(capStart(rows[0] ?? null)).not.toBeNull();
+    // 首行已推送 → 端头不吃压淡（跟着未推送压是另一档，见下一条）
+    expect(capStart(rows[0] ?? null)?.getAttribute('class')).toBe('cap-start');
+    expect(capEnd(rows[0] ?? null)).toBeNull();
+
+    expect(capStart(rows[1] ?? null)).toBeNull();
+    expect(capEnd(rows[1] ?? null)).toBeNull();
+
+    // 末行 parents=[] → 两根线（竖线 + 横杠）都带 cap-end
+    expect(capEnd(rows[2] ?? null)?.tagName.toLowerCase()).toBe('line');
+    expect(rows[2]?.querySelectorAll('.cap-end')).toHaveLength(2);
+    expect(capStart(rows[2] ?? null)).toBeNull();
+  });
+
+  it('端头跟「未推送」共用压淡档：首行未推送时渐隐桩带 un', async () => {
+    installMockGit({});
+    await openRepo();
+    const log = useAppStore.getState().log.map((item, index) =>
+      index === 0 ? { ...item, unpushed: true } : item,
+    );
+    useAppStore.setState({ log });
+    const { container } = render(<HistoryList />);
+    const first = container.querySelector('.hist-row');
+    expect(first?.className).toContain('is-unpushed');
+    expect(capStart(first)?.getAttribute('class')).toBe('cap-start un');
+  });
+
+  it('末行还有父提交时不封口 —— 分页只加载一页，不能谎报「这是最早的提交」', async () => {
+    installMockGit({});
+    await openRepo();
+    // 去掉根提交那条，末行就变成「还有父提交」的行
+    useAppStore.setState({ log: useAppStore.getState().log.slice(0, 2) });
+    const { container } = render(<HistoryList />);
+    const rows = [...container.querySelectorAll('.hist-row')];
+    expect(rows).toHaveLength(2);
+    expect(capEnd(rows[rows.length - 1] ?? null)).toBeNull();
+    // 顶部仍然封口：首行永远是最新提交
+    expect(capStart(rows[0] ?? null)).not.toBeNull();
+  });
+
+  it('搜索生效时不封口 —— 列表只是历史的子集，上下都还会继续', async () => {
+    installMockGit({});
+    await openRepo();
+    useAppStore.setState({ q: 'feat' });
+    const { container } = render(<HistoryList />);
+    expect(container.querySelectorAll('.hist-row').length).toBeGreaterThan(0);
+    expect(container.querySelector('.cap-start')).toBeNull();
+    expect(container.querySelector('.cap-end')).toBeNull();
+  });
+
+  it('文件范围生效时不封口（同一条理由：这是子集，不是尽头）', async () => {
+    installMockGit({});
+    await openRepo();
+    useAppStore.setState({ fileScope: 'src/App.tsx' });
+    const { container } = render(<HistoryList />);
+    expect(container.querySelectorAll('.hist-row').length).toBeGreaterThan(0);
+    expect(container.querySelector('.cap-start')).toBeNull();
+    expect(container.querySelector('.cap-end')).toBeNull();
   });
 });

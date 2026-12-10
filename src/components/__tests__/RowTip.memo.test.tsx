@@ -155,6 +155,7 @@ describe('HistoryRow · 父组件重渲染不牵动 memo 行', () => {
             isHead={false}
             offDelay={0}
             landing={false}
+            terminal={null}
             onPick={onHistoryPick}
             onContext={onHistoryContext}
           />
@@ -244,6 +245,7 @@ describe('反向对照 · 证明上面的探针真的能发现重渲染', () => 
                那样这条对照红了也证明不了「新 Set 单独导致重渲染」。 */
             offDelay={0}
             landing={false}
+            terminal={null}
             onPick={onHistoryPick}
             onContext={onHistoryContext}
           />

@@ -176,6 +176,48 @@ export interface GraphCurve {
   orphaned: boolean;
 }
 
+/**
+ * 端头：整份历史**最顶那一行 / 最底那一行**要不要收口。
+ *
+ * - `first`：列表首行。它上面本来就没有更早的提交，而现在的画法是硬切 —— 与
+ *   「还有更多、只是被视口裁掉」同形。画一段**渐隐桩**（行顶透明 → 节点上缘实色），
+ *   读作「历史从这里开始」。
+ * - `root`：根提交（`parents` 为空）且是列表末行。它下面再也不会长出东西 —— 画一条
+ *   **横杠**当地基，读作「到此为止」。
+ *
+ * 两端故意不对称，因为语义本来就不同：底部是**绝对终点**（永远不会再有父提交），
+ * 顶部只是**当前最新**（将来还会往上长），所以顶部用柔和的渐隐，不谎称「到头」。
+ *
+ * 由调用方按「真的到头了」判断后传入：首行被搜索 / 文件范围截断、末行还有更多页时
+ * 一律不传（那种情况线该继续硬切，因为它确实还会往下长）。
+ */
+export type GraphTerminal = 'first' | 'root';
+
+/** 端头的绘制参数（一个 geometry 里最多一条，`start` 与 `end` 互斥）。 */
+export interface GraphCap {
+  /** `start` = 首行上方渐隐桩；`end` = 根提交下方横杠 */
+  kind: 'start' | 'end';
+  /** 节点所在泳道的中线 */
+  x: number;
+  color: string;
+  /** 桩子 / 竖线的纵向区间：`start` 是行顶 → 节点上缘，`end` 是节点下缘 → 横杠 */
+  y1: number;
+  y2: number;
+  /** 横杠半宽；`start`（渐隐，没有横杠）为 0 */
+  half: number;
+}
+
+/**
+ * 端头横杠离行底留多高。
+ *
+ * 不能贴着行底：`.list` 自己还有 2px padding，横杠落在行底会跟容器边线糊在一起，
+ * 而且下一行的上半段（如果还有）会从横杠上直接长出来。4px 是行内唯一能同时容下
+ * 「1.5px 竖线 + 2px 横杠 + 一点留白」的档位。
+ */
+const CAP_BASE_INSET = 4;
+/** 横杠半宽：左右各 6.5px，比节点直径（8）宽出一档，才是「封口」而不是「线头」。 */
+const CAP_HALF = 6.5;
+
 export interface GraphGeometry {
   width: number;
   height: number;
@@ -185,6 +227,8 @@ export interface GraphGeometry {
   lower: GraphLine[];
   /** 贝塞尔弯线（merges + extra） */
   curves: GraphCurve[];
+  /** 端头收口（首行渐隐 / 根提交横杠）；`null` = 这一行不是尽头，照旧硬切 */
+  cap: GraphCap | null;
   /** 节点圆 */
   node: {
     cx: number;
@@ -250,6 +294,9 @@ export function laneX(index: number): number {
  * @param offChainSet 「不在 HEAD 祖先链上」（后端 `Commit.offChain`）的 hash 集合；
  *   不传 = 没有这一档。它只压**线**的浓度（与「未推送」共用一个令牌），
  *   **不动节点形态** —— 那几行的节点要留在「实心」，说的是「提交还在，只是这条路不是当前的」。
+ * @param terminal 这一行是不是整份历史的尽头（`'first'` 首行 / `'root'` 根提交）。
+ *   不传 = 不画端头，几何与改动前逐字段一致（老调用方与老用例不受影响）。
+ *   **只在真的到头时传**：被搜索 / 文件范围截断的首行、还有下一页的末行，都该继续硬切。
  */
 export function graphGeometry(
   row: GraphRow,
@@ -260,6 +307,7 @@ export function graphGeometry(
   prevHash?: string | null,
   orphanedSet?: ReadonlySet<string>,
   offChainSet?: ReadonlySet<string>,
+  terminal?: GraphTerminal | null,
 ): GraphGeometry {
   const height = rowHeight;
   const mid = rowHeight / 2;
@@ -420,12 +468,44 @@ export function graphGeometry(
    * 半径 `r` / `compact` 在上面就算好了：弯线要贴着圆环收笔，几何必须先知道圆多大。
    */
 
+  /*
+   * 端头收口（2026-12-10）。
+   *
+   * 桩子两端都留 1px 空隙：贴死节点会盖住圆环的抗锯齿边，贴死行顶 / 横杠会在接缝上
+   * 露出一个平头。渐隐桩的**颜色照旧给泳道色**，透明度交给 CSS 按行的状态压
+   * （`.is-unpushed` → `--lane-un-op`）—— 与「线」是同一套浓淡语言，不在 JS 里判状态。
+   *
+   * 横杠相反，**不吃压淡**：它是个符号，不是一段历史线。跟着压到 0.3 就等于没画，
+   * 而首行 / 末行恰恰经常是未推送的提交。
+   */
+  const cap: GraphCap | null =
+    terminal === 'first'
+      ? {
+          kind: 'start',
+          x: laneX(row.lane),
+          color: color(row.lane),
+          y1: 0,
+          y2: Math.max(mid - r - 1, 0),
+          half: 0,
+        }
+      : terminal === 'root'
+        ? {
+            kind: 'end',
+            x: laneX(row.lane),
+            color: color(row.lane),
+            y1: mid + r + 1,
+            y2: height - CAP_BASE_INSET,
+            half: CAP_HALF,
+          }
+        : null;
+
   return {
     width,
     height,
     upper,
     lower,
     curves,
+    cap,
     node: {
       cx: laneX(row.lane),
       cy: mid,

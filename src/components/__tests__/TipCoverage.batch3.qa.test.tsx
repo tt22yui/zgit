@@ -157,6 +157,7 @@ function renderHistoryRow(
         isHead={opts.isHead ?? false}
         offDelay={0}
         landing={false}
+            terminal={null}
         onPick={noop}
         onContext={noop3}
       />
@@ -438,6 +439,7 @@ describe('memo 护栏的反向对照（只改一个 prop，其余全稳定）', 
             isHead={false}
             offDelay={0}
             landing={false}
+            terminal={null}
             onPick={noop}
             onContext={noop3}
           />
@@ -485,6 +487,7 @@ describe('memo 护栏的反向对照（只改一个 prop，其余全稳定）', 
             isHead={false}
             offDelay={0}
             landing={false}
+            terminal={null}
             onPick={noop}
             onContext={noop3}
           />

@@ -176,7 +176,7 @@ describe('需求 B · 被丢弃的行画成独立一档（不是已推送、也�
       expect(node?.getAttribute('stroke')).toBe('var(--text-3)');
       expect(node?.getAttribute('fill')).toBe('var(--row-bg)');
       // 泳道线单独一档（`.orphaned`），不复用未推送的 `.un`
-      const lines = [...row.querySelectorAll('svg line')];
+      const lines = [...row.querySelectorAll('svg line:not(.cap-start):not(.cap-end)')];
       expect(lines.length).toBeGreaterThan(0);
       expect(lines.every((line) => line.getAttribute('class') === 'orphaned')).toBe(true);
     }
@@ -239,7 +239,7 @@ describe('需求 B · 被丢弃的行画成独立一档（不是已推送、也�
     expect(node?.getAttribute('stroke')).toBe('var(--text-3)');
     expect(node?.getAttribute('stroke-dasharray')).toBe('3 2');
     // 两条线里只要有一端是丢弃的，整条走 `.orphaned`（不退回 `.un`）
-    const classes = [...first.querySelectorAll('svg line')].map((line) => line.getAttribute('class'));
+    const classes = [...first.querySelectorAll('svg line:not(.cap-start):not(.cap-end)')].map((line) => line.getAttribute('class'));
     expect(classes.every((name) => name === 'orphaned')).toBe(true);
   });
 

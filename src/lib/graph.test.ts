@@ -230,6 +230,72 @@ describe('graphGeometry', () => {
   });
 });
 
+/*
+ * 端头收口（2026-12-10，原型 prototype/lane-cap.html 选定的 E1）：
+ *   首行 → 渐隐桩（线从无到有）；根提交 → 横杠（真的到头了）。
+ * 两端不对称是**故意的**：底部是绝对终点，顶部只是当前最新。
+ */
+describe('graphGeometry · 端头收口', () => {
+  it('不传 terminal 时没有端头 —— 老调用方的几何逐字段不变', () => {
+    const rows = computeGraph(linear);
+    expect(graphGeometry(rows[0]!, false).cap).toBeNull();
+    expect(graphGeometry(rows[2]!, false).cap).toBeNull();
+  });
+
+  it('首行传 first：渐隐桩从行顶接到节点上缘，终点不透明度由 CSS 压', () => {
+    const row = computeGraph(linear)[0]!;
+    const geometry = graphGeometry(row, false, 'var(--row-bg)', 34, undefined, null, undefined, undefined, 'first');
+    expect(geometry.cap).not.toBeNull();
+    const cap = geometry.cap!;
+    expect(cap.kind).toBe('start');
+    expect(cap.x).toBe(laneX(row.lane));
+    expect(cap.color).toBe(laneColor(row.lane));
+    expect(cap.y1).toBe(0);
+    // 行高 34、中线 17、未选中 r=4 → 桩子止于圆上缘再留 1px
+    expect(cap.y2).toBe(12);
+    // 渐隐没有横杠
+    expect(cap.half).toBe(0);
+  });
+
+  it('选中时节点半径 +1，桩子跟着让出 1px（不许盖住圆环的抗锯齿边）', () => {
+    const row = computeGraph(linear)[0]!;
+    const cap = graphGeometry(row, true, 'var(--row-bg)', 34, undefined, null, undefined, undefined, 'first').cap!;
+    expect(cap.y2).toBe(11);
+  });
+
+  it('根提交传 root：横杠落在行底上方 4px，左右各 6.5px', () => {
+    const rows = computeGraph(linear);
+    const root = rows[rows.length - 1]!;
+    expect(root.commit.parents).toHaveLength(0);
+
+    const cap = graphGeometry(root, false, 'var(--row-bg)', 34, undefined, null, undefined, undefined, 'root').cap!;
+    expect(cap.kind).toBe('end');
+    expect(cap.x).toBe(laneX(root.lane));
+    expect(cap.y1).toBe(22); // 节点下缘 17+4 再留 1px
+    expect(cap.y2).toBe(30); // 34 - 4
+    expect(cap.half).toBe(6.5);
+  });
+
+  it('行高跟着入参走：24 高那一档用紧凑半径（3.5）收口，端头不许越界', () => {
+    const rows = computeGraph(linear);
+    const first = graphGeometry(rows[0]!, false, 'var(--row-bg)', 24, undefined, null, undefined, undefined, 'first').cap!;
+    const root = graphGeometry(rows[2]!, false, 'var(--row-bg)', 24, undefined, null, undefined, undefined, 'root').cap!;
+    expect(first.y2).toBe(7.5); // 中线 12 - r 3.5 - 1
+    expect(root.y1).toBe(16.5); // 12 + 3.5 + 1
+    expect(root.y2).toBe(20); // 24 - 4
+    expect(root.y2).toBeLessThanOrEqual(24);
+  });
+
+  it('端头只挂在节点那条泳道上 —— 多泳道时不许跑到左边的线上去', () => {
+    const rows = computeGraph(forkMerge);
+    const root = rows[rows.length - 1]!;
+    const cap = graphGeometry(root, false, 'var(--row-bg)', 34, undefined, null, undefined, undefined, 'root').cap!;
+    expect(cap.x).toBe(laneX(0));
+    // 根提交那一行还有一条从 1 号泳道收敛过来的弯线，端头不该跟着它
+    expect(cap.x).not.toBe(laneX(1));
+  });
+});
+
 /* ==========================================================================
    T5 追加：含**合并提交**的夹具（≥3 分支 + 分叉 + 合并）
    目的：锁死「悬空圆点 / 断头线」这类回归 —— 历史列表第 2 行曾被认为
