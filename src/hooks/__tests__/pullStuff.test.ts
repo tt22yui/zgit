@@ -15,6 +15,7 @@ import {
   collapseRow,
   flyFrames,
   freshItems,
+  freshLog,
   landRow,
   landingY,
   planMs,
@@ -147,6 +148,39 @@ describe('freshItems · 只演新来的', () => {
 
   it('标签路线同理（按名字取差集）', () => {
     expect(freshItems(['v1'], ['v2', 'v1'], (name) => name)).toEqual(['v2']);
+  });
+});
+
+/* ==========================================================================
+   freshLog · 锚点法（v1.2.6）
+   纯差集在「列表还在加载」时会把整页历史当成刚拉回来的，这里逐条钉住
+   ========================================================================== */
+describe('freshLog · 只认 HEAD 之上的提交', () => {
+  /** 拉取后读到的一整页历史（最新在最前） */
+  const page = [{ hash: 'n2' }, { hash: 'n1' }, { hash: 'old-head' }, { hash: 'h1' }, { hash: 'h2' }];
+
+  it('列表还在加载（before 为空）时，只演 HEAD 之上的那几条，不是整页', () => {
+    expect(freshLog([], page, 'old-head')).toEqual([{ hash: 'n2' }, { hash: 'n1' }]);
+  });
+
+  it('一条都没带回来（HEAD 就在最顶上）→ 空数组，这一轮不演', () => {
+    expect(freshLog([], page, 'n2')).toEqual([]);
+  });
+
+  it('正常增量与差集口径一致', () => {
+    expect(freshLog(['old-head', 'h1'], page, 'old-head')).toEqual([{ hash: 'n2' }, { hash: 'n1' }]);
+  });
+
+  it('锚点找不到（变基 / force push 改写了 hash）→ 退回差集', () => {
+    expect(freshLog(['h1', 'h2'], page, 'gone')).toEqual([
+      { hash: 'n2' },
+      { hash: 'n1' },
+      { hash: 'old-head' },
+    ]);
+  });
+
+  it('快照完全不可信（HEAD 与历史都没到手）→ 一条都不演', () => {
+    expect(freshLog([], page, null)).toEqual([]);
   });
 });
 

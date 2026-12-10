@@ -69,13 +69,33 @@ function commit(hash: string) {
   };
 }
 
-/** 变更视图 + 空日志：走「页签路线」，且每次拉取都能带回一条新提交。 */
+/**
+ * 变更视图 + 一条既有历史 + 当前分支 HEAD：走「页签路线」，且每次拉取都能带回一条新提交。
+ *
+ * 既有那条 `base` 是这轮差集的**锚点**（`freshLog` 认 HEAD）：拉取后只有落在它之上的
+ * 提交才算「带回来的」。真实场景里拉取前一定已经有历史与当前分支 —— 列表还在加载时
+ * 一条都拿不到，那时动效整个不演（另一条用例守这个）。
+ */
 function seed(): void {
   useAppStore.setState({
     prefs: cloneDefaults(),
     view: 'changes',
-    log: [],
-    branches: { local: [], remote: [], tags: [] },
+    log: [commit('base')],
+    branches: {
+      local: [
+        {
+          name: 'main',
+          isRemote: false,
+          commitHash: 'base',
+          upstream: 'origin/main',
+          ahead: 0,
+          behind: 0,
+          isCurrent: true,
+        },
+      ],
+      remote: [],
+      tags: [],
+    },
     status: null,
     toasts: [],
   });
@@ -136,8 +156,18 @@ function harness(): { play: () => void } {
     tagList: null,
     run: async (): Promise<PullOutcome> => {
       n += 1;
+      const hash = `new${n}`;
       const state = useAppStore.getState();
-      useAppStore.setState({ log: [commit(`new${n}`), ...state.log] });
+      // 真机路径上一个 `git pull` 会连带 `reloadLog` + `reloadRefs`：历史和 HEAD 一起前进
+      useAppStore.setState({
+        log: [commit(hash), ...state.log],
+        branches: {
+          ...state.branches,
+          local: state.branches.local.map((branch) =>
+            branch.isCurrent ? { ...branch, commitHash: hash } : branch,
+          ),
+        },
+      });
       return 'ok';
     },
   };

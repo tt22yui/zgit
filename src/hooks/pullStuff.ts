@@ -351,3 +351,40 @@ export function freshItems<T>(before: readonly T[], after: readonly T[], key: (i
   const seen = new Set(before.map(key));
   return after.filter((item) => !seen.has(key(item)));
 }
+
+/**
+ * 这一轮真正**带回来**的提交（v1.2.6 · 修「列表加载中被拉取，整页历史重放一遍」）。
+ *
+ * 纯 hash 差集有一个致命前提：拉取前那一刻的日志是可信的。而列表**还在加载**时
+ * （切标签 / 切仓库 / bootstrap 期间）`log` 是空的 —— 差集于是把拉取后读到的
+ * **整页历史**（一页 100 条）全当成「刚拉回来的」：先聚成一捆、再展开成十六片、
+ * 剩下的一次性长出来。读起来就是「我只点了一下拉取，历史被重放了一遍」。
+ *
+ * 所以先认**锚点**：拉取前的当前分支 HEAD。拉取后它在新日志里的位置（index）**之上**
+ * 的条目，才是这次带进来的；它就在最顶上（index 0）就是一条都没带回。
+ *
+ * 锚点找不到（变基 / force push 改写了 hash、或者列表被文件范围 / 搜索过滤过）
+ * 才退回差集 —— 这两种情况下 `before` 里本来有数据，差集是安全的。
+ *
+ * @param before     拉取前的日志 hash（可能为空：列表还在加载）
+ * @param after      拉取后的日志（最新在最前）
+ * @param beforeHead 拉取前的当前分支 HEAD（拿不到为 null）
+ */
+export function freshLog<T extends { hash: string }>(
+  before: readonly string[],
+  after: readonly T[],
+  beforeHead: string | null,
+): T[] {
+  // 快照一点都不可信（HEAD 和历史都没到手）：宁可一场不演，也不谎报「拉回一整页」
+  if (beforeHead === null && before.length === 0) {
+    return [];
+  }
+  if (beforeHead !== null) {
+    const anchor = after.findIndex((commit) => commit.hash === beforeHead);
+    if (anchor >= 0) {
+      return after.slice(0, anchor);
+    }
+  }
+  const seen = new Set(before);
+  return after.filter((commit) => !seen.has(commit.hash));
+}

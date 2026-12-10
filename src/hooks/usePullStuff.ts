@@ -31,6 +31,7 @@ import { useAppStore, type PullOutcome } from '../store';
 import {
   badgeAnchor,
   freshItems,
+  freshLog,
   centreOf,
   collapseRow,
   flyFrames,
@@ -254,22 +255,36 @@ export function usePullStuff(): {
       after(PULL_T.press, () => split?.classList.remove('is-press'));
 
       /*
-       * 拉取**前后各拍一次快照**：日志的 hash 集合与标签名集合。
-       * 只演差集（`freshItems`）—— 拉取可能一条新的都没带回来，那时不该有任何卡片。
+       * 拉取**前后各拍一次快照**：日志的 hash 集合、标签名集合，以及**拉取前的 HEAD**。
+       *
+       * HEAD 是这一轮差集的锚点：列表还在加载（切标签 / 切仓库 / bootstrap）时 `log` 是空的，
+       * 光靠 hash 差集会把拉取后读到的整页历史全算成「刚拉回来的」—— 那正是
+       * 「点一下拉取，历史被重放一遍」的来源（见 `freshLog`）。
        */
-      const beforeCommits = useAppStore.getState().log.map((commit) => commit.hash);
-      const beforeTags = useAppStore.getState().branches.tags.map((tag) => tag.name);
+      const snapshot = useAppStore.getState();
+      const beforeCommits = snapshot.log.map((commit) => commit.hash);
+      const beforeTags = snapshot.branches.tags.map((tag) => tag.name);
+      const beforeHead = snapshot.branches.local.find((branch) => branch.isCurrent)?.commitHash ?? null;
+      /**
+       * 快照可信吗：拿到了 HEAD，或者日志里本来就有东西。
+       *
+       * 两样都没有（历史列表正在加载 / 刚 bootstrap）就只能**不演** —— 没有可信的基准，
+       * 任何「新来的几条」都是编的。
+       */
+      const trusted = beforeHead !== null || beforeCommits.length > 0;
       const pending = input.run();
 
       /** 拉取回来之后，这一轮真正新来的提交 / 标签。 */
       const collect = (): { commits: PullCommitCard[]; tags: string[] } => {
+        if (!trusted) {
+          return { commits: [], tags: [] };
+        }
         const state = useAppStore.getState();
         return {
-          commits: freshItems<PullCommitCard>(
-            beforeCommits.map((hash): PullCommitCard => ({ hash, msg: '' })),
-            state.log.map((commit): PullCommitCard => ({ hash: commit.hash, msg: commit.msg })),
-            (item) => item.hash,
-          ),
+          commits: freshLog(beforeCommits, state.log, beforeHead).map((commit) => ({
+            hash: commit.hash,
+            msg: commit.msg,
+          })),
           tags: freshItems(beforeTags, state.branches.tags.map((tag) => tag.name), (name) => name),
         };
       };
@@ -446,6 +461,18 @@ export function usePullStuff(): {
         const tabBox = boxOf(input.historyTab);
         const tagBox = boxOf(input.tagList);
         const route = routeFor(useAppStore.getState().view, listBox !== null);
+
+        /*
+         * 一条也没带回来（或者快照不可信导致的「空」）：**什么卡片都不发**。
+         *
+         * 结果早已由 store 播报过（「已经是最新的」/「已更新 N 个提交」）。再白等 1.2 秒
+         * 飞一条、再弹一句「已拉取 0 条提交」就是在编故事 —— 这是「加载中点拉取」那次
+         * 修完后唯一会剩下的走法：差集为空，就该像一次瞬时的同步那样收场。
+         */
+        if (got.commits.length === 0 && got.tags.length === 0) {
+          finish();
+          return;
+        }
 
         if (reduced || !canAnimate() || buttonBox === null) {
           void degrade('ok');
@@ -630,7 +657,11 @@ export function usePullStuff(): {
           return el;
         };
 
-        if (route === 'list' && listBox !== null) {
+        /*
+         * 列表路线要有**提交**可落。只有标签回来的时候不进这一段（原先会掉进「单条」分支
+         * 白等 1.2 秒、还把标签动效整个吞掉），交给下面的标签路线。
+         */
+        if (route === 'list' && listBox !== null && got.commits.length > 0) {
           /*
            * 落点基准 = **第一行的 top**，不是 `.hist-scroll` 的 top（那上面还有表头）。
            * 新来的提交已经是最前面几条，所以「第一行」就是第 0 条该落的地方。
