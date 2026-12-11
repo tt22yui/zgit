@@ -211,17 +211,22 @@ describe('历史行 · 提交信息气泡（只在被截断时弹）', () => {
     expect(container.textContent).not.toContain('还没推送到上游');
   });
 
-  it('已丢弃：行根不弹，「已丢弃」角标自己留着 reflog 说明', async () => {
+  it('已丢弃：行根不弹，角标也不弹（解释只在右侧详情）', async () => {
     const container = renderHistoryRow(commitOf({ orphaned: true }));
     const row = container.querySelector('.hist-row') as HTMLElement;
     fireEvent.mouseOver(row);
     await expectNoTip();
 
-    // 状态说明没丢：角标的气泡仍带 reflog 与右键重置（下面「已丢弃角标」那条有全文断言）
+    /* v1.2.8：角标的气泡也撤了 —— 它原本还会说一句「重置后只剩 reflog…」，
+       但那套说明在右侧详情（状态一栏 + `git reflog` 命令行）里有完整版本，
+       同一件事挂两处只会改一处漏一处。行里从此没有任何 ref 说明性气泡。 */
     const chip = container.querySelector('.ref.orphaned') as HTMLElement;
-    const parts = await hover(chip);
-    expect(parts.t).toBe('已丢弃');
-    expect(parts.d).toContain('reflog');
+    expect(chip.textContent).toBe('已丢弃');
+    expect(chip.getAttribute('title')).toBeNull();
+    fireEvent.mouseOver(chip);
+    await expectNoTip();
+    // 行里不出现 reflog 那套说明（它只在详情面板）
+    expect(container.textContent).not.toContain('reflog');
   });
 
   it('没被截断 → 不弹（文字已经看全了，弹出来只是重复一遍）', async () => {
@@ -262,59 +267,41 @@ describe('历史行 · 提交信息气泡（只在被截断时弹）', () => {
   });
 });
 
-describe('历史行 · 名条 / 当前 / 已丢弃 / chip / +N / hash', () => {
+describe('历史行 · 徽标与元数据列：一律不弹（提示都在复述行里已有的字）', () => {
   const MAIN: RefChip = { kind: 'local', name: 'main', label: 'main' };
   const TAG: RefChip = { kind: 'tag', name: 'v1.0.0', label: 'v1.0.0' };
 
-  it('名条：主行是分支名、说明行是「分支」', async () => {
-    const container = renderHistoryRow(commitOf(), { chips: [MAIN] });
-    const nametag = container.querySelector('.nametag') as HTMLElement;
-    expect(nametag.getAttribute('title')).toBeNull();
-    const parts = await hover(nametag);
-    expect(parts.t).toBe('main');
-    expect(parts.d).toBe('分支');
-  });
-
-  it('「当前」徽标：气泡是「当前所在提交」', async () => {
-    const container = renderHistoryRow(commitOf(), { chips: [MAIN], isHead: true });
-    const cur = container.querySelector('.ref.cur') as HTMLElement;
-    expect(cur.getAttribute('title')).toBeNull();
-    expect((await hover(cur)).t).toBe('当前所在提交');
-  });
-
-  it('「已丢弃」角标：只说后果与怎么找回，不复述状态', async () => {
-    const container = renderHistoryRow(commitOf({ orphaned: true }));
-    const chip = container.querySelector('.ref.orphaned') as HTMLElement;
-    expect(chip).not.toBeNull();
-    expect(chip.getAttribute('title')).toBeNull();
-    const parts = await hover(chip);
-    expect(parts.t).toBe('已丢弃');
-    expect(parts.d).toContain('30 天后清理');
-    expect(parts.d).toContain('重置…到此版本');
-    // 「已不在任何分支上」由徽标与主行承担，说明里不再复述（两处文案已合并成一份常量）
-    expect(parts.d).not.toContain('已不在任何分支上');
-  });
-
-  it('ref chip：被截断时给完整 ref 名；没截断就不弹', async () => {
-    const container = renderHistoryRow(commitOf(), { chips: [MAIN, TAG] });
-    const tagChip = container.querySelector('.ref.tag') as HTMLElement;
-    expect(tagChip).not.toBeNull();
-    expect(tagChip.getAttribute('title')).toBeNull();
-
-    // 行里已经看得见全名时弹出来只是重复一遍
-    fakeWidth(tagChip, 60, 60);
-    act(() => {
-      hideTip();
-    });
-    fireEvent.mouseOver(tagChip);
+  /*
+   * v1.2.8：这一簇原来各挂一个气泡 —— 名条报「分支 / 远程分支」、当前报「当前所在提交」、
+   * chip 在截断时报完整名、hash 报 40 位全 sha。它们的共同点是**行里已经有那份信息**：
+   * 悬停只是把同一行再说一遍，还要挡住下面两行。撤掉之后这一行只剩「提交信息被截断」
+   * 与「`+N` 折叠了什么」两个气泡，而那两个都是行里真的看不见的东西。
+   */
+  it('名条 / 「当前」/ ref chip：连原生 title 都没有，悬停也不弹', async () => {
+    const container = renderHistoryRow(commitOf(), { chips: [MAIN, TAG], isHead: true });
+    const badges = [
+      container.querySelector('.nametag'),
+      container.querySelector('.ref.cur'),
+      container.querySelector('.ref.tag'),
+    ];
+    for (const badge of badges) {
+      expect(badge, '徽标没渲染出来，这条用例就白跑了').not.toBeNull();
+      expect(badge?.getAttribute('title')).toBeNull();
+      fireEvent.mouseOver(badge as Element);
+    }
     await expectNoTip();
-
-    // 被 150px 上限截断时才弹（`.hist-row .m .ref`）
-    fakeWidth(tagChip, 200, 60);
-    expect((await hover(tagChip)).t).toBe('v1.0.0');
   });
 
-  it('`+N`：气泡是被折叠的名字列表（不是「+N」本身）', async () => {
+  it('hash 列：可见 7 位，行内不弹（完整 40 位在右侧详情）', async () => {
+    const container = renderHistoryRow(commitOf());
+    const hash = container.querySelector('.hash') as HTMLElement;
+    expect(hash.textContent).toBe(FULL_HASH.slice(0, 7));
+    expect(hash.getAttribute('title')).toBeNull();
+    fireEvent.mouseOver(hash);
+    await expectNoTip();
+  });
+
+  it('`+N` 是唯一的例外：气泡是被折叠的名字列表（行里看不见，别处没入口）', async () => {
     const many: RefChip[] = [
       { kind: 'local', name: 'main', label: 'main' },
       { kind: 'local', name: 'dev', label: 'dev' },
@@ -329,16 +316,6 @@ describe('历史行 · 名条 / 当前 / 已丢弃 / chip / +N / hash', () => {
     expect(more.getAttribute('title')).toBeNull();
     // main 被名条摘走，余下 4 个里前 3 个出 chip，折掉的只有 origin/feat
     expect((await hover(more)).t).toBe('origin/feat');
-  });
-
-  it('hash 列：可见是 7 位，气泡是完整 40 位', async () => {
-    const container = renderHistoryRow(commitOf());
-    const hash = container.querySelector('.hash') as HTMLElement;
-    expect(hash.textContent).toBe(FULL_HASH.slice(0, 7));
-    expect(hash.getAttribute('title')).toBeNull();
-    const parts = await hover(hash);
-    expect(parts.t).toBe(FULL_HASH);
-    expect(parts.t).toHaveLength(40);
   });
 });
 

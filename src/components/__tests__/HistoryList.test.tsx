@@ -112,14 +112,15 @@ describe('HistoryList · 五列与哈希列（D-03 / D-06）', () => {
     expect(head?.querySelector('.h-time')?.textContent).toContain('时间');
   });
 
-  it('行内哈希是 7 位短 sha，气泡里是全 sha', async () => {
+  it('行内哈希是 7 位短 sha，且不再挂气泡（完整 sha 在右侧详情）', async () => {
     installMockGit({});
     await openRepo();
     const container = renderList();
     const cell = container.querySelector('.hist-row .hash');
     expect(cell?.textContent).toBe('9b43b16');
-    const parts = await tipOf(cell as Element);
-    expect(parts.t).toBe('9b43b16aa');
+    /* v1.2.8：时间 / 作者 / 哈希 / 徽标的悬停提示一律撤掉 —— 它们都在复述行里已有的字，
+       完整 sha 与分支清单去右侧详情看（那里是「这一行到底是什么」的固定出口）。 */
+    expect(cell?.getAttribute('title')).toBeNull();
   });
 
   it('每行有 5 列（泳道 / 描述 / 时间 / 作者 / 哈希），且顺序与表头一致', async () => {
@@ -462,14 +463,10 @@ describe('HistoryList · 已丢弃（后端 orphaned）', () => {
 
     for (const row of rows.slice(0, 2)) {
       expect(row.className).toContain('is-orphaned');
-      // 2026-12-10：行根不再挂气泡 —— 「怎么找回来」挂在**能指认状态**的那枚角标上
+      // 2026-12-10：行根不挂气泡；v1.2.8 起连角标也不挂 —— 解释只在右侧详情（状态一栏）
       const chip = row.querySelector('.ref.orphaned') as HTMLElement;
       expect(chip?.textContent).toBe('已丢弃');
-      const parts = await tipOf(chip);
-      expect(parts.t).toContain('已丢弃');
-      expect(parts.d).toContain('reflog');
-      expect(parts.d).toContain('重置…到此版本');
-      expect(`${parts.t}${parts.d}`).not.toContain('还没推送到上游');
+      expect(chip.getAttribute('title')).toBeNull();
       // 节点：空心 + 虚线 + 灰描边（实心会说「已推送、还在分支上」）
       const node = row.querySelector('svg circle');
       expect(node?.getAttribute('stroke-dasharray')).toBe('3 2');
@@ -521,7 +518,7 @@ describe('HistoryList · 已丢弃（后端 orphaned）', () => {
     expect(container.querySelectorAll('.hist-row.is-orphaned').length).toBe(2);
     // 重拉之后行元素会被复用，节点引用要重新取（别用重拉前抓到的那一个）
     const second = container.querySelectorAll('.hist-row')[1] as HTMLElement;
-    expect((await tipOf(second.querySelector('.ref.orphaned') as Element)).t).toBe('已丢弃');
+    expect(second.querySelector('.ref.orphaned')?.textContent).toBe('已丢弃');
   });
 
   it('没标 orphaned 的仓库一条都不带（常态：锚点 = HEAD）', async () => {
@@ -684,10 +681,8 @@ describe('HistoryList · 泳道名条', () => {
     });
     const tag = container.querySelector('.hist-row .nametag');
     expect(tag?.textContent).toBe('origin/main');
-    // 名条气泡：主行是名字，说明行是「远程分支」这类类型标注
-    const parts = await tipOf(tag as Element);
-    expect(parts.t).toBe('origin/main');
-    expect(parts.d).toContain('远程分支');
+    // v1.2.8：名条不再挂气泡（名字就在行里，类型由泳道色 + 详情面板的分支栏回答）
+    expect(tag?.getAttribute('title')).toBeNull();
   });
 });
 

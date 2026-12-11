@@ -157,17 +157,14 @@ describe('需求 B · 被丢弃的行画成独立一档（不是已推送、也�
       // 行内徽标
       expect(row.querySelector('.ref.orphaned')?.textContent).toBe('已丢弃');
       /*
-       * 悬停说明要讲清「怎么找回来」，不能只说「不在分支上」。
-       * 2026-12-10 起说明挂在**角标**上（行根不再挂气泡：那一档要被「提交信息被截断」
-       * 独占，否则未推送的几十行悬停出来全是同一句话）。
+       * 2026-12-10 起行根不再挂气泡（那一档要被「提交信息被截断」独占，否则未推送的
+       * 几十行悬停出来全是同一句话），说明改挂角标；v1.2.8 起角标也撤了 ——
+       * 那套「只剩 reflog / 右键重置找回」只在右侧详情（状态一栏）里讲，
+       * 行内一个说明性气泡都没有。所以这里只钉「不弹」，正文断言见 `DetailPanel`。
        */
       fireEvent.mouseOver(row.querySelector('.ref.orphaned') as Element);
-      const bubble = await waitFor(() => screen.getByRole('tooltip'));
-      const text = `${bubble.querySelector('.ti-t')?.textContent ?? ''} ${
-        bubble.querySelector('.ti-d')?.textContent ?? ''
-      }`;
-      expect(text).toContain('reflog');
-      expect(text).not.toContain('还没推送到上游');
+      await new Promise((resolve) => setTimeout(resolve, 800));
+      expect(screen.queryByRole('tooltip')).toBeNull();
 
       const node = row.querySelector('svg circle');
       // 虚线 = 「这一圈表示的历史不成立了」

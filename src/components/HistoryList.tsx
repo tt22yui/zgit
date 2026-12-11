@@ -7,8 +7,10 @@
  *   这一个读数（由 `useListWidth` 量 `.hist-scroll` 得到），不各自求解 —— 见该文件
  *   里「为什么列会错位」的说明。列被拖宽、轨道总和超出容器时 grid 自身溢出，
  *   横向滚动 + 表头跟随仍然成立（风险 2）；
- * - 哈希列显示 **7 位短 sha**（`hash.slice(0, 7)`），`title` 是全 sha；
- * - ref chip 固定最多 3 个（`REF_CHIP_LIMIT`），剩余收成 `+N`（`title` 给全量名单）；
+ * - 哈希列显示 **7 位短 sha**（`hash.slice(0, 7)`）；完整 40 位只在右侧详情里，
+ *   行内**不挂气泡**（v1.2.8：与时间 / 作者 / 徽标一起撤掉，那些提示都在复述行里已有的字）；
+ * - ref chip 固定最多 3 个（`REF_CHIP_LIMIT`），剩余收成 `+N`（`title` 给全量名单）——
+ *   这是行里**唯一保留**的气泡，因为被折掉的名字别处看不见；
  * - 列宽拖动 / 双击复位见 `useColResize`；≤1280px 隐藏作者列且**保持 4 列**（R-4）。
  * - > 500 行才启用虚拟滚动（R-10）；虚拟层的绝对定位容器同样带 `max-content`。
  */
@@ -31,7 +33,7 @@ import {
   type GraphRow,
   type GraphTerminal,
 } from '../lib/graph';
-import { buildRefChips, capChips, splitPrimaryBranch, ORPHANED_TIP, type RefChip } from '../lib/refs';
+import { buildRefChips, capChips, splitPrimaryBranch, type RefChip } from '../lib/refs';
 import { isEllipsized } from '../lib/ellipsis';
 import { baseName, dirName } from '../lib/paths';
 import { rememberScroll, takeScroll } from '../lib/scrollMemory';
@@ -67,19 +69,7 @@ const VERY_SLOW_SWITCH_MS = 6000;
  */
 const LAND_MS = 900;
 /**
- * 名条 `title` 里的「这是什么 ref」（v0.3.17）。
- *
- * 名条只显示名字本身（泳道色已经把「它属于哪条线」说了），title 补一句来源，
- * 否则远程分支 `origin/main` 与本地 `main` 在名条上只能靠名字自己区分。
- */
-const NAMETAG_KIND: Record<RefChip['kind'], string> = {
-  head: '当前分支',
-  local: '分支',
-  remote: '远程分支',
-  tag: '标签',
-};
-
-/** 「上方提交退后」的错开：第一行 90ms 起，每往上一行 +26ms（与原型一致）。 */
+ * 「上方提交退后」的错开：第一行 90ms 起，每往上一行 +26ms（与原型一致）。 */
 const OFF_DELAY_START_MS = 90;
 const OFF_DELAY_STEP_MS = 26;
 
@@ -448,6 +438,11 @@ export const HistoryRow = memo(function HistoryRow({
           其它泳道的竖线，跟真正的父子边抢读法。
 
           行内占位、不做绝对定位：绝对定位一旦算错就会压住提交信息。
+
+          **不挂气泡**（v1.2.8）：名条上写的就是分支名本身，再说一遍没有新信息；
+          名字过长时它按 `max-width: 210px` 截断，要看全名就选中这一行看右侧详情
+          （那里把该提交的全部 ref 都列出来了）。这一行里唯一保留气泡的是被折叠的
+          `+N` —— 那些名字在行里真的看不见，别处也没有出口。
         */}
         {primary === null ? null : (
           <span
@@ -457,42 +452,27 @@ export const HistoryRow = memo(function HistoryRow({
               ['--name-bg' as string]: laneTintVar(row.lane),
               ['--name-line' as string]: laneLineVar(row.lane),
             }}
-            {...tip({ title: primary.name, desc: NAMETAG_KIND[primary.kind] })}
           >
             {primary.label}
           </span>
         )}
-        {isHead ? (
-          <span className="ref cur" {...tip('当前所在提交')}>
-            当前
-          </span>
-        ) : null}
+        {isHead ? <span className="ref cur">当前</span> : null}
         {/*
           「已不在任何 ref 上」的显式标记：只靠泳道节点变淡太容易被当成「未推送」，
           而这两件事的后果完全不同（一个能推、一个只剩 reflog），所以给一个词。
           放在「当前」之后、ref chip 之前：它描述的是这一行的状态，不是某个 ref。
+
+          解释（30 天后清理 / 右键重置找回）留在右侧详情面板的状态一栏 ——
+          那里是「这一行到底怎么了」的固定出口，与行内徽标同挂一份说明是两处维护。
         */}
-        {orphaned ? (
-          <span
-            className="ref orphaned"
-            {...tip(ORPHANED_TIP)}
-          >
-            已丢弃
-          </span>
-        ) : null}
+        {orphaned ? <span className="ref orphaned">已丢弃</span> : null}
         {shown.map((chip) => (
-          <span
-            key={`${chip.kind}-${chip.name}`}
-            className={`ref ${chip.kind}`}
-            /*
-             * 名条与提交信息同一条判据：chip 有自己的 `max-width: 150px` + 省略号，
-             * 没被截断时气泡只是把行里已有的字重复一遍（`.hist-row .m .ref`）。
-             */
-            {...tip(chip.name, { when: isEllipsized })}
-          >
+          <span key={`${chip.kind}-${chip.name}`} className={`ref ${chip.kind}`}>
             {chip.label}
           </span>
         ))}
+        {/* `+N` 是这一行里唯一还留气泡的徽标：被折叠掉的那些 ref 名行里看不见，
+            别处（详情面板的分支栏）也只列当前这条提交的 ref —— 去掉等于没入口。 */}
         {hidden > 0 ? (
           <span className="ref more" {...tip(hiddenNames.join(', '))}>
             +{hidden}
@@ -501,9 +481,8 @@ export const HistoryRow = memo(function HistoryRow({
       </div>
       <div className="time">{fmtListTime(commit.ts, timeMode)}</div>
       <div className="author">{commit.author}</div>
-      <div className="hash" {...tip(commit.hash)}>
-        {short}
-      </div>
+      {/* 哈希列也不挂气泡（v1.2.8）：完整 40 位在右侧详情里，行里只要「能不能认出来」 */}
+      <div className="hash">{short}</div>
     </div>
   );
 });
