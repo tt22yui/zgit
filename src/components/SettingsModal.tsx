@@ -790,15 +790,7 @@ export function SettingsModal({ initialSection }: { initialSection?: Section } =
             的完整路径。
           </div>
 
-          <div
-            className="set-label"
-            {...tip({
-              title: 'SSH 私钥',
-              desc: '指定后 fetch / pull / push 都会显式带上这把钥匙（GIT_SSH_COMMAND），不再依赖 ssh 的默认查找。HTTPS 远端走的是系统凭据，与本项无关。',
-            })}
-          >
-            SSH 私钥
-          </div>
+          <div className="set-label">SSH 私钥</div>
           <div className="set-pathrow">
             <input
               className="set-input"
