@@ -24,7 +24,7 @@ import {
 import { isEditableTarget } from '../lib/dom';
 import { clampToViewport } from '../lib/menu';
 import { IconCheck, IconSubArrow } from './Icons';
-import { tip, type TipProps } from './Tooltip';
+import { tip, type TipProps, type TipSpec } from './Tooltip';
 
 /** 一个菜单项（可带子菜单）。 */
 export interface MenuItem {
@@ -36,8 +36,15 @@ export interface MenuItem {
   disabled?: boolean;
   /** 「放弃」这类危险动作用警示色 */
   danger?: boolean;
-  /** tooltip（禁用原因写这里，D-10 ③） */
+  /** tooltip 主行（禁用原因写这里，D-10 ③） */
   title?: string;
+  /**
+   * tooltip 第二段（说明行，11px `--text-3`）。
+   *
+   * 主行只管「这一项是什么 / 为什么不能点」，一句解释放这里 —— 全压主行会折成三行大字。
+   * 与 `desc` 不同：那个是**菜单行内**的第二行文字，这个是**气泡里**的。
+   */
+  tipDesc?: string;
   /** 分组标题（不可点，渲染成 `.mb-group`） */
   group?: boolean;
   /**
@@ -466,19 +473,25 @@ export function FloatingMenu({
      * `focus: false` 也是必需的：菜单一打开就把焦点放到第一行，`onFocus` 会让一个
      * 没人请求的气泡自己冒出来，↑↓ 换行时还跟着一路弹。
      */
-    const tipProps = (entry: MenuItem): MenuTipProps =>
-      entry.title === undefined || entry.title === ''
-        ? {}
-        : {
-            /*
-             * `data-tip` 是提示文案在 **DOM 里**的唯一出口：气泡本体由 `TooltipLayer`
-             * 画在别处，原文不再落在行元素上（原生 `title` 已经撤掉了）。
-             * 它同时是测试与排障的抓手 —— 想知道「这一行为什么不能点」，看一眼属性即可，
-             * 不必去悬停等 480ms。
-             */
-            'data-tip': entry.title,
-            ...tip(entry.title, { place: 'right', focus: false }),
-          };
+    const tipProps = (entry: MenuItem): MenuTipProps => {
+      if (entry.title === undefined || entry.title === '') {
+        return {};
+      }
+      const spec: TipSpec =
+        entry.tipDesc === undefined
+          ? { title: entry.title }
+          : { title: entry.title, desc: entry.tipDesc };
+      return {
+        /*
+         * `data-tip` 是提示文案在 **DOM 里**的唯一出口：气泡本体由 `TooltipLayer`
+         * 画在别处，原文不再落在行元素上（原生 `title` 已经撤掉了）。
+         * 它同时是测试与排障的抓手 —— 想知道「这一行为什么不能点」，看一眼属性即可，
+         * 不必去悬停等 480ms。两段用「·」连起来，读到的是完整的一句话。
+         */
+        'data-tip': entry.tipDesc === undefined ? entry.title : `${entry.title} · ${entry.tipDesc}`,
+        ...tip(spec, { place: 'right', focus: false }),
+      };
+    };
 
     /*
      * 主行的画法（v1.3）：文字包进 `.mi-lab`，可选的第二行 `.mi-desc` 跟在后面。

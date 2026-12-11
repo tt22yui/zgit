@@ -298,9 +298,9 @@ export function Toolbar(): ReactElement {
     label: '获取更新',
     icon: <IconUpdateAll />,
     disabled: syncDisabled,
-    title: hasRemote
-      ? '拉取当前分支，并在后台顺带把其他本地分支快进到各自上游'
-      : REMOTE_HINT,
+    /* 气泡两段：主行说「哪一项」（禁用时换成原因），说明行只留一句「它会做什么」。 */
+    title: hasRemote ? '获取更新' : REMOTE_HINT,
+    tipDesc: hasRemote ? '拉取当前分支，并顺带快进其他本地分支' : undefined,
   };
   /**
    * 「变基更新」：`git pull --rebase` —— 把本地提交**重放到**远端最新之上，历史保持线性。
@@ -320,8 +320,10 @@ export function Toolbar(): ReactElement {
     title: detached
       ? '当前不在任何分支上（detached HEAD），无法变基'
       : hasRemote
-        ? '拉取远端最新，并把本地提交重放到它之上（历史保持线性，本地提交的 hash 会变）'
+        ? '变基更新'
         : REMOTE_HINT,
+    tipDesc:
+      detached || !hasRemote ? undefined : '重放本地提交到远端之上，历史保持线性，hash 会变',
   };
   /**
    * 「合并更新」：`git pull --no-rebase` —— 真合并，本地提交的 hash 一个都不变。
@@ -341,8 +343,10 @@ export function Toolbar(): ReactElement {
     title: detached
       ? '当前不在任何分支上（detached HEAD），无法合并'
       : hasRemote
-        ? '拉取远端最新并合并到本地：能快进就快进，否则生成一条合并提交（本地提交的 hash 不变）'
+        ? '合并更新'
         : REMOTE_HINT,
+    tipDesc:
+      detached || !hasRemote ? undefined : '能快进就快进，否则生成一条合并提交（hash 不变）',
   };
   const forceItem: MenuItem = {
     key: 'force',
@@ -355,8 +359,9 @@ export function Toolbar(): ReactElement {
     title: detached
       ? '当前不在任何分支上（detached HEAD），无法强制更新'
       : hasRemote
-        ? '用远端覆盖本地：未推送的提交、暂存区、未提交的改动全部丢弃（未跟踪文件保留）'
+        ? '强制更新'
         : REMOTE_HINT,
+    tipDesc: detached || !hasRemote ? undefined : '丢弃未推送提交与工作区改动（未跟踪文件保留）',
   };
   const undoItem: MenuItem = {
     key: 'undo',
@@ -424,7 +429,8 @@ export function Toolbar(): ReactElement {
       ? REMOTE_HINT
       : busyHere
         ? '有操作正在进行'
-        : '推送当前分支的提交 + 全部本地标签（不推其他分支）',
+        : '一键推送',
+    tipDesc: !hasRemote || busyHere ? undefined : '当前分支的提交 + 全部本地标签（不碰其他分支）',
   };
   /**
    * 每个 caret 只挂**自己**那一组（v0.3.1 定稿口径）。

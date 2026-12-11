@@ -596,7 +596,7 @@ describe('Toolbar · caret 菜单（v0.3.1）', () => {
     const item = screen.getByText('一键推送').closest('button');
     expect(item).not.toBeDisabled();
     expect(item?.getAttribute('data-tip')).toBe(
-      '推送当前分支的提交 + 全部本地标签（不推其他分支）',
+      '一键推送 · 当前分支的提交 + 全部本地标签（不碰其他分支）',
     );
   });
 

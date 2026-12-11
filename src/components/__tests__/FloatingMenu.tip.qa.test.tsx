@@ -131,4 +131,27 @@ describe('菜单项提示 · 原生 title 已撤，气泡走自绘', () => {
     expect(row.getAttribute('title')).toBeNull();
     expect(row.getAttribute('data-tip')).toBeNull();
   });
+
+  /**
+   * 两段式（2026-12-11）：主行放「哪一项 / 为什么不能点」，一句解释落到说明行。
+   *
+   * 起因：同步菜单那五项把 30~40 字的整句塞进主行（13px），气泡折成三行大字。
+   * 说明行是 11px `--text-3`，同一段字在上面只是「补充」，不抢主行。
+   */
+  it('`tipDesc` 落到说明行，`data-tip` 用「·」把两段连起来', async () => {
+    const menu = renderMenu([
+      {
+        key: 'syncAll',
+        label: '获取更新',
+        title: '获取更新',
+        tipDesc: '拉取当前分支，并顺带快进其他本地分支',
+      },
+    ]);
+    const row = rowOf(menu, '获取更新');
+    expect(row.getAttribute('data-tip')).toBe('获取更新 · 拉取当前分支，并顺带快进其他本地分支');
+
+    const bubble = await hover(row);
+    expect(bubble.querySelector('.ti-t')?.textContent).toBe('获取更新');
+    expect(bubble.querySelector('.ti-d')?.textContent).toBe('拉取当前分支，并顺带快进其他本地分支');
+  });
 });
