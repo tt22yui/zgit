@@ -610,7 +610,7 @@ describe('HistoryList · 泳道名条', () => {
     expect(first?.querySelectorAll('.ref:not(.cur)').length).toBe(0);
   });
 
-  it('名条是 .m 的第一个子元素（行首位置就是「认亲」的一半）', async () => {
+  it('提交信息是 .m 的第一个子元素，名条排在它后面（右对齐那一簇）', async () => {
     const container = await withRefs({
       local: [local('feature/lane-name', '9b43b16aa')],
       remote: [],
@@ -618,9 +618,15 @@ describe('HistoryList · 泳道名条', () => {
     });
 
     const m = container.querySelector('.hist-row .m');
-    expect(m?.firstElementChild?.className).toBe('nametag');
+    /*
+     * v1.2.8：名条 / 状态徽标 / ref chip 整体右对齐，靠「提交信息吃剩余宽度」把它们
+     * 顶到列右边。所以顺序是「信息在前、徽标在后」—— 反过来（徽标先排）就没有任何
+     * 子项会去撑开中间那段，右对齐无从谈起。CSS 侧的契约见 `nametag.css.test.ts`。
+     */
+    expect(m?.firstElementChild?.className).toBe('msg');
+    expect(m?.querySelector('.nametag')?.textContent).toBe('feature/lane-name');
     // 不绝对定位：靠占位让开，才可能「永不压字」
-    expect(getComputedStyle(m?.firstElementChild as Element).position).not.toBe('absolute');
+    expect(getComputedStyle(m?.querySelector('.nametag') as Element).position).not.toBe('absolute');
   });
 
   it('tag 不出名条：只有标签的行照旧走 chip', async () => {

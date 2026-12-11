@@ -416,10 +416,38 @@ export const HistoryRow = memo(function HistoryRow({
       </div>
       <div className="m">
         {/*
-          名条是 `.m` 的**第一个 flex 子元素**（行内占位，不做绝对定位 —— 绝对定位一旦
-          算错就会压住提交信息）。位置紧贴泳道列（`margin-left: 2px` 在 CSS 里），
-          认亲靠「行首位置 + 同色淡底 + 同色描边」，不画引线：引线要从节点横穿到列边界，
-          节点在 lane0 时会跨过其它泳道的竖线，跟真正的父子边抢读法。
+          提交信息：**只有被截断时才**挂气泡，且只放标题行（2026-12-10）。
+
+          - 判据是 `isEllipsized`（`scrollWidth - clientWidth > 1`），在悬停那一刻算，
+            不是渲染期算的 —— 列宽被拖动、虚拟行被回收都不需要重新测量；
+          - 没截断就不弹：文字已经在行里看全了，弹出来只是把同一句话重复一遍，
+            还挡住下面两行历史；
+          - `wide` 把气泡放宽到 460px：一句 60 字的提交信息折两行就能读完，
+            默认 300px 会折成一根四行的竖条。
+
+          spread 在组件自己的 render 里是安全的：`memo` 只浅比较**父传进来的 props**，
+          这些 handler 不进 props、不参与比较（反过来的写法才有问题 —— 见 `FileRow`）。
+
+          **它必须是 `.m` 的第一个孩子**（v1.2.8，徽标整体右对齐之后）：右端那一簇
+          （名条 / 状态 / ref chip）一律 `flex: none`，吃剩余宽度的责任只剩它一个
+          （CSS `.hist-row .msg { flex: 1 1 auto }`），于是徽标贴在列右边而不是行首。
+        */}
+        <span
+          className="msg"
+          {...tip({ title: subject, wide: true }, { when: isEllipsized })}
+        >
+          {commit.msg}
+        </span>
+        {/*
+          名条（v0.3.17，计划第 21 条）：分支头那一行标出「这条线是哪个分支」，
+          被它占用的那条分支不再出 chip（一行只说一次）。
+
+          v1.2.8 起它跟着徽标一起挪到行尾（原本贴泳道列 2px）。认亲的线索因此少了一条，
+          只剩**同色淡底 + 同色描边**（`--lane-N-tint` / `--lane-N-line`，与这一行的
+          泳道严格同源）；引线仍然不画 —— 它要从节点横穿到列边界，节点在 lane0 时会跨过
+          其它泳道的竖线，跟真正的父子边抢读法。
+
+          行内占位、不做绝对定位：绝对定位一旦算错就会压住提交信息。
         */}
         {primary === null ? null : (
           <span
@@ -470,25 +498,6 @@ export const HistoryRow = memo(function HistoryRow({
             +{hidden}
           </span>
         ) : null}
-        {/*
-          提交信息：**只有被截断时才**挂气泡，且只放标题行（2026-12-10）。
-
-          - 判据是 `isEllipsized`（`scrollWidth - clientWidth > 1`），在悬停那一刻算，
-            不是渲染期算的 —— 列宽被拖动、虚拟行被回收都不需要重新测量；
-          - 没截断就不弹：文字已经在行里看全了，弹出来只是把同一句话重复一遍，
-            还挡住下面两行历史；
-          - `wide` 把气泡放宽到 460px：一句 60 字的提交信息折两行就能读完，
-            默认 300px 会折成一根四行的竖条。
-
-          spread 在组件自己的 render 里是安全的：`memo` 只浅比较**父传进来的 props**，
-          这些 handler 不进 props、不参与比较（反过来的写法才有问题 —— 见 `FileRow`）。
-        */}
-        <span
-          className="msg"
-          {...tip({ title: subject, wide: true }, { when: isEllipsized })}
-        >
-          {commit.msg}
-        </span>
       </div>
       <div className="time">{fmtListTime(commit.ts, timeMode)}</div>
       <div className="author">{commit.author}</div>

@@ -166,10 +166,25 @@ describe('名条几何：高 16 / 圆角 3 / 字号 11 / 最宽 210', () => {
     expect(rule).toContain('inset 0 0 0 1px');
   });
 
-  it('名条贴着泳道列（2px），靠占位让开而不是绝对定位', () => {
-    const offset = ruleBodies('.hist-row .m .nametag')[0] ?? '';
-    expect(offset).toContain('margin-left: 2px');
+  it('名条占位、不绝对定位；右对齐靠提交信息吃剩余宽度（v1.2.8）', () => {
     expect(rule).not.toContain('position: absolute');
+    /*
+     * v1.2.8：徽标（名条 / 当前 / ref chip）整体挪到行尾右对齐，名条不再「贴泳道列 2px」。
+     * 那条 `margin-left: 2px` 已随位置一起删掉 —— 它留在这里只会把行尾那一簇往右顶 2px，
+     * 而间距本来就由 `.m` 的 `gap: 6px` 管。这条断言防的是「谁又照着旧注释加回来」。
+     */
+    expect(ruleBodies('.hist-row .m .nametag')).toHaveLength(0);
+    /*
+     * 右对齐的机制（jsdom 没有布局，只能读源码钉住）：
+     * 提交信息是 `.m` 里**唯一**吃剩余宽度的子项，其余徽标一律 `flex: none` ——
+     * 少了 `flex: 1 1 auto`，徽标会缩回行首挤着排名；少了 `min-width: 0`，
+     * flex 的最小内容宽会顶住，长提交信息不再出省略号（而是把徽标推出列外）。
+     */
+    const msg = ruleBodies('.hist-row .msg')[0] ?? '';
+    expect(msg, '缺少 `.hist-row .msg` 规则').not.toBe('');
+    expect(msg).toContain('flex: 1 1 auto');
+    expect(msg).toContain('min-width: 0');
+    expect(rule, '徽标必须 `flex: none`，否则会被一起拉扯').toContain('flex: none');
   });
 });
 

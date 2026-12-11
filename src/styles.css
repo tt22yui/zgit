@@ -1677,12 +1677,22 @@ input, textarea {
   align-items: center;
   gap: 6px;
   min-width: 0;
+  /* 右端那 12px 是给「徽标 vs 时间列」留的：右对齐之后 chip 的右边缘正落在列的
+     轨道边界上，而 `.time` 自己**没有**左内边距（三列元数据统一左对齐），
+     不在这里让开就会和「26 分钟」挤在一起。12px 与行的右内边距同一档 ——
+     右端留白从这里开始，看起来才是一条通畅的边。 */
+  padding-right: 12px;
 }
 .hist-row .msg {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: var(--fs-md);
+  /* 徽标整体右对齐（v1.2.8）：名条 / 状态 / ref chip 一律 `flex: none`，
+     吃剩余宽度的只有这一条 —— 它撑满，右端那一簇就被顶到列右边；
+     信息长时它先缩（`min-width: 0` 才能缩到省略号，否则 flex 的最小内容宽会顶住）。 */
+  flex: 1 1 auto;
+  min-width: 0;
 }
 .hist-row.dim .msg { color: var(--text-3); }
 /* 哈希 / 作者 / 时间三列的排版规格统一在下方「三列元数据」一节声明
@@ -4731,8 +4741,9 @@ body.diff-win .diff-win-bar {
   --graph-w: 66px;
   /* 描述列吃剩余宽度（`1fr`）。**空白必须落在某一列里**，而五列中只有提交信息列
      有能力用内容填满它 —— 落到末尾的元数据列（改版试过）就会在最右边撑出一条
-     200px 的空白栏。代价：短消息与时间列之间会有一段空隙（藏在消息列内部，
-     长消息看不出）。 */
+     200px 的空白栏。代价：短消息右侧会有一段空隙（藏在消息列内部，长消息看不出）。
+     v1.2.8 起这段空隙由**右对齐的徽标**（名条 / 当前 / ref chip）填掉：
+     消息不再独占这一列，而是把徽标顶到列右边（见 `.hist-row .msg` 的 `flex`）。 */
   --c-desc: minmax(160px, 1fr);
   /* 三列元数据（时间 / 作者 / 哈希）统一宽度，出厂值只写这一个数字。
      用户拖过之后，`HistoryList` 会用内联变量单独覆盖对应那一列
@@ -4958,12 +4969,16 @@ body.is-col-resizing { cursor: col-resize; user-select: none; }
 /* ref 收敛（极端情况 ①） */
 .hist-row .m .ref { max-width: 150px; overflow: hidden; text-overflow: ellipsis; }
 /* ---------- 泳道名条（v0.3.17，计划第 21 条 · 方案 B 无引线） ----------
-   分支头那一行在提交信息最前面标出「这条线是哪个分支」。
+   分支头那一行标出「这条线是哪个分支」。
    和 `.ref` 那套 chip 的区别：名条**不复述**成 chip（被它占用的分支不再出 chip），
    底色直接取该行的泳道色，于是「名字 + 颜色」一起说「这条线叫什么」。
 
+   位置（v1.2.8 改）：在行尾 —— 与「当前 / 已丢弃 / ref chip」同一簇，整体右对齐
+   （原来贴泳道列 2px，行首那 2px 的位置线索因此作废）。
+
    不画引线（已被否）：引线要从节点横穿到列边界，节点在 lane0 时会跨过其它泳道的竖线，
-   跟真正的父子边抢读法。认亲由三件事承担：行首位置 + 紧贴泳道列 2px + 同色淡底。
+   跟真正的父子边抢读法。认亲现在只剩同色淡底 + 同色描边，所以那两个令牌必须与这一行的
+   泳道严格同源（`laneTintVar` / `laneLineVar`）。
 
    行内元素（`flex: none` + 占位），**不做绝对定位** —— 绝对定位一旦算错就会压住提交信息；
    挤不下时它自己按 `max-width` 截断（`title` 给全名），提交信息照旧拿剩余宽度。 */
@@ -4994,8 +5009,9 @@ body.is-col-resizing { cursor: col-resize; user-select: none; }
   text-overflow: ellipsis;
   max-width: 210px;
 }
-/* 贴着泳道列，但不贴死：`.m` 的 gap 只管孩子之间，第一个孩子要靠自己让开 */
-.hist-row .m .nametag { margin-left: 2px; }
+/* v1.2.8：名条不再「贴泳道列 2px」—— 它跟着分支 / 标签徽标一起挪到了行尾，
+   行首那 2px 的位置线索随之作废（认亲只剩同色淡底 + 同色描边）。
+   `.m` 的 `gap: 6px` 已经管住了它与提交信息之间的间距，不要再加 margin。 */
 .ref.more {
   background: var(--bg-hover);
   color: var(--text-3);
