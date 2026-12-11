@@ -207,23 +207,28 @@ describe('HistoryList · HEAD 位置标记（is-head）', () => {
     const { container } = render(<HistoryList />);
     const rows = [...container.querySelectorAll('.hist-row')];
     expect(rows[0]?.classList.contains('is-head')).toBe(true);
-    // 位置改由泳道列里的三角表达（v1.2.8）
+    // 位置改由泳道列里的圆角小箭头表达（v1.2.8）
     const arrow = rows[0]?.querySelector('svg .head-arrow');
     expect(arrow).not.toBeNull();
     /*
-     * 形状契约：三个点，全部在**负 x**（行左内边距里）——
-     * 只要有一个点跑进泳道格（x ≥ 0），深泳道上就会跨过邻道竖线、撞上节点。
-     * 尖朝右：第三个点的 x 最大；上下两点关于行高中点对称（高度 11）。
+     * 形状契约（`d` 路径，不是 `<polygon>`）：
+     * - 所有坐标都在**负 x**（行左内边距里）—— 只要有一个 x ≥ 0，深泳道上就会跨过
+     *   邻道竖线、撞上节点；
+     * - 三个顶点各一个二次贝塞尔（圆角），直角版会被这行断言拦下来；
+     * - 高度 11，且**上下对称于节点的 cy** —— 箭头偏一条就说明行高常量与几何脱钩了。
      */
-    const pts = (arrow?.getAttribute('points') ?? '')
-      .trim()
-      .split(/\s+/)
-      .map((pair) => pair.split(',').map(Number) as [number, number]);
-    expect(pts).toHaveLength(3);
-    expect(pts.every(([x]) => x <= -3), `箭头越界了：${JSON.stringify(pts)}`).toBe(true);
-    expect(pts[2]![0]).toBeGreaterThan(pts[0]![0]);
-    expect(pts[1]![1]! - pts[0]![1]!).toBe(11);
-    expect(pts[2]![1]).toBe((pts[0]![1]! + pts[1]![1]!) / 2);
+    const d = arrow?.getAttribute('d') ?? '';
+    expect(d.startsWith('M-12,')).toBe(true);
+    expect((d.match(/Q/g) ?? []).length, '三个顶点都该切圆').toBe(3);
+    const nums = [...d.matchAll(/(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/g)].map(
+      (m) => [Number(m[1]), Number(m[2])] as [number, number],
+    );
+    expect(nums.length).toBeGreaterThanOrEqual(6);
+    expect(nums.every(([x]) => x <= -3), `箭头越界了：${d}`).toBe(true);
+    const ys = nums.map(([, y]) => y);
+    expect(Math.max(...ys) - Math.min(...ys)).toBe(11);
+    const nodeCy = Number(rows[0]?.querySelector('svg circle')?.getAttribute('cy'));
+    expect((Math.min(...ys) + Math.max(...ys)) / 2).toBeCloseTo(nodeCy, 5);
     // 徽标已删：`.m` 里不该再有任何一个「当前」文字块（名条 / chip / +N 之外没有它了）
     expect(container.querySelectorAll('.ref.cur')).toHaveLength(0);
     expect(

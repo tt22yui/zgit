@@ -145,6 +145,37 @@ interface HistoryRowProps {
 }
 
 /**
+ * 「当前位置」箭头的路径：9×11 的**圆角**三角，背边在 `x = -12`，尖在 `x = -3`。
+ *
+ * 为什么不是 `<polygon>`：直角三角在 34px 的行高里像一枚碎玻璃片子，
+ * 三个尖还会在深色底上「扎」出来（子像素抗锯齿把角画成硬刺）。这里三个顶点各切一刀、
+ * 用二次贝塞尔接回去 —— 尖角也一起圆，只磨外面两个角的话指向那一头仍然是针尖。
+ *
+ * 圆角半径 2.4 是试出来的：1.6 只像被砂纸蹭了一下，3.2 就钝到读不出「朝右」
+ * （原型 `prototype/head-arrow-real.html` 三个档位并排）。改尺寸要同步
+ * `HistoryList.test.tsx` 的形状契约（三点对称 / 不越界 / 高度 11）。
+ *
+ * `cy` 由调用方给（行高中点），因为箭头必须正对节点那一行 —— 写成常量的话，
+ * 行高常量一动（`--row-h-hist` / `ROW_H`）箭头就偏出去了。
+ */
+function headArrowPath(cy: number): string {
+  /*
+   * 切角落点是「顶点沿两条邻边各退 2.4」算出来的，尺寸固定所以写死：
+   * 背边只留中段 ±3.1，斜边从 ±4.25 走到 ±1.25，尖角切在 (-5.05, ±1.25)。
+   * 唯一的动态量是 `cy`；`y()` 顺手把浮点尾巴收成两位，`d` 读起来不吓人。
+   */
+  const y = (offset: number): number => Math.round((cy + offset) * 100) / 100;
+  return (
+    `M-12,${y(-3.1)} L-12,${y(3.1)}` +
+    ` Q-12,${y(5.5)} -9.95,${y(4.25)}` +
+    ` L-5.05,${y(1.25)}` +
+    ` Q-3,${y(0)} -5.05,${y(-1.25)}` +
+    ` L-9.95,${y(-4.25)}` +
+    ` Q-12,${y(-5.5)} -12,${y(-3.1)}Z`
+  );
+}
+
+/**
  * 单行：泳道 SVG + 描述（ref chips + 提交信息）+ 时间 + 作者 + 哈希。
  *
  * **导出只为用例**（`memo` 的浅比较是这一块的核心风险，必须能直接渲染一行来钉住）。
@@ -392,7 +423,7 @@ export const HistoryRow = memo(function HistoryRow({
 
             原来「我在哪」有两处：行首一条 3px 竖条（`.is-head::before`）+ 行尾一枚实心
             「当前」徽标。两处说的是同一件事，而徽标又长又抢眼，把右端那一簇（名条 / chip）
-            挤得更散。现在只留这一枚 9×11 的实心三角，尖朝右指向这条泳道的节点。
+            挤得更散。现在只留这一枚 9×11 的实心小箭头，尖朝右指向这条泳道的节点。
 
             - **负 x 落在行的左内边距里**（14px padding + 2px 透明边框），靠
               `.hist-row .g svg { overflow: visible }` 才画得出来 —— 这也是它敢与泳道
@@ -401,17 +432,14 @@ export const HistoryRow = memo(function HistoryRow({
               齐边切掉（原型里 C 方案就是这么废的）。
             - `cy` 取 `geometry.node.cy`（行高的中点）而不是写死 17：行高常量哪天变，
               箭头跟着变，不会偏出一条。
+            - 形状走 `headArrowPath()`（圆角三角，三个顶点各切一刀）：
+              直角那版在深色底上像一枚碎玻璃片子。
             - 静息态不动；换到新行时才滑入一次（`headArrowIn` 200ms），
               语义与原来那条竖条的 `barGrow` 一致。对读屏来说位置只剩行根上的
               `aria-current`（泳道图整格 `aria-hidden`）。
           */}
           {isHead ? (
-            <polygon
-              className="head-arrow"
-              points={`-12,${geometry.node.cy - 5.5} -12,${geometry.node.cy + 5.5} -3,${
-                geometry.node.cy
-              }`}
-            />
+            <path className="head-arrow" d={headArrowPath(geometry.node.cy)} />
           ) : null}
           <circle
             cx={geometry.node.cx}
