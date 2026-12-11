@@ -176,9 +176,9 @@ describe('HistoryList · ref chip 收敛（D-07）', () => {
 
     const container = renderList();
     const firstRow = container.querySelector('.hist-row');
-    // `.ref.cur` 是「当前」位置徽标（v0.3.12），不是 ref chip，不计入收敛口径
     expect(firstRow?.querySelector('.nametag')?.textContent).toBe('main');
-    const chips = firstRow?.querySelectorAll('.ref:not(.cur)');
+    // v1.2.8：「当前」徽标已删，`.m` 里的 `.ref` 只剩纯粹的 ref chip（+ `+N`）
+    const chips = firstRow?.querySelectorAll('.ref');
     // 3 个正常 chip + 1 个 +N
     expect(chips).toHaveLength(4);
     const more = firstRow?.querySelector('.ref.more');
@@ -189,14 +189,15 @@ describe('HistoryList · ref chip 收敛（D-07）', () => {
 });
 
 /*
- * HEAD 位置标记（v0.3.12）：左缘 2px 竖条 + 「当前」徽标。
+ * HEAD 位置标记（v0.3.12 → v1.2.8 换形）：原来是「左缘竖条 + 当前徽标」，
+ * 现在只在泳道列画一枚小箭头（`.head-arrow`），行里不再出现「当前」字样。
  *
  * 回归点：`repo.headHash` 是 7 位**短** hash（`rev-parse --short HEAD`），`log[].hash` 是完整 hash，
- * 直接全等判定永远为假 —— 真机上这两个标记一次都没亮过，而当时的 mock 把 `headHash` 抄成了完整
+ * 直接全等判定永远为假 —— 真机上这两处标记一次都没亮过，而当时的 mock 把 `headHash` 抄成了完整
  * hash，所以单测是绿的。下面第一条用例就是在「短 hash」这个真实形状下钉住它。
  */
 describe('HistoryList · HEAD 位置标记（is-head）', () => {
-  it('短 hash 的 headHash 也能点亮首行：`.is-head` + 「当前」徽标，其余行没有', async () => {
+  it('短 hash 的 headHash 也能点亮首行：`.is-head` + 泳道箭头 + aria-current，其余行没有', async () => {
     installMockGit({});
     await openRepo();
     // 前提：mock 与真后端同形，headHash 只有 7 位
@@ -206,10 +207,34 @@ describe('HistoryList · HEAD 位置标记（is-head）', () => {
     const { container } = render(<HistoryList />);
     const rows = [...container.querySelectorAll('.hist-row')];
     expect(rows[0]?.classList.contains('is-head')).toBe(true);
-    expect(rows[0]?.querySelector('.ref.cur')?.textContent).toBe('当前');
+    // 位置改由泳道列里的三角表达（v1.2.8）
+    const arrow = rows[0]?.querySelector('svg .head-arrow');
+    expect(arrow).not.toBeNull();
+    /*
+     * 形状契约：三个点，全部在**负 x**（行左内边距里）——
+     * 只要有一个点跑进泳道格（x ≥ 0），深泳道上就会跨过邻道竖线、撞上节点。
+     * 尖朝右：第三个点的 x 最大；上下两点关于行高中点对称（高度 11）。
+     */
+    const pts = (arrow?.getAttribute('points') ?? '')
+      .trim()
+      .split(/\s+/)
+      .map((pair) => pair.split(',').map(Number) as [number, number]);
+    expect(pts).toHaveLength(3);
+    expect(pts.every(([x]) => x <= -3), `箭头越界了：${JSON.stringify(pts)}`).toBe(true);
+    expect(pts[2]![0]).toBeGreaterThan(pts[0]![0]);
+    expect(pts[1]![1]! - pts[0]![1]!).toBe(11);
+    expect(pts[2]![1]).toBe((pts[0]![1]! + pts[1]![1]!) / 2);
+    // 徽标已删：`.m` 里不该再有任何一个「当前」文字块（名条 / chip / +N 之外没有它了）
+    expect(container.querySelectorAll('.ref.cur')).toHaveLength(0);
+    expect(
+      [...(rows[0]?.querySelectorAll('.m > *') ?? [])].map((el) => el.textContent),
+    ).not.toContain('当前');
+    // 泳道图 `aria-hidden`，位置语义只能靠行根的这个属性递给读屏
+    expect(rows[0]?.getAttribute('aria-current')).toBe('true');
     // 其他行不许带标记（否则「我在哪」就指不出唯一一行）
     expect(rows.slice(1).some((row) => row.classList.contains('is-head'))).toBe(false);
-    expect(rows.slice(1).some((row) => row.querySelector('.ref.cur') !== null)).toBe(false);
+    expect(rows.slice(1).some((row) => row.querySelector('.head-arrow') !== null)).toBe(false);
+    expect(rows.slice(1).some((row) => row.getAttribute('aria-current') !== null)).toBe(false);
   });
 
   it('游离 HEAD 没有「当前分支」可比 → 退回短 hash 前缀判定', async () => {
@@ -603,8 +628,8 @@ describe('HistoryList · 泳道名条', () => {
     expect(tags).toHaveLength(1);
     expect(tags?.[0]?.textContent).toBe('main');
     // 名条写的分支不能再以 chip 出现（否则同一行说两遍「main」）；
-    // `.ref.cur` 是「当前位置」徽标，不是 ref chip，不计入
-    expect(first?.querySelectorAll('.ref:not(.cur)').length).toBe(0);
+    // v1.2.8：「当前」徽标已删，`.ref` 全是 ref chip，不必再排除它
+    expect(first?.querySelectorAll('.ref').length).toBe(0);
   });
 
   it('提交信息是 .m 的第一个子元素，名条排在它后面（右对齐那一簇）', async () => {
@@ -658,7 +683,7 @@ describe('HistoryList · 泳道名条', () => {
     expect(first?.querySelectorAll('.nametag')).toHaveLength(1);
     expect(first?.querySelector('.nametag')?.textContent).toBe('main');
     // 名条没占额度：剩余 5 个里取 3 个 chip，折 2 个
-    expect(first?.querySelectorAll('.ref:not(.cur)')).toHaveLength(4); // 3 chip + 1 个 +N
+    expect(first?.querySelectorAll('.ref')).toHaveLength(4); // 3 chip + 1 个 +N
     expect(first?.querySelector('.ref.more')?.textContent).toBe('+2');
     // 被名条占用的是 head（main），它不在 chip 里
     expect([...(first?.querySelectorAll('.ref.local') ?? [])].map((el) => el.textContent)).not.toContain('main');
@@ -668,7 +693,7 @@ describe('HistoryList · 泳道名条', () => {
     const container = await withRefs({ local: [], remote: [], tags: [] });
     const first = container.querySelector('.hist-row');
     expect(first?.querySelector('.nametag')).toBeNull();
-    expect(first?.querySelectorAll('.ref:not(.cur)').length).toBe(0);
+    expect(first?.querySelectorAll('.ref').length).toBe(0);
   });
 
   it('远程分支被顶成 primary 时，名条用完整名 origin/main（不缩成 main）', async () => {

@@ -120,7 +120,7 @@ interface HistoryRowProps {
    * 否则 `memo(HistoryRow)` 的浅比较每帧都失效。
    */
   offChainSet: ReadonlySet<string>;
-  /** 这一行是不是 HEAD（当前位置）—— 左缘竖条与「当前」徽标都只看它 */
+  /** 这一行是不是 HEAD（当前位置）—— 泳道列的箭头与信息加粗都只看它（v1.2.8 起不再有徽标） */
   isHead: boolean;
   /**
    * 这一行「退后」的时间（ms）：落点后上方各行由近及远逐个开始变淡。
@@ -233,6 +233,12 @@ export const HistoryRow = memo(function HistoryRow({
       style={{ ['--off-delay' as string]: `${offDelay}ms` }}
       role="button"
       tabIndex={0}
+      /*
+       * 位置语义只留这一个出口（v1.2.8）：视觉上的「当前」现在是泳道列里那枚小箭头，
+       * 而泳道图整格 `aria-hidden`，读屏拿不到它。`aria-current` 是这类「列表里的
+       * 当前项」标准属性，代价为零；原来的「当前」徽标反而把这份语义做成了视觉噪音。
+       */
+      aria-current={isHead ? 'true' : undefined}
       /*
        * 行根**不挂气泡**（2026-12-10）：原来这里按四档说话（已丢弃 / 不在链上 / 未推送 /
        * 「短 sha · 提交信息」），四种行的悬停结果于是变成四种不同的东西，而未推送那几十行
@@ -381,6 +387,32 @@ export const HistoryRow = memo(function HistoryRow({
               />
             </>
           )}
+          {/*
+            当前位置箭头（v1.2.8，原型 `prototype/head-arrow.html` 方案 A）。
+
+            原来「我在哪」有两处：行首一条 3px 竖条（`.is-head::before`）+ 行尾一枚实心
+            「当前」徽标。两处说的是同一件事，而徽标又长又抢眼，把右端那一簇（名条 / chip）
+            挤得更散。现在只留这一枚 9×11 的实心三角，尖朝右指向这条泳道的节点。
+
+            - **负 x 落在行的左内边距里**（14px padding + 2px 透明边框），靠
+              `.hist-row .g svg { overflow: visible }` 才画得出来 —— 这也是它敢与泳道
+              下标无关的原因：lane0 与 lane5 的箭头都在同一个位置。
+              反过来「贴着节点画」在深泳道上会横穿邻道竖线，还会被描述列的不透明底色
+              齐边切掉（原型里 C 方案就是这么废的）。
+            - `cy` 取 `geometry.node.cy`（行高的中点）而不是写死 17：行高常量哪天变，
+              箭头跟着变，不会偏出一条。
+            - 静息态不动；换到新行时才滑入一次（`headArrowIn` 200ms），
+              语义与原来那条竖条的 `barGrow` 一致。对读屏来说位置只剩行根上的
+              `aria-current`（泳道图整格 `aria-hidden`）。
+          */}
+          {isHead ? (
+            <polygon
+              className="head-arrow"
+              points={`-12,${geometry.node.cy - 5.5} -12,${geometry.node.cy + 5.5} -3,${
+                geometry.node.cy
+              }`}
+            />
+          ) : null}
           <circle
             cx={geometry.node.cx}
             cy={geometry.node.cy}
@@ -456,11 +488,13 @@ export const HistoryRow = memo(function HistoryRow({
             {primary.label}
           </span>
         )}
-        {isHead ? <span className="ref cur">当前</span> : null}
         {/*
           「已不在任何 ref 上」的显式标记：只靠泳道节点变淡太容易被当成「未推送」，
           而这两件事的后果完全不同（一个能推、一个只剩 reflog），所以给一个词。
-          放在「当前」之后、ref chip 之前：它描述的是这一行的状态，不是某个 ref。
+
+          位置：名条之后、ref chip 之前 —— 它描述的是这一行的状态，不是某个 ref。
+          （v1.2.8 起它前面不再有「当前」徽标：那个位置改由泳道列的小箭头承担，
+          见上面 `<polygon>` 的注释。）
 
           解释（30 天后清理 / 右键重置找回）留在右侧详情面板的状态一栏 ——
           那里是「这一行到底怎么了」的固定出口，与行内徽标同挂一份说明是两处维护。
@@ -593,7 +627,7 @@ export function HistoryList(): ReactElement {
   useListWidth(scrollEl);
 
   /*
-   * 当前位置：HEAD 行的左缘竖条与「当前」徽标都靠它判定（选中是临时的，位置是长期的）。
+   * 当前位置：HEAD 行的泳道箭头与 `aria-current` 都靠它判定（选中是临时的，位置是长期的）。
    *
    * 判定必须走 `isHeadCommit`：`repo.headHash` 来自 `git rev-parse --short HEAD`，是 7 位**短** hash，
    * 而 `log[].hash` 是完整 hash —— 直接 `===` 永远为假（v0.3.12 上线后竖条和徽标一次都没亮过；

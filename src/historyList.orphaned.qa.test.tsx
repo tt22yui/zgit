@@ -184,10 +184,12 @@ describe('需求 B · 被丢弃的行画成独立一档（不是已推送、也�
     const { container } = render(<HistoryList />);
     const rows = [...container.querySelectorAll('.hist-row')];
 
-    // 第 3 行 = 重置目标：竖条与「当前」徽标落在这里
+    // 第 3 行 = 重置目标：泳道箭头与 aria-current 落在这里（v1.2.8 起不再有「当前」徽标）
     expect(rows[2]?.className).toContain('is-head');
-    expect(rows[2]?.querySelector('.ref.cur')?.textContent).toBe('当前');
-    expect(rows[0]?.querySelector('.ref.cur')).toBeNull();
+    expect(rows[2]?.querySelector('svg .head-arrow')).not.toBeNull();
+    expect(rows[2]?.getAttribute('aria-current')).toBe('true');
+    expect(rows[0]?.querySelector('.head-arrow')).toBeNull();
+    expect(rows[0]?.getAttribute('aria-current')).toBeNull();
     expect(rows[0]?.className).not.toContain('is-head');
     expect(rows[2]?.querySelector('.ref.orphaned')).toBeNull();
     expect(rows[2]?.querySelector('svg circle')?.getAttribute('stroke-dasharray')).toBeNull();

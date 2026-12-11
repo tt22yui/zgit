@@ -1637,36 +1637,29 @@ input, textarea {
  * v0.3.12：左边条不再给「选中」用，专留给「当前位置」。
  *
  * 选中是临时状态（底色已经说明），位置是长期信息；两者抢同一条竖条时，
- * 用户选中一行就以为「HEAD 挪到这儿了」。现在选中只有底色，竖条 = HEAD。
+ * 用户选中一行就以为「HEAD 挪到这儿了」。现在选中只有底色。
+ *
+ * v1.2.8：那条竖条本身也删了 —— 它与行尾的「当前」徽标说的是同一件事，而两处
+ * 一起出现时，「我在哪」被说成了两种噪音。位置现在只剩**泳道列里的一枚小箭头**
+ * （见下面 `.head-arrow`），行内不再有任何「当前」字样。
  */
-.hist-row.is-head::before {
-  content: "";
-  position: absolute;
-  left: 0; top: 0; bottom: 0;
-  /* v0.3.17：2 → 3px（走 `--bar-w`）。落点时由上往下长出来（`barGrow` 200ms），
-     平时就是一条静态的宽条 —— 动画只在「当前位置换了一行」时播一次，
-     因为新行挂上 `.is-head` 才第一次有这个伪元素。 */
-  width: var(--bar-w);
-  background: var(--accent);
-  transform-origin: top;
-  animation: barGrow 200ms var(--ease-out) both;
-}
 .hist-row.is-head .msg { font-weight: 600; }
 /*
- * 「当前」徽标（v0.3.17：描边 → 实心）。
+ * 当前位置箭头（v1.2.8，原型 `prototype/head-arrow.html` 方案 A）。
  *
- * 旧版透明底 + `--accent` 字 + `--accent-line` 描边，压在选中行的 `--bg-active`
- * (#22314f) 上只有约 4.0:1，低于 AA —— 这正是「重置后还是看不出我在哪」的第一因。
- * 改成 `--accent-fill` 底 + `--ink-inverse` 字（整套主题里这组是 4.84:1 起），
- * 与分支 chip 抢语义的问题由「徽标文字固定是『当前』」消解：那是位置，不是引用。
+ * 画在泳道 svg 的**负 x** 一侧（落在行的左内边距里），所以与泳道下标无关：
+ * 不管提交在第几条泳道，箭头都停在同一个位置，也不会横穿邻道的竖线 ——
+ * 「贴着节点画」那版在深泳道上还会被描述列的不透明底色齐边切掉。
+ * 能画到 svg 盒子外面靠的是 `.hist-row .g svg { overflow: visible }`（见下）。
+ *
+ * 颜色沿用原来那条竖条的 `--accent`：它替换的是同一个语义（我在哪）。
+ * 换成 `--text-2` 会跟「未推送压淡」那一档撞色 —— 那档靠的就是灰。
  */
-.ref.cur {
-  background: var(--accent-fill);
-  color: var(--ink-inverse);
-  border-color: var(--accent-fill);
-  font-weight: 600;
-  /* 换位置时从 .8 弹到 1（170ms）：先看到它「落」在哪儿，再读周围 */
-  animation: chipPop 170ms var(--ease-out) both;
+.hist-row .g .head-arrow {
+  fill: var(--accent);
+  /* 换位置时从左边滑进来一次（200ms，替换原来竖条的 `barGrow`）：
+     新行挂上 `.is-head` 才第一次有这个元素，所以只在「位置变了」时播一次。 */
+  animation: headArrowIn 200ms var(--ease-out) both;
 }
 
 .hist-row .g { position: relative; display: flex; align-items: center; height: var(--row-h-hist); }
@@ -1712,9 +1705,10 @@ input, textarea {
 /*
  * 分支 chip 里的「当前分支」（v0.3.17 降为弱底）。
  *
- * 原来它是**实心**（`--accent-fill` + 反白字），与「当前位置」徽标 `.ref.cur` 同色同形 ——
+ * 原来它是**实心**（`--accent-fill` + 反白字），与当年那枚「当前位置」徽标同色同形 ——
  * 同一个强信号说两件事（「我在这」vs「这是哪个分支」），用户读不出哪个是位置。
- * 现在位置归 `.ref.cur`（实心），身份归这一条（弱底 + `--text`，靠字重区分本地分支）。
+ * 现在位置根本不进 `.m` 这一簇（v1.2.8：改由泳道列的小箭头表达，见 `.head-arrow`），
+ * 这一簇里只剩身份，于是谁都不再用实心 —— 弱底 + `--text`，靠字重区分本地分支。
  * 对比度（`--text` 压「弱底叠行底」，括号内是选中行 `--bg-active`）：
  * dark 12.32（8.81）· light 12.63（11.71）· warm 13.10（12.57）—— 全部远超 AA，
  * 由 `theme.tokens.test.ts` 逐个主题算（弱底是半透明，必须先合成到底色上再算）。
@@ -4763,10 +4757,10 @@ body.diff-win .diff-win-bar {
      配 17px 的 ref 章只剩 6.5px 上下留白，四五条连续提交看起来是"一坨"。
      改这个值要同步四处常量，`useShortcuts.rowHeight.test.ts` 会盯住漂移。 */
   --row-h-hist: 34px;
-  /* 「当前位置」竖条的宽度（v0.3.17：2 → 3px）。抽成令牌是因为它的**验收口径**
-     就是「够不够显眼」——`theme.tokens.test.ts` 直接读这个值钉住下限，
-     以后想调浓淡只改这一处，不必再去 `.hist-row.is-head::before` 里翻字面量。 */
-  --bar-w: 3px;
+  /* v1.2.8：这里的 `--bar-w`（当前位置竖条的宽度）随竖条一起删了 ——
+     位置改由泳道列里那枚小箭头表达（`.hist-row .g .head-arrow`），
+     箭头尺寸写在 JSX 的 `points` 里（要吃行高中点，见 `geometry.node.cy`）。
+     留一个没人读的令牌只会让人以为还有一条竖条。 */
 }
 
 /* ---------- 2. 历史列表：五列栅格（两条规则：宽屏 5 列 / 窄屏 4 列） ----------
@@ -10531,15 +10525,11 @@ html[data-platform="mac"] .brand-mark {
    —— 原型 prototype/head-reset-anim.html，形态以此为准。
    ========================================================================== */
 
-/* 位置条「由上往下长出来」：`transform-origin: top` 在 `.is-head::before` 上。 */
-@keyframes barGrow {
-  from { transform: scaleY(0); }
-  to { transform: scaleY(1); }
-}
-/* 「当前」徽标落到新位置时从 .8 弹到 1。 */
-@keyframes chipPop {
-  from { transform: scale(.8); opacity: 0; }
-  to { transform: scale(1); opacity: 1; }
+/* 当前位置箭头「从左边滑进来」：替换 v0.3.17 的 `barGrow`（竖条已删，v1.2.8）。
+   位移只有 4px：箭头本来就小，滑太远会像一整块东西飞进来。 */
+@keyframes headArrowIn {
+  from { opacity: 0; transform: translateX(-4px); }
+  to { opacity: 1; transform: translateX(0); }
 }
 /*
  * 落点脉冲：两下内描边呼吸，不占布局、不动文字。

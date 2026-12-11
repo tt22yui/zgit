@@ -272,18 +272,17 @@ describe('历史行 · 徽标与元数据列：一律不弹（提示都在复述
   const TAG: RefChip = { kind: 'tag', name: 'v1.0.0', label: 'v1.0.0' };
 
   /*
-   * v1.2.8：这一簇原来各挂一个气泡 —— 名条报「分支 / 远程分支」、当前报「当前所在提交」、
-   * chip 在截断时报完整名、hash 报 40 位全 sha。它们的共同点是**行里已经有那份信息**：
-   * 悬停只是把同一行再说一遍，还要挡住下面两行。撤掉之后这一行只剩「提交信息被截断」
-   * 与「`+N` 折叠了什么」两个气泡，而那两个都是行里真的看不见的东西。
+   * v1.2.8：这一簇原来各挂一个气泡 —— 名条报「分支 / 远程分支」、chip 在截断时报完整名、
+   * hash 报 40 位全 sha。它们的共同点是**行里已经有那份信息**：悬停只是把同一行再说
+   * 一遍，还要挡住下面两行。撤掉之后这一行只剩「提交信息被截断」与「`+N` 折叠了什么」
+   * 两个气泡，而那两个都是行里真的看不见的东西。
+   *
+   * 同一版还删掉了「当前」徽标（位置改画在泳道列，且泳道格 `aria-hidden`），
+   * 所以这里连它可以悬停的元素都不存在了 —— 只剩名条与 chip 两枚。
    */
-  it('名条 / 「当前」/ ref chip：连原生 title 都没有，悬停也不弹', async () => {
+  it('名条 / ref chip：连原生 title 都没有，悬停也不弹', async () => {
     const container = renderHistoryRow(commitOf(), { chips: [MAIN, TAG], isHead: true });
-    const badges = [
-      container.querySelector('.nametag'),
-      container.querySelector('.ref.cur'),
-      container.querySelector('.ref.tag'),
-    ];
+    const badges = [container.querySelector('.nametag'), container.querySelector('.ref.tag')];
     for (const badge of badges) {
       expect(badge, '徽标没渲染出来，这条用例就白跑了').not.toBeNull();
       expect(badge?.getAttribute('title')).toBeNull();

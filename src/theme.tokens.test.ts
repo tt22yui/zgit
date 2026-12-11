@@ -410,44 +410,38 @@ describe('未推送区间的泳道浓度', () => {
 });
 
 /* ==========================================================================
-   「当前位置」与「上方退后」（v0.3.17，计划第 20 条 · 原型 head-reset-anim）
+   「当前位置」（v1.2.8 改版：竖条 + 实心徽标 → 泳道列里的一枚小箭头）
    —— 这一组钉的是**验收口径**，不是某个具体色号：
-   条子够不够粗、实心徽标在每种主题下是否过 AA、三档淡化是否真的分得开。
+   箭头够不够看得见（非文本 3:1）、旧的两种表达是否真的删干净。
    ========================================================================== */
-describe('当前位置的竖条与实心徽标', () => {
-  it(':root 声明了 --bar-w，且不细于 3px（2px 那一版「看着还是不明显」）', () => {
-    const tokens = rootTokens();
-    const raw = tokens['--bar-w'];
-    expect(raw, '必须声明 --bar-w（历史行左缘那条位置条）').toBeDefined();
-    const value = Number.parseFloat(raw as string);
-    expect(Number.isFinite(value), `--bar-w 必须是数字，实际是 ${String(raw)}`).toBe(true);
-    // 下限 3：2px 是这次要修掉的那一版（原型 data-bar 里 2 已被否掉）
-    expect(value).toBeGreaterThanOrEqual(3);
-    // 上限 4：再粗就比行首的状态徽标还抢眼，列表会变成一堵墙
-    expect(value).toBeLessThanOrEqual(4);
+describe('当前位置的箭头（v1.2.8）', () => {
+  it('旧的两套表达都删干净了：没有 --bar-w、没有 .is-head::before、没有 .ref.cur', () => {
+    expect(
+      rootTokens()['--bar-w'],
+      '竖条已删，令牌留着只会让人以为还有一条竖条（`:root` 里那段墓碑注释说明了原因）',
+    ).toBeUndefined();
+    expect(css, '位置条伪元素必须删干净').not.toMatch(/\.hist-row\.is-head::before/);
+    expect(css, '「当前」徽标已删，规则不该留（`.ref.cur` 只剩墓碑注释）').not.toMatch(
+      /\.ref\.cur\s*\{/,
+    );
   });
 
-  it('位置条与「当前」徽标都真的用上了这两个令牌', () => {
-    // 条子走 --bar-w（不许再写 2px 字面量）；徽标走实心底 --accent-fill + 反白字
-    const bar = /\.hist-row\.is-head::before\s*\{[^}]*\}/.exec(css);
-    expect(bar, '缺少 .hist-row.is-head::before 规则').not.toBeNull();
-    expect(bar?.[0]).toContain('var(--bar-w)');
-    expect(bar?.[0]).not.toContain('width: 2px');
-
-    const badge = /\.ref\.cur\s*\{[^}]*\}/.exec(css);
-    expect(badge, '缺少 .ref.cur 规则').not.toBeNull();
-    expect(badge?.[0]).toContain('var(--accent-fill)');
-    expect(badge?.[0]).toContain('var(--ink-inverse)');
-    // 旧版是透明底 + 描边（4.0:1，低于 AA）—— 这条防它被改回去
-    expect(badge?.[0]).not.toContain('background: transparent');
+  it('箭头真的挂上了：走 --accent 的实心填充，不描边', () => {
+    const arrow = /\.hist-row \.g \.head-arrow\s*\{[^}]*\}/.exec(css);
+    expect(arrow, '缺少 .hist-row .g .head-arrow 规则').not.toBeNull();
+    expect(arrow?.[0]).toContain('fill: var(--accent)');
+    // 三角是实心符号：给它描边会在 9×11 的尺寸上糊成一团
+    expect(arrow?.[0], '箭头不该有 stroke').not.toContain('stroke');
   });
 
   it.each(['dark', 'light', 'warm'] as const)(
-    '%s 的「当前」徽标：反白字压实心底 ≥ 4.5:1（三套主题逐个算）',
+    '%s 的箭头色在行底与选中行上都 ≥ 3:1（图形按 WCAG 非文本对比口径）',
     (theme) => {
-      /* `--ink-inverse` 在 `:root` 里（三套主题共用），`--accent-fill` 按主题走 → 先合并再算 */
       const t = { ...rootTokens(), ...themeTokens(theme) };
-      expect(contrast(t['--ink-inverse'] as string, t['--accent-fill'] as string)).toBeGreaterThanOrEqual(4.5);
+      for (const base of ['--bg', '--bg-active']) {
+        const ratio = contrast(t['--accent'] as string, t[base] as string);
+        expect(ratio, `${theme} 的 ${base} 上只有 ${ratio.toFixed(2)}:1`).toBeGreaterThanOrEqual(3);
+      }
     },
   );
 });
@@ -478,20 +472,22 @@ describe('「上方退后」的三档淡化', () => {
   });
 });
 
-describe('落点动画的三条 keyframes（v0.3.17）', () => {
-  it('位置条生长 / 徽标弹出 / 落点脉冲三条都在，且时长与原型一致', () => {
-    expect(css).toMatch(/@keyframes barGrow\s*\{/);
-    expect(css).toMatch(/@keyframes chipPop\s*\{/);
+describe('落点动画的两条 keyframes（v0.3.17 · v1.2.8 换掉一条）', () => {
+  it('箭头滑入 / 落点脉冲两条都在，且时长与原型一致', () => {
+    // v1.2.8：`barGrow`（竖条生长）与 `chipPop`（徽标弹出）随竖条和徽标一起删了，
+    // 换成箭头的 `headArrowIn`；`landRing`（重置落点脉冲）与位置无关，留着。
+    expect(css).toMatch(/@keyframes headArrowIn\s*\{/);
     expect(css).toMatch(/@keyframes landRing\s*\{/);
-    // 200ms / 170ms / 430ms×2 —— 原型里的三个数，改之前先看 head-reset-anim.html
-    expect(css, '位置条生长 200ms').toContain('barGrow 200ms');
-    expect(css, '徽标弹出 170ms').toContain('chipPop 170ms');
+    expect(css, '旧的竖条生长动画必须删干净').not.toMatch(/@keyframes barGrow\s*\{/);
+    expect(css, '旧的徽标弹出动画必须删干净').not.toMatch(/@keyframes chipPop\s*\{/);
+    // 200ms / 430ms×2 —— 改之前先看 prototype/head-arrow.html 与 head-reset-anim.html
+    expect(css, '箭头滑入 200ms').toContain('headArrowIn 200ms');
     expect(css, '落点脉冲 430ms × 2').toContain('landRing 430ms ease-out 2');
   });
 
   it('`prefers-reduced-motion` 下全部跳过：全局「压成 0.01ms」那条规则仍在', () => {
     /*
-     * 不为这三条动画单独写 reduced-motion 块：文件末尾已经有一条全局规则把
+     * 不为这两条动画单独写 reduced-motion 块：文件末尾已经有一条全局规则把
      * animation / transition 的时长与延迟都压到 0（`both` 的填充让它停在终态）。
      * 这条用例守的是那条规则本身 —— 它一旦被删，本条会红。
      */
@@ -503,7 +499,8 @@ describe('落点动画的三条 keyframes（v0.3.17）', () => {
 
 /* ==========================================================================
    分支 chip 与「当前位置」的分工（v0.3.17）
-   —— 位置用实心（`.ref.cur`），身份用弱底（`.ref.head`）。两者曾经同色同形。
+   —— 位置曾经用实心（`.ref.cur`），身份用弱底（`.ref.head`）；两者曾经同色同形。
+   v1.2.8 起位置整个退出这一簇（改画在泳道列），`.ref.head` 只需守住「弱底」这一条。
    ========================================================================== */
 describe('当前分支 chip（.ref.head）降为弱底', () => {
   it('规则用 --accent-weak 底 + --text 字，不再用实心底与反白字', () => {
