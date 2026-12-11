@@ -104,12 +104,43 @@ describe('HistoryList · 五列与哈希列（D-03 / D-06）', () => {
       'h-hash',
     ]);
     expect(head?.querySelector('.h-desc')?.textContent).toContain('提交信息');
+    /* v1.2.9：这一格的头是一枚**图形**，不是文字 —— 仍然没有「泳道」两个字
+       （格子只有 66px，写两个字挤掉的是图形的位置）。图形本体见下一条用例。 */
     expect(head?.querySelector('.h-graph')?.textContent).toBe('');
     // 泳道列可拖（v0.1.5）：把手挂在泳道格右边界
     expect(head?.querySelector('.h-graph .col-res[data-col="graph"]')).not.toBeNull();
     expect(head?.querySelector('.h-hash')?.textContent).toContain('哈希');
     expect(head?.querySelector('.h-author')?.textContent).toContain('作者');
     expect(head?.querySelector('.h-time')?.textContent).toContain('时间');
+  });
+
+  it('泳道列的头是三杈各顶一颗包，梗落在 lane 0（x=9）上（v1.2.9）', async () => {
+    installMockGit({});
+    await openRepo();
+    const { container } = render(<HistoryList />);
+    const tree = container.querySelector('.hist-head .h-graph svg.tree');
+    expect(tree).not.toBeNull();
+    /* 读屏不吃这个图形：位置信息由行上的 `aria-current` 说（v1.2.8），
+       这一层只是给眼睛的「这里开始是泳道」。 */
+    expect(tree?.getAttribute('aria-hidden')).toBe('true');
+
+    // 梗 + 三杈 = 4 段 ink；三颗包 = 3 个 circle
+    expect(tree?.querySelectorAll('path.ink')).toHaveLength(4);
+    expect(tree?.querySelectorAll('circle.leaf')).toHaveLength(3);
+
+    /* 落点是硬约束：梗的起点必须是 (9,26) —— 往下穿过表头那条 1px 分隔线，接着就是
+       首行 lane 0 的线（`laneX(0) = 9`）。写成别的 x 就跟泳道错开，这一块会变成浮在
+       表头上的装饰，而「与泳道线接成一条」正是它存在的理由。 */
+    expect(tree?.querySelector('path.ink')?.getAttribute('d')).toMatch(/^M9,26 L9,/);
+
+    /* 三颗包要分到三处、且都在叉口（y=13.4）之上 —— 这一条守的是形状本身：
+       包要是挤在叉口，就又回到「一朵花球」那种读不出结构的画法了。 */
+    const knobs = [...(tree?.querySelectorAll('circle.leaf') ?? [])].map((dot) => ({
+      cx: Number(dot.getAttribute('cx')),
+      cy: Number(dot.getAttribute('cy')),
+    }));
+    expect(knobs.map((dot) => dot.cx).sort((a, b) => a - b)).toEqual([4.2, 9, 13.8]);
+    expect(knobs.every((dot) => dot.cy < 9.4)).toBe(true);
   });
 
   it('行内哈希是 7 位短 sha，且不再挂气泡（完整 sha 在右侧详情）', async () => {
@@ -719,14 +750,18 @@ describe('HistoryList · 泳道名条', () => {
 /*
  * 端头收口（2026-12-10，原型 prototype/lane-cap.html 选定的 E1）。
  *
- * 两端不对称是故意的：顶部只是「当前最新」（将来还会往上长）→ 渐隐；
+ * 两端不对称是故意的：顶部是「当前最新」（再往上是表头那棵小树的梗）→ 桩子；
  * 底部是根提交（永远不会再有父提交）→ 横杠。
+ *
+ * v1.2.9：桩子从「渐隐」改成**实线**。表头泳道列长了一棵三杈小树，梗垂到表头底边；
+ * 桩子再渐隐的话，「树梗 → 桩子」这一处就会有半截淡出的断口 —— 而这一版要修的
+ * 正是那个虚化。横杠那边一直没吃压淡，现在两端终于是同一套画法。
  */
 describe('HistoryList · 泳道端头', () => {
   const capStart = (row: Element | null): Element | null => row?.querySelector('.cap-start') ?? null;
   const capEnd = (row: Element | null): Element | null => row?.querySelector('.cap-end') ?? null;
 
-  it('首行画渐隐桩、末行（根提交）画横杠，中间行两样都没有', async () => {
+  it('首行画实线桩、末行（根提交）画横杠，中间行两样都没有', async () => {
     installMockGit({});
     await openRepo();
     const { container } = render(<HistoryList />);
@@ -736,6 +771,10 @@ describe('HistoryList · 泳道端头', () => {
     expect(capStart(rows[0] ?? null)).not.toBeNull();
     // 首行已推送 → 端头不吃压淡（跟着未推送压是另一档，见下一条）
     expect(capStart(rows[0] ?? null)?.getAttribute('class')).toBe('cap-start');
+    /* v1.2.9：桩子必须是**实线泳道色**。以前这里读的是 `url(#cap-<hash>)`（渐变），
+       现在整段 `<defs><linearGradient>` 都删了 —— 留着它，就还有一处会渐隐。 */
+    expect(capStart(rows[0] ?? null)?.getAttribute('stroke')).toBe('var(--lane-0)');
+    expect(rows[0]?.querySelector('linearGradient')).toBeNull();
     expect(capEnd(rows[0] ?? null)).toBeNull();
 
     expect(capStart(rows[1] ?? null)).toBeNull();
@@ -747,7 +786,7 @@ describe('HistoryList · 泳道端头', () => {
     expect(capStart(rows[2] ?? null)).toBeNull();
   });
 
-  it('端头跟「未推送」共用压淡档：首行未推送时渐隐桩带 un', async () => {
+  it('端头跟「未推送」共用压淡档：首行未推送时实线桩带 un', async () => {
     installMockGit({});
     await openRepo();
     const log = useAppStore.getState().log.map((item, index) =>

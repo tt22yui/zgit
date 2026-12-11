@@ -63,3 +63,32 @@ describe('历史表头 · 文字与列手柄之间的 6px', () => {
     }
   });
 });
+
+/**
+ * 泳道列表头的小树（v1.2.9）。
+ *
+ * 这里三条都是「少一条就废」：
+ * 1. `bottom: -1px` —— 必须压过表头那 1px 的 `border-bottom`。停在 `bottom: 0` 的话，
+ *    梗的下端与首行桩子的上端之间会被分隔线切出一道横口；而「梗与泳道线接成一条」
+ *    正是这个图形存在的全部理由。
+ * 2. `pointer-events: none` —— 同一格里还挂着改列宽的 `.col-res` 热区（`right: -5px`），
+ *    svg 铺满整格就会把热区盖住。拖不动泳道列，比多一个图形严重得多。
+ * 3. `overflow: visible` —— 梗的 1.5px 描边有一半落在 viewBox 之外。
+ */
+describe('历史表头 · 泳道列的小树', () => {
+  it('图形压在表头底边那道 1px 分隔线之上', () => {
+    const body = lastRuleBody('.hist-head .h-graph .tree');
+    expect(body, '缺少 `.hist-head .h-graph .tree` 规则').not.toBeNull();
+    expect(body).toMatch(/bottom:\s*-1px/);
+    expect(body).toMatch(/overflow:\s*visible/);
+  });
+
+  it('不吃鼠标：不挡住 `.col-res` 改列宽的热区', () => {
+    expect(lastRuleBody('.hist-head .h-graph .tree')).toMatch(/pointer-events:\s*none/);
+  });
+
+  it('梗/杈走 stroke、三颗包走 fill —— 都取泳道色，接缝处不换色', () => {
+    expect(lastRuleBody('.hist-head .h-graph .tree .ink')).toMatch(/stroke:\s*var\(--lane-0\)/);
+    expect(lastRuleBody('.hist-head .h-graph .tree .leaf')).toMatch(/fill:\s*var\(--lane-0\)/);
+  });
+});

@@ -101,3 +101,32 @@ describe('历史行底色', () => {
     }
   });
 });
+
+/**
+ * 历史行 / 悬停的圆角（v1.2.9，原型 `prototype/hist-head-select.html` 选的 R6）。
+ *
+ * 做法是「行上写半径 + 每个格各自 `border-radius: inherit`」，**不是**给行套一层
+ * `overflow: hidden`。后者会连带裁掉两样东西：
+ *   - 泳道格里「当前位置」那枚箭头（负 x，落在行的左内边距里）；
+ *   - 伸进描述列的合并曲线。
+ * 三个格铺的都是不透明的 `--row-bg`，不跟着圆的话四角会各盖出一个小方块，
+ * 行上的圆角等于白写 —— 所以「行」与「格」必须绑在一起改。
+ */
+describe('历史行圆角', () => {
+  it('行上写 6px', () => {
+    expect(bodiesOf('.hist-row').join('\n')).toMatch(/border-radius:\s*6px\s*;/);
+  });
+
+  it('五个格一律 `border-radius: inherit`（少一个就多一个方角）', () => {
+    for (const cell of ['.g', '.m', '.time', '.author', '.hash']) {
+      expect(
+        bodiesOf(`.hist-row > ${cell}`).join('\n'),
+        `.hist-row > ${cell} 没跟上行上的圆角`,
+      ).toMatch(/border-radius:\s*inherit\s*;/);
+    }
+  });
+
+  it('不许用 `overflow: hidden` 换圆角（会裁掉负 x 的箭头与穿列的曲线）', () => {
+    expect(bodiesOf('.hist-row').join('\n')).not.toMatch(/(?:^|[\s;])overflow\s*:/);
+  });
+});

@@ -4858,6 +4858,38 @@ body.diff-win .diff-win-bar {
   background: var(--bg);
 }
 .hist-head .h-graph { grid-column: 1; }
+/* ---------- 3.0b 泳道列的头：三杈各顶一颗包（v1.2.9） ----------
+   图形在 `HistoryList.tsx` 的 `LaneTreeHead()` 里，这里只管落点与配色。
+
+   - `left: 0` + 梗画在 `x = 9`：`laneX(0) = 9`，所以梗与首行 lane 0 的线是同一条竖线。
+     这一条不能改成「居中」—— 泳道宽 `--graph-w` 可以被拖动，居中就跟线错开了。
+   - `bottom: -1px`：**必须压过表头那 1px 的 `border-bottom`**。停在 `bottom: 0` 的话，
+     梗的下端与首行桩子的上端之间会被这条分隔线切出一道横口，「接成一条线」就废了。
+     代价是滚动到「某行 lane 0 没有线」时，梗会多出 1px 探到行里 —— 1.5×1px，
+     被那行的底色吃掉，肉眼不可见。
+   - `overflow: visible`：梗的 1.5px 描边有一半在 viewBox 之外。
+   - `pointer-events: none`：这一格里还挂着改列宽的 `.col-res` 热区（`right: -5px`），
+     svg 铺满整格会把热区挡住 —— 拖不动泳道列比多一个图形严重得多。
+   - 配色取 `--lane-0`：梗和首行 lane 0 的线是**同一条线**，同色才接得住。
+     试过 `--text-3`（表头文字那个灰），接缝处会露一次「灰 → 蓝」的换色，
+     在 2.1× 下看得见 —— 那就不叫融合了。 */
+.hist-head .h-graph .tree {
+  position: absolute;
+  left: 0;
+  bottom: -1px;
+  overflow: visible;
+  pointer-events: none;
+}
+.hist-head .h-graph .tree .ink {
+  fill: none;
+  stroke: var(--lane-0);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+.hist-head .h-graph .tree .leaf {
+  fill: var(--lane-0);
+  stroke: none;
+}
 /* 覆盖一期 `.h-desc { grid-column: 1 / span 2 }`：泳道格已经单独存在 */
 .hist-head .h-desc { grid-column: 2; padding-left: 0; }
 /* 表头与行体同向：三列一律左对齐。`.hist-head > div` 是 flex，文本是匿名 flex item，
@@ -8272,8 +8304,14 @@ select:focus-visible,
      表现是「整行没有选中底色 / 悬停没反应，只剩左边那根 2px 竖线」（v0.3.7 修过）。 */
   background: var(--row-bg);
   isolation: isolate;
+  /* v1.2.9：选中 / 悬停的底色改成圆角条（原型 `hist-head-select.html` R6）。
+     ⚠️ 不要用 `overflow: hidden` 去「包一层」圆角 —— 那会同时裁掉泳道格里
+     负 x 的「当前位置」箭头（它落在行的左内边距里）和伸进描述列的曲线。
+     这里的做法是：行上写半径，五个格各自 `border-radius: inherit`，
+     都画自己的圆角矩形，谁都不裁谁，也不动布局。 */
+  border-radius: 6px;
 }
-.hist-row > .g { z-index: 0; }
+.hist-row > .g { z-index: 0; border-radius: inherit; }
 /* `align-self: stretch` 不能省：行是 `align-items: center`，不拉伸的话文字格只有
    一行高（约 17px），上下会留缝，泳道从缝里漏出来，看起来像切到了字。 */
 .hist-row > .m,
@@ -8286,6 +8324,10 @@ select:focus-visible,
   display: flex;
   align-items: center;
   background: inherit;
+  /* 跟上行上那 6px。这几个格铺的是 `--row-bg`（不透明），不跟着圆的话
+     四角会各盖出一个小方块，行的圆角等于白写。`.g` 现在没有底色，
+     一并留着 —— 将来谁给它加底色，不用再想起这一条。 */
+  border-radius: inherit;
 }
 /* 三列同为左对齐（`justify-content` 默认 flex-start）：这一格里**不能**再给 time
    单独写 `flex-end`，否则「三列统一样式」只剩字号和字体统一、位置还在各说各话。 */

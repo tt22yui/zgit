@@ -176,6 +176,39 @@ function headArrowPath(cy: number): string {
 }
 
 /**
+ * 泳道列的表头图形：**梗分三杈、每杈顶端顶一颗小包**（v1.2.9，原型
+ * `prototype/hist-head-select.html` 方案 C3）。
+ *
+ * 为什么是「三杈 + 三颗包」而不是一棵树/一朵花球：
+ *   - 这一列的头要说明的是「下面是泳道」，三杈正是泳道线分叉的形状；
+ *   - 试过整片云朵状的花球（几个圆叠 + 连拱轮廓），26px 高里重叠后边缘只剩一层
+ *     平滑弧，1× 看就是一团棉花；拆成「杈 + 包」之后结构读得出来。
+ *
+ * 尺寸与落点是硬约束：
+ *   - 梗落在 `x = 9`（= `laneX(0)`），和首行 lane 0 的线**同一条竖线**；图形本身只
+ *     占 `x 1.9 ~ 16.1`，不会撞到 lane 1（x=22）。
+ *   - `bottom: -1px`（见 styles.css）让梗压过表头那 1px 的 `border-bottom`，否则
+ *     「梗 → 首行桩子」之间会被那条分隔线切出一道断口。
+ *   - 三颗包的圆心要**略过**杈尖：包把线头盖住，不然中间会露出一小截 `stroke` 的断头。
+ *   - `pointer-events: none`：这一格里还挂着改列宽的 `.col-res` 热区，别挡它。
+ */
+function LaneTreeHead() {
+  return (
+    <svg className="tree" width={66} height={26} viewBox="0 0 66 26" aria-hidden="true">
+      {/* 梗（到叉口）→ 三杈。左杈/右杈用二次贝塞尔，直着画会像一把叉子 */}
+      <path className="ink" d="M9,26 L9,13.4" />
+      <path className="ink" d="M9,13.4 Q7.4,10.8 4.8,9.4" />
+      <path className="ink" d="M9,13.4 L9,9.0" />
+      <path className="ink" d="M9,13.4 Q10.6,10.8 13.2,9.4" />
+      {/* 三颗包：中间那颗稍大、稍高 */}
+      <circle className="leaf" cx="9" cy="7.4" r="2.9" />
+      <circle className="leaf" cx="4.2" cy="8.6" r="2.7" />
+      <circle className="leaf" cx="13.8" cy="8.6" r="2.7" />
+    </svg>
+  );
+}
+
+/**
  * 单行：泳道 SVG + 描述（ref chips + 提交信息）+ 时间 + 作者 + 哈希。
  *
  * **导出只为用例**（`memo` 的浅比较是这一块的核心风险，必须能直接渲染一行来钉住）。
@@ -349,73 +382,51 @@ export const HistoryRow = memo(function HistoryRow({
           {/*
             端头收口（2026-12-10）：整份历史的最顶 / 最底那一行不再是硬切。
 
-            - 首行 → 一段从行顶淡入的桩子（`start`）。线「从无到有」是起点的通用画法，
-              也恰好说了真话：顶部只是当前最新，将来还会往上长，不是尽头。
+            - 首行 → 一段从行顶下来的桩子（`start`）。
             - 根提交 → 一条横杠当地基（`end`）。那才是真的到头了（永远不会再有父提交）。
 
-            渐隐的**浓度由 CSS 控**（`.hist-row.is-unpushed .cap-start` → `--lane-un-op`），
-            与「线」同一套语言；横杠不吃压淡 —— 它是符号，不是历史线，压到 0.3 就等于没画。
+            v1.2.9：首行那根桩子**不再渐隐**。表头泳道列里长了一棵三杈小树
+            （见下方表头 JSX 的 `.h-graph`），树梗落在 `laneX(0)` 上、从表头底边
+            垂下来；桩子必须是实线才能与它接成一条 —— 留着 0→0.5→1 的渐变，
+            「树梗 → 桩子」这一处就会露出半截淡出的断口，正是这次要修的东西。
+
+            顶端那个平头看不见：它被表头的 1px 分隔线压住，再往上是树梗。
+
+            压淡仍由 CSS 控（`.cap-start.un` / `.cap-start.orphaned`），那是整条线的
+            状态，与「有没有渐变」无关；横杠照旧不吃压淡 —— 它是符号，不是历史线。
           */}
-          {geometry.cap === null ? null : geometry.cap.kind === 'start' ? (
+          {geometry.cap === null ? null : (
             <>
-              {/*
-                渐变必须 `userSpaceOnUse`：垂直线的 bounding box 宽度是 0，用
-                `objectBoundingBox`（默认）会被规范判成退化图形，**整条线不渲染** ——
-                表现是「代码看着对，屏幕上什么都没有」，排查很久。
-              */}
-              <defs>
-                <linearGradient
-                  id={`cap-${commit.hash}`}
-                  gradientUnits="userSpaceOnUse"
-                  x1="0"
-                  y1={geometry.cap.y1}
-                  x2="0"
-                  y2={geometry.cap.y2}
-                >
-                  <stop offset="0" stopColor={geometry.cap.color} stopOpacity="0" />
-                  <stop offset="0.5" stopColor={geometry.cap.color} stopOpacity="0.5" />
-                  <stop offset="1" stopColor={geometry.cap.color} stopOpacity="1" />
-                </linearGradient>
-              </defs>
               <line
-                /* 与上面的线同一套压淡语言：未推送 → `.un`（3 成）、丢弃 → `.orphaned`（1.6 成）。
-                   首行常常是「刚提交还没推」，端头跟着压淡才对得上；这也是这一版偏柔的原因。 */
                 className={
-                  orphaned ? 'cap-start orphaned' : unpushed ? 'cap-start un' : 'cap-start'
+                  geometry.cap.kind === 'end'
+                    ? 'cap-end'
+                    : orphaned
+                      ? 'cap-start orphaned'
+                      : unpushed
+                        ? 'cap-start un'
+                        : 'cap-start'
                 }
                 x1={geometry.cap.x}
                 y1={geometry.cap.y1}
                 x2={geometry.cap.x}
                 y2={geometry.cap.y2}
-                stroke={`url(#cap-${commit.hash})`}
-                strokeWidth={1.5}
-                strokeLinecap="round"
-              />
-            </>
-          ) : (
-            <>
-              {/* 横杠不吃压淡：它是符号，不是历史线（见 lib/graph.ts 的端头说明）。
-                  挂 `cap-end` 只为让断言能把端头与泳道线区分开。 */}
-              <line
-                className="cap-end"
-                x1={geometry.cap.x}
-                y1={geometry.cap.y1}
-                x2={geometry.cap.x}
-                y2={geometry.cap.y2}
                 stroke={geometry.cap.color}
                 strokeWidth={1.5}
                 strokeLinecap="round"
               />
-              <line
-                className="cap-end"
-                x1={geometry.cap.x - geometry.cap.half}
-                y1={geometry.cap.y2}
-                x2={geometry.cap.x + geometry.cap.half}
-                y2={geometry.cap.y2}
-                stroke={geometry.cap.color}
-                strokeWidth={2}
-                strokeLinecap="round"
-              />
+              {geometry.cap.kind === 'end' ? (
+                <line
+                  className="cap-end"
+                  x1={geometry.cap.x - geometry.cap.half}
+                  y1={geometry.cap.y2}
+                  x2={geometry.cap.x + geometry.cap.half}
+                  y2={geometry.cap.y2}
+                  stroke={geometry.cap.color}
+                  strokeWidth={2}
+                  strokeLinecap="round"
+                />
+              ) : null}
             </>
           )}
           {/*
@@ -1175,6 +1186,8 @@ export function HistoryList(): ReactElement {
       <div className="hist-scroll" ref={bindScroll} onScroll={onScroll}>
         <div className="hist-head" ref={headRef}>
           <div className="h-graph">
+            {/* 泳道列的头：三杈各顶一颗包，梗与首行 lane 0 的线是一条线（v1.2.9） */}
+            <LaneTreeHead />
             <span
               className={`col-res ${resize.dragging === 'graph' ? 'is-drag' : ''}`}
               data-col="graph"
