@@ -127,6 +127,14 @@ interface TipState {
 
 /** 悬停多久之后弹出。原生 `title` 是 ~1000ms，太快会跟着鼠标乱闪，这里取一半。 */
 const DELAY = 480;
+/**
+ * 手势期间的整体压制（v1.2.8）。
+ *
+ * 拖标签换位时指针会一路划过别的标签，每张都派 `mouseover` → 480ms 后跳出气泡，
+ * 而用户此刻正盯着落点。手势结束后由调用方复位（`RepoTabs` 的 `finish()`），
+ * 所以这里只存一个布尔，不做引用计数 —— 同时只会有一个拖动在跑。
+ */
+let suppressed = false;
 /** 气泡距离触发元素（上方弹出时）的间距，也是贴窗口边的最小留白。 */
 const GAP = 8;
 /** 气泡挂着期间校验锚点是否还在的间隔（`isConnected` 一次读取，代价可忽略）。 */
@@ -211,6 +219,19 @@ export function hideTip(): void {
   }
   if (current !== null) {
     emit(null);
+  }
+}
+
+/**
+ * 手势期间压制气泡：`true` 起、`false` 落（v1.2.8）。
+ *
+ * 目前唯一的调用方是标签条拖动 —— 指针一路划过别的标签时不该弹气泡。
+ * 起的时候顺手把已经挂着的收掉，不然「刚起拖、气泡还在原地」比不压更怪。
+ */
+export function suppressTip(on: boolean): void {
+  suppressed = on;
+  if (on) {
+    hideTip();
   }
 }
 
@@ -312,6 +333,10 @@ function handlers(label: TipLabel, options?: TipOptions): Omit<TipProps, 'aria-l
    * 上一个元素的文案挂在新元素旁边，比不弹更糊涂。
    */
   const open = (el: HTMLElement, from: 'pointer' | 'focus'): void => {
+    if (suppressed) {
+      hideTip();
+      return;
+    }
     if (options?.when !== undefined && !options.when(el)) {
       hideTip();
       return;

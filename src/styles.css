@@ -6376,23 +6376,38 @@ body.is-col-resizing { cursor: col-resize; user-select: none; }
   flex: 0 1 auto;
 }
 
-/* ---------- 拖动排序（v0.3.7） ----------
+/* ---------- 拖动排序（v0.3.7，交互层 v1.2.8 重写） ----------
    规则一句话：**同区才能拖**。固定区走 `pin`（另一条数据），未分组 / 分组之间跨过去
    等于改归属 —— 那是右键菜单的事，不该被一次手滑覆盖。所以这里只处理「同区内部换位置」。
 
-   落点用「锚点 + before/after」表达（`is-drop-*` 加在**参照那张标签**上），
-   不用绝对定位的线：锚点只在跨过中线时变一次，插入位不会随像素抖动。 */
+   拖动过程中的三件东西各司其职，DOM 与布局都不参与：
+   - 浮层 `.rt-ghost`：跟着指针走的那张标签（z 200）；
+   - 浮标 `.rt-seam`：第 2 段落点提示（z 210，永远盖在浮层上面）；
+   - 原标签 `.is-dragging`：只降内容透明度，表示「它原本在这儿」。
+
+   v1.2.8 之前落点是靠给标签加 `is-drop-*` 撑开间距画的，两个问题：
+   一是撑间距等于改布局，被拖的那张会从指针底下被挤走；二是那两条 2px 线正好在
+   浮层的边缘上，越接近落点越被盖住 —— 用户的原话是「经常看不清我拖动到了哪里」。
+   现在落点交给浮标层，标签条在拖动全程一个像素都不动。 */
 .rt-scroll.is-dragging { cursor: grabbing; }
 .rt-scroll.is-drag-blocked { cursor: not-allowed; }
 /* 跨区时整条降一档：让「现在放不下」这件事在指针之外也有个交代 */
 .rt-scroll.is-drag-blocked .rt { opacity: 0.72; }
+/*
+ * 整窗抓取光标：拖到内容区 / 侧栏上方时也得还是「抓着东西」。
+ * `.rt` 自带 `cursor: pointer`，不显式盖回来就会在标签上变回小手。
+ * 被拒的那一格仍要 `not-allowed`（更具体的规则在后面赢）。
+ */
+body.is-tab-dragging,
+body.is-tab-dragging .rt { cursor: grabbing; }
+body.is-tab-dragging .rt-scroll.is-drag-blocked .rt { cursor: not-allowed; }
 
 /*
  * 跟手的浮层（拖动中 cloneNode 出来那一张）。
  *
- * 为什么不直接用原标签加 transform：原标签在 `.rt-scroll` 里，横向滚动 + flex 让位
- * 都会把它拽回去；而拖到别的区上方时它还会被裁。浮层挂到 `body`、`position: fixed`，
- * 每帧只写 `transform`，不参与任何布局。
+ * 为什么不直接用原标签加 transform：原标签在 `.rt-scroll` 里，横向滚动会把它拽回去；
+ * 拖到别的区上方时它还会被裁。浮层挂到 `body`、`position: fixed`，每帧只写 `transform`，
+ * 不参与任何布局。
  *
  * 底色必须不透明：原标签（未选中、未分组）的 `background` 是 transparent，
  * 直接克隆过来是一张「透字的纸」，压在别的标签上会糊成一团。
@@ -6408,8 +6423,44 @@ body.is-col-resizing { cursor: col-resize; user-select: none; }
   border-color: var(--accent);
   color: var(--text);
   box-shadow: 0 10px 26px rgba(0, 0, 0, 0.5), 0 2px 8px rgba(0, 0, 0, 0.35);
-  /* 抓起来的那个立刻「浮」一点：不加缩放，靠抬升的阴影就够 */
+  /*
+   * 抓起来的那个「浮」一点：用 `scale` 独立属性做一次 2% 的抬升，而不是写进
+   * `transform` —— 每帧都要覆盖 `transform`（跟手），放进去会把动画一起碾掉。
+   * 个体属性（`scale`）与 `transform` 是叠加关系，互不干扰。
+   */
+  scale: 1.02;
+  animation: rt-ghost-lift var(--dur) var(--ease-out);
   will-change: transform;
+}
+@keyframes rt-ghost-lift {
+  from { scale: 1; opacity: 0.6; }
+  to { scale: 1.02; opacity: 1; }
+}
+
+/*
+ * 落点浮标。
+ *
+ * 3px 宽（比原来的 2px 线更「实」）、比标签条上下各探出 3px —— 它不在任何标签的盒子里，
+ * 所以既不会被 `.rt` 的 `overflow: hidden` 裁，也不会被浮层压住（z 210 > 200）。
+ *
+ * 颜色用 `--text` 而不是 `--accent`：分组色 `--tag-g0` 本身就是 #4c8dff，蓝压蓝会消失。
+ * 外面再套一圈 `--bg` 描边 + 一点 accent 光晕：压在任何组色、任何主题上都咬得住。
+ */
+.rt-seam {
+  position: fixed;
+  left: 0;
+  top: 0;
+  width: 3px;
+  border-radius: 99px;
+  background: var(--text);
+  box-shadow: 0 0 0 1px var(--bg);
+  box-shadow: 0 0 0 1px var(--bg), 0 0 10px color-mix(in srgb, var(--accent) 55%, transparent);
+  pointer-events: none;
+  /* 215：压过浮层（200），也刻意避开 `.onboard-layer` 的 210（同层只能靠 DOM 顺序分胜负） */
+  z-index: 215;
+  will-change: transform, opacity;
+  /* 落点消失（拖到别的区上）时淡出，不要「啪」地不见 */
+  transition: opacity var(--dur-fast) var(--ease);
 }
 
 /*
@@ -6419,44 +6470,11 @@ body.is-col-resizing { cursor: col-resize; user-select: none; }
  */
 .rt.is-dragging > * { opacity: 0.55; }
 
-/*
- * 插入线：2px，比标签矮 4px（上下各让 2px），像「插在缝里」而不是把标签劈开。
- * 用 `--text` 而不是 `--accent`：分组色 `--tag-g0` 本身就是 #4c8dff，蓝线压蓝底会消失。
- *
- * `.rt` 平时是 `overflow: hidden`（裁 `.rt-veil` 的滑过色块），
- * 而这条线画在标签**外面**，所以落点那两张要临时放开裁切。
- */
-.rt.is-drop-after,
-.rt.is-drop-before { overflow: visible; }
-.rt.is-drop-after::after,
-.rt.is-drop-before::before {
-  content: "";
-  position: absolute;
-  top: 2px;
-  bottom: 2px;
-  width: 2px;
-  border-radius: 1px;
-  background: var(--text);
-  pointer-events: none;
+@media (prefers-reduced-motion: reduce) {
+  .rt-ghost { animation: none; }
+  .rt-seam { transition: none; }
 }
-/* 未分组：空隙 10px → 撑到 14px，线落在正中（右边缘外 7px） */
-.rt.is-drop-after { margin-right: 14px !important; }
-.rt.is-drop-after::after { right: -8px; }
-.rt.is-drop-before { margin-left: 14px !important; }
-.rt.is-drop-before::before { left: -8px; }
 
-/*
- * 分组连块：组内 0 间距，撑 4px 就够 —— 再宽会把「同组」读成「两组」。
- * 这 4px 是连块唯一的破例，松手立刻合上。
- */
-.rt-grp .rt.is-drop-after { margin-right: 4px !important; }
-.rt-grp .rt.is-drop-after::after { right: -3px; }
-.rt-grp .rt.is-drop-before { margin-left: 4px !important; }
-.rt-grp .rt.is-drop-before::before { left: -3px; }
-/*
- * 组首插入：那张标签仍是 `:first-child`，圆角规则不受影响；
- * 撑开的 4px 落在组容器内侧，组的左边界不动 —— 视觉上就是「组从缝这里开始」。
- */
 .rt-x {
   width: 16px;
   height: 16px;

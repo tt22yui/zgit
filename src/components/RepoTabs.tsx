@@ -15,6 +15,10 @@
  * - `×` 必须走 `showsCloseButton()`（v0.3.18 起 = 「非固定即渲染」，它是唯一的关闭入口）；
  * - 载入中额外铺一层 `.rt-veil`（整块填充 + 前沿亮线，v0.3.3 起替代原来的 9px 转圈）。
  *   它是**背景层**：`pointer-events: none`，所有手势仍打在 `.rt` 自身上。
+ *
+ * 拖动排序（v1.2.8 重写）：浮层、落点浮标（`.rt-seam`）都是**挂在 body 上的独立层**，
+ * 每帧只写 `transform`；标签条自身的 DOM 与布局在拖动过程中一动不动。三条约束的
+ * 缘由写在下面「拖动排序」一节的顶部，改这里之前先读那六行。
  */
 import {
   useEffect,
@@ -41,7 +45,7 @@ import { sameRepo, useAppStore } from '../store';
 import { IconClose, IconPin, IconPlus } from './Icons';
 import { RepoMenu } from './RepoMenu';
 import { TabContextMenu } from './TabContextMenu';
-import { tip, tipIcon } from './Tooltip';
+import { tip, tipIcon, suppressTip } from './Tooltip';
 
 /**
  * 拖动排序的落点：插到 `anchor` 的哪一侧。
@@ -54,12 +58,35 @@ interface DropTarget {
   where: 'before' | 'after';
 }
 
+/** 一帧的落点计算结果。全部来自「读」——不含任何写操作，见 `beginDrag` 里的 `probe()`。 */
+interface Probe {
+  /** 落点；`null` = 这帧没有可放的位置（压在别的区上 / 没有同区标签） */
+  target: DropTarget | null;
+  /** 浮标该画在哪条竖线上（视口 x 坐标）；`null` = 不画 */
+  seamX: number | null;
+  /** 指针压在对面的区上（要显式拒绝） */
+  blocked: boolean;
+  /** 这一帧该横向滚多少（px/帧），`0` = 不在边缘或已到头 */
+  scrollDx: number;
+}
+
 /** 启拖阈值。小于它仍按点击处理 —— 否则轻点切换标签会失灵。 */
 const DRAG_THRESHOLD = 4;
 
-/** 指针离滚动区边缘多近开始自动滚、每次滚多少（简化版：跟着 pointermove 走）。 */
-const AUTOSCROLL_ZONE = 24;
-const AUTOSCROLL_STEP = 8;
+/**
+ * 边缘自动滚。
+ *
+ * 原来的实现把「滚多少」挂在 `pointermove` 上：指针停住就停滚，想滚到最右边得一直
+ * 抖鼠标。现在改成 rAF 每帧滚一次，速度按「贴边有多深」在 `MIN`~`MAX` 之间插值 ——
+ * 蹭到边缘是慢移，压到底是一屏一屏地赶，和浏览器里拖标签的手感一致。
+ */
+const AUTOSCROLL_ZONE = 32;
+const AUTOSCROLL_MIN = 2;
+const AUTOSCROLL_MAX = 12;
+
+/** 落点浮标：3px 宽，比标签条上下各探出 3px（像一枚插进缝里的书签）。 */
+const SEAM_W = 3;
+const SEAM_OVERHANG = 3;
 
 /** 右键菜单的挂载状态（位置 + 命中的标签）。 */
 interface CtxState {
@@ -154,24 +181,34 @@ export function RepoTabs(): ReactElement {
     }
   }, [activeTab]);
 
-  /**
-   * 竖向滚轮映射成横向滚动。
-   *
-   * Windows 鼠标只有竖轮（横滚要按 Shift），而标签条本身没有纵向可滚的内容 ——
-   * 不映射的话，溢出之后滑轮完全没反应。触控板双指横滑自带 `deltaX`，直接放行。
-   */
   /* ------------------------------ 拖动排序 ------------------------------ */
+  /*
+   * 交互层在 v1.2.8 整体重写，三条约束缺一条就会退化回「拖起来发滞 / 看不清拖到哪」：
+   *
+   * 1. **一帧只算一次**：`pointermove` 只把最新坐标塞进闭包里的 `pending`，真正的
+   *    计算在 `requestAnimationFrame` 里做。高轮询鼠标一秒能派 1000 个 `pointermove`，
+   *    按事件算落点等于一秒重排一千次 —— 事件再多，屏幕也只有 60 帧。
+   * 2. **先读后写**：一帧里先量完所有标签的矩形（纯读），再写浮层的 `transform`。
+   *    反过来的话，每次 `getBoundingClientRect()` 都要为「上一行刚写进去的 transform」
+   *    做一次同步样式计算 + 布局，一秒几百次强制重排 —— 这才是「不跟手」的机械原因，
+   *    不是 DOM 查询太慢。
+   * 3. **落点是一枚不参与布局的浮标**（`.rt-seam`），不再靠撑开间距表达：
+   *    撑间距会让整条标签条重排、被拖的标签从指针底下溜走；浮标 `position: fixed` +
+   *    只写 `transform`，既不动任何标签的位置，又因为 `z-index: 215 >` 浮层的 `200`
+   *    而**永远画在被拖的浮层上面**。这一条正是「看不清拖到哪」的解法 ——
+   *    原来那两条 2px 插入线画在两张标签之间的缝里，而浮层的边缘恰好压在那条缝上，
+   *    越接近落点越看不见。
+   */
 
   const moveTab = useAppStore((state) => state.moveTab);
   /**
-   * 正在拖的标签 + 当前落点。
+   * 正在拖的标签。
    *
-   * 只放渲染要用的字段：`zone` / 起点坐标留在闭包里，不进 state ——
-   * 每帧写一次 state 会把整条标签条重渲染，而拖动只关心「落点变没变」。
+   * 只留渲染真正要用的两个字段：`path` 决定哪张标签降透明，`blocked` 决定整条容器
+   * 换 `not-allowed` 光标。**落点不进 state** —— 浮标与浮层都是每帧直接写 DOM，
+   * 走 state 等于每跨过一条中线就重渲染一次整条标签条。
    */
-  const [drag, setDrag] = useState<{ path: string; target: DropTarget | null; blocked: boolean } | null>(
-    null,
-  );
+  const [drag, setDrag] = useState<{ path: string; blocked: boolean } | null>(null);
   /**
    * 松手后紧跟着的那次 click 要吞掉，否则会被当成「切到这张标签」。
    *
@@ -183,84 +220,20 @@ export function RepoTabs(): ReactElement {
   const swallowClickAtRef = useRef(0);
   /** 超过这个窗口的 click 不再是「拖动的副产品」。 */
   const SWALLOW_CLICK_MS = 250;
-  /** 最新落点（松手时读它，避免闭包读旧值） */
-  const targetRef = useRef<DropTarget | null>(null);
   /**
-   * 上一次**真正渲染出来**的拖动状态。
+   * 收掉当前拖动的句柄。
    *
-   * 用它挡掉「指针动了但落点没变」的那些 setState —— 不挡的话每次 pointermove 都会
-   * 让整条标签条重渲染（10 张标签 × renderTab 全跑一遍），60fps 下直接吃掉一帧的预算，
-   * 表现出来就是「拖起来发滞、不跟手」。
+   * 拖到一半标签条被卸载（切仓库 / 进冲突视图）时，`pointermove` 还挂在 window 上、
+   * `body.is-tab-dragging` 与浮层也都还在：窗口会一直停在「抓着东西」的手感里。
+   * 同 `usePaneResize` 的清理。
    */
-  const dragViewRef = useRef<{ path: string; target: DropTarget | null; blocked: boolean } | null>(
-    null,
-  );
-
-  /**
-   * 按指针算落点。
-   *
-   * 只看**同区**的标签：`sameZone` 判不过就一律不接，并且把 `blocked` 置上 ——
-   * 「拖到别的组上什么都不发生」是最让人困惑的反馈，必须显式拒绝。
-   */
-  const updateTarget = (clientX: number, zone: TabZone, dragged: string): void => {
-    const scroll = scrollRef.current;
-    if (scroll === null) {
-      return;
-    }
-    const tiles = [...scroll.querySelectorAll<HTMLElement>('[data-tab]')].filter(
-      (el) => el.dataset.tab !== undefined && !sameRepo(el.dataset.tab, dragged),
-    );
-    const peers = tiles.filter((el) =>
-      sameZone(zoneOf(el.dataset.tab as string, tabMeta, groups), zone),
-    );
-
-    // 指针压在某张别的区的标签上 → 明确拒绝（不画线，指针带 not-allowed）
-    const overOther = tiles.some((el) => {
-      if (peers.includes(el)) {
-        return false;
-      }
-      const rect = el.getBoundingClientRect();
-      return clientX >= rect.left && clientX <= rect.right;
-    });
-
-    let next: DropTarget | null = null;
-    if (peers.length > 0) {
-      // 第一个「中线在指针右边」的标签，就是插入点；都不过就是整段末尾
-      const first = peers.find((el) => {
-        const rect = el.getBoundingClientRect();
-        return clientX < rect.left + rect.width / 2;
-      });
-      if (first !== undefined) {
-        next = { anchor: first.dataset.tab as string, where: 'before' };
-      } else {
-        const last = peers[peers.length - 1] as HTMLElement;
-        next = { anchor: last.dataset.tab as string, where: 'after' };
-      }
-    }
-
-    const resolved = overOther ? null : next;
-    targetRef.current = resolved;
-    const prev = dragViewRef.current;
-    if (
-      prev === null ||
-      prev.path !== dragged ||
-      prev.blocked !== overOther ||
-      prev.target?.anchor !== resolved?.anchor ||
-      prev.target?.where !== resolved?.where
-    ) {
-      const view = { path: dragged, target: resolved, blocked: overOther };
-      dragViewRef.current = view;
-      setDrag(view);
-    }
-
-    // 边缘自动滚：跟着指针走，不做 rAF 常驻循环（指针停住就不滚，够用且省电）
-    const box = scroll.getBoundingClientRect();
-    if (clientX < box.left + AUTOSCROLL_ZONE) {
-      scroll.scrollLeft -= AUTOSCROLL_STEP;
-    } else if (clientX > box.right - AUTOSCROLL_ZONE) {
-      scroll.scrollLeft += AUTOSCROLL_STEP;
-    }
-  };
+  const cleanupRef = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    return () => {
+      cleanupRef.current?.();
+      cleanupRef.current = null;
+    };
+  }, []);
 
   /**
    * 指针按下：先只记起点，位移超过阈值才真进入拖动。
@@ -276,64 +249,292 @@ export function RepoTabs(): ReactElement {
     if (zone.kind === 'fixed') {
       return;
     }
+    // 上一次拖动没收干净（理论上不会）时先收掉，避免两套监听同时活着
+    cleanupRef.current?.();
+
     const startX = event.clientX;
     const startY = event.clientY;
     const tile = event.currentTarget;
     const box = tile.getBoundingClientRect();
     /*
-     * 抓取点相对标签左上角的偏移。浮层按它定位，鼠标才不会「跳」到标签正中 ——
+     * 抓取点相对标签左上角的偏移。浮层按它定位，指针才不会「跳」到标签正中 ——
      * 把手放在哪儿，标签就还在哪儿，这是「跟手」的全部含义。
      */
     const grabX = event.clientX - box.left;
     const grabY = event.clientY - box.top;
+
     let ghost: HTMLElement | null = null;
+    let seam: HTMLElement | null = null;
+    /** 浮标顶边（视口坐标）：标签条本身不动，激活时量一次就够 */
+    let seamTop = 0;
     let active = false;
+    /** 最新指针坐标。`pointermove` 只写它，读它的是下一帧。 */
+    let pending: { x: number; y: number } | null = null;
+    /** 最近一帧的指针位置（指针停住时，自动滚仍要按它算） */
+    let lastX = startX;
+    let lastY = startY;
+    /** 最近一帧算出的落点（松手时提交它） */
+    let live: DropTarget | null = null;
+    /** 最近一帧的自动滚速度；`0` = 不在边缘，帧里可以整段跳过 */
+    let scrollDx = 0;
+    /** 最近一帧的「落点被拒」，只在翻转时才通知 React 换光标 */
+    let blockedNow = false;
+    /** 已排的帧句柄，`0` = 没排 */
+    let frame = 0;
+
+    /**
+     * 量一帧的落点。**只读**：不改样式、不改 state、不滚。
+     *
+     * 一趟扫完所有标签，每张只取一次矩形；同区收进 `boxes`，别区只判「指针压没压上」。
+     * 旧实现分两趟（`some` 判越区 + `find` 找插入点）把同一个矩形读了两遍，中间还夹着
+     * 一个 `peers.includes()` 的 O(n²) 查找。
+     */
+    const probe = (clientX: number): Probe => {
+      const scroll = scrollRef.current;
+      if (scroll === null) {
+        return { target: null, seamX: null, blocked: false, scrollDx: 0 };
+      }
+      const boxes: { path: string; left: number; right: number; prevRight: number | null }[] = [];
+      let blocked = false;
+      /** 前一张（**含被拖的那张**）的右缘：浮标要落在两张之间的缝正中 */
+      let prevRight: number | null = null;
+      for (const el of scroll.querySelectorAll<HTMLElement>('[data-tab]')) {
+        const other = el.dataset.tab;
+        if (other === undefined) {
+          continue;
+        }
+        const rect = el.getBoundingClientRect();
+        if (!sameRepo(other, path)) {
+          if (!sameZone(zoneOf(other, tabMeta, groups), zone)) {
+            // 指针压在某张别的区的标签上 → 明确拒绝（不画浮标，指针带 not-allowed）
+            if (clientX >= rect.left && clientX <= rect.right) {
+              blocked = true;
+            }
+            prevRight = rect.right;
+            continue;
+          }
+          boxes.push({ path: other, left: rect.left, right: rect.right, prevRight });
+        }
+        /*
+         * 被拖的那张也要过一遍这一行：它是 DOM 里真实存在的一张，浮标算「缝在哪」时
+         * 必须把它当左边那张（否则插到自己原位前后时，浮标会贴在邻标签的边线上）。
+         */
+        prevRight = rect.right;
+      }
+
+      /*
+       * 落点：「第一个中线在指针右边」的标签 → 插在它前面；都不过 → 插在末尾。
+       * 浮标落在这条缝的**正中**（用左右两张的真实边缘算），组内 0 间距也对得上；
+       * 左侧没有邻标签（它是整条的第一张）就贴它自己的左缘。
+       */
+      let target: DropTarget | null = null;
+      let seamX: number | null = null;
+      for (let i = 0; i < boxes.length; i += 1) {
+        const hit = boxes[i];
+        if (hit === undefined || clientX >= (hit.left + hit.right) / 2) {
+          continue;
+        }
+        target = { anchor: hit.path, where: 'before' };
+        seamX = hit.prevRight === null ? hit.left : (hit.prevRight + hit.left) / 2;
+        break;
+      }
+      if (target === null) {
+        const last = boxes[boxes.length - 1];
+        if (last !== undefined) {
+          target = { anchor: last.path, where: 'after' };
+          seamX = last.right;
+        }
+      }
+      if (blocked) {
+        // 压在对面的区上：不接，浮标一起收掉 —— 半截提示比没有提示更让人糊涂
+        target = null;
+        seamX = null;
+      }
+
+      /*
+       * 边缘自动滚的方向与速度。越贴边滚得越快；已经到头的方向返回 0，
+       * 免得空转（`scrollLeft` 到顶再减就是个无效写，还会让下一帧多一次布局）。
+       */
+      const strip = scroll.getBoundingClientRect();
+      let dx = 0;
+      if (clientX < strip.left + AUTOSCROLL_ZONE) {
+        if (scroll.scrollLeft > 0) {
+          const depth = Math.min((strip.left + AUTOSCROLL_ZONE - clientX) / AUTOSCROLL_ZONE, 1);
+          dx = -Math.round(AUTOSCROLL_MIN + (AUTOSCROLL_MAX - AUTOSCROLL_MIN) * depth);
+        }
+      } else if (
+        clientX > strip.right - AUTOSCROLL_ZONE &&
+        scroll.scrollLeft < scroll.scrollWidth - scroll.clientWidth - 1
+      ) {
+        const depth = Math.min((clientX - (strip.right - AUTOSCROLL_ZONE)) / AUTOSCROLL_ZONE, 1);
+        dx = Math.round(AUTOSCROLL_MIN + (AUTOSCROLL_MAX - AUTOSCROLL_MIN) * depth);
+      }
+      return { target, seamX, blocked, scrollDx: dx };
+    };
+
+    /** 挂浮层与浮标。**只在跨过阈值这一下建一次**，之后每帧只写 `transform`。 */
+    const activate = (x: number, y: number): void => {
+      active = true;
+      /*
+       * 跟手的浮层：cloneNode + `position: fixed`。
+       *
+       * 不走 React state —— 每帧 setState 会把整条标签条重渲染一遍，而这里要的只是
+       * 「一张图跟着手走」。原地那张 meanwhile 由 `.is-dragging` 变淡，表示「它原本在这儿」。
+       *
+       * 摘掉 `tabindex` / `role` 再挂：不然无障碍树里会多出一张不存在的「标签」。
+       */
+      ghost = tile.cloneNode(true) as HTMLElement;
+      ghost.classList.add('rt-ghost');
+      ghost.setAttribute('aria-hidden', 'true');
+      ghost.removeAttribute('tabindex');
+      ghost.removeAttribute('role');
+      ghost.style.width = `${box.width}px`;
+      ghost.style.height = `${box.height}px`;
+      ghost.style.transform = `translate3d(${x - grabX}px, ${y - grabY}px, 0)`;
+      document.body.appendChild(ghost);
+
+      const strip = scrollRef.current?.getBoundingClientRect();
+      if (strip !== undefined) {
+        seamTop = strip.top - SEAM_OVERHANG;
+        seam = document.createElement('div');
+        seam.className = 'rt-seam';
+        seam.setAttribute('aria-hidden', 'true');
+        seam.style.height = `${strip.height + SEAM_OVERHANG * 2}px`;
+        seam.style.opacity = '0';
+        document.body.appendChild(seam);
+      }
+
+      // 整窗换成抓取光标：拖到内容区上也得还是「抓着东西」
+      document.body.classList.add('is-tab-dragging');
+      // 拖动中指针会划过一串标签，每个 `mouseover` 都在排一颗 480ms 后的气泡 —— 全压掉
+      suppressTip(true);
+      setDrag({ path, blocked: false });
+    };
+
+    /**
+     * 一帧的全部工作，顺序是「先读，再写」。
+     *
+     * `probe()` 必须跑在任何一次样式写之前：否则写进浮层的 `transform` 会让下一次
+     * 量矩形变成一次强制布局，一秒钟几百次。
+     */
+    const tick = (): void => {
+      frame = 0;
+      if (!active) {
+        return;
+      }
+      const point = pending;
+      pending = null;
+      /*
+       * 指针没动、也不在边缘：这一帧什么都不用做。
+       * 循环不退出 —— 指针压在边缘上按住不动，也要一直滚。
+       */
+      if (point === null && scrollDx === 0) {
+        frame = window.requestAnimationFrame(tick);
+        return;
+      }
+      if (point !== null) {
+        lastX = point.x;
+        lastY = point.y;
+      }
+
+      // —— 读 ——
+      const result = probe(lastX);
+      scrollDx = result.scrollDx;
+      live = result.target;
+
+      // —— 写（都不引发布局，只动合成层）——
+      if (ghost !== null && point !== null) {
+        ghost.style.transform = `translate3d(${lastX - grabX}px, ${lastY - grabY}px, 0)`;
+      }
+      if (seam !== null) {
+        if (result.seamX === null) {
+          seam.style.opacity = '0';
+        } else {
+          seam.style.opacity = '1';
+          seam.style.transform = `translate3d(${result.seamX - SEAM_W / 2}px, ${seamTop}px, 0)`;
+        }
+      }
+      // 自动滚放在所有测量之后：它会让布局变脏，而这一帧已经没有别的「读」了
+      if (result.scrollDx !== 0) {
+        const scroll = scrollRef.current;
+        if (scroll !== null) {
+          scroll.scrollLeft += result.scrollDx;
+        }
+      }
+      // 只有「落点被拒」翻转时才通知 React —— 换的是光标，落点本身不进 state
+      if (result.blocked !== blockedNow) {
+        blockedNow = result.blocked;
+        setDrag({ path, blocked: blockedNow });
+      }
+
+      frame = window.requestAnimationFrame(tick);
+    };
 
     const onMove = (moveEvent: PointerEvent): void => {
       if (!active) {
         if (Math.hypot(moveEvent.clientX - startX, moveEvent.clientY - startY) < DRAG_THRESHOLD) {
           return;
         }
-        active = true;
-        /*
-         * 跟手的浮层：cloneNode + `position: fixed`，之后每帧只写 `transform`。
-         *
-         * 不走 React state —— 每帧 setState 会把整条标签条重渲染一遍，而这里
-         * 要的只是「一张图跟着手走」。原地那张 meanwhile 由 `.is-dragging` 变淡，
-         * 表示「它原本在这儿」。
-         */
-        ghost = tile.cloneNode(true) as HTMLElement;
-        ghost.classList.add('rt-ghost');
-        ghost.style.width = `${box.width}px`;
-        ghost.style.height = `${box.height}px`;
-        ghost.style.transform = `translate3d(${box.left}px, ${box.top}px, 0)`;
-        document.body.appendChild(ghost);
+        activate(moveEvent.clientX, moveEvent.clientY);
       }
-      if (ghost !== null) {
-        ghost.style.transform = `translate3d(${moveEvent.clientX - grabX}px, ${moveEvent.clientY - grabY}px, 0)`;
+      pending = { x: moveEvent.clientX, y: moveEvent.clientY };
+      // 只负责「叫醒下一帧」，坐标已经交出去了；连派的 1000 个事件只会排一次帧
+      if (frame === 0) {
+        frame = window.requestAnimationFrame(tick);
       }
-      updateTarget(moveEvent.clientX, zone, path);
     };
 
     const finish = (commit: boolean): void => {
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onCancel);
       window.removeEventListener('keydown', onKey);
+      window.removeEventListener('blur', onCancel);
+      if (frame !== 0) {
+        window.cancelAnimationFrame(frame);
+        frame = 0;
+      }
       ghost?.remove();
       ghost = null;
-      dragViewRef.current = null;
-      const target = targetRef.current;
-      targetRef.current = null;
-      setDrag(null);
-      if (!commit || !active || target === null) {
+      seam?.remove();
+      seam = null;
+      document.body.classList.remove('is-tab-dragging');
+      suppressTip(false);
+      cleanupRef.current = null;
+      /*
+       * 快速甩一下就松手时，最后一帧还没跑到（`pending` 里还压着坐标），
+       * 直接读 `live` 会拿到上一帧的落点、甚至空值 —— 补算一次再提交。
+       */
+      if (commit && pending !== null) {
+        live = probe(pending.x).target;
+      }
+
+      const target = live;
+      const moved = active;
+      live = null;
+      pending = null;
+      active = false;
+      if (moved) {
+        setDrag(null);
+        /*
+         * 只要真拖过，就吞掉紧接着的那次 click —— **不管有没有提交**。
+         * 拖到空白处 / 拖到别的区放手时用户并不想切标签，而 pointerup 之后浏览器
+         * 照样会派一次 click。
+         */
+        swallowClickAtRef.current = Date.now();
+      }
+      if (!commit || !moved || target === null) {
         return;
       }
-      swallowClickAtRef.current = Date.now();
       moveTab(path, target.anchor, target.where);
     };
 
     const onUp = (): void => {
       finish(true);
+    };
+    /** Esc 放弃、系统收回指针（`pointercancel`）、窗口失焦：都按「不提交」收尾。 */
+    const onCancel = (): void => {
+      finish(false);
     };
     const onKey = (keyEvent: KeyboardEvent): void => {
       if (keyEvent.key === 'Escape') {
@@ -341,9 +542,27 @@ export function RepoTabs(): ReactElement {
       }
     };
 
+    cleanupRef.current = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onCancel);
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('blur', onCancel);
+      if (frame !== 0) {
+        window.cancelAnimationFrame(frame);
+        frame = 0;
+      }
+      ghost?.remove();
+      seam?.remove();
+      document.body.classList.remove('is-tab-dragging');
+      suppressTip(false);
+    };
+
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onCancel);
     window.addEventListener('keydown', onKey);
+    window.addEventListener('blur', onCancel);
   };
 
   /**
@@ -365,6 +584,11 @@ export function RepoTabs(): ReactElement {
   };
 
   /**
+   * 竖向滚轮映射成横向滚动。
+   *
+   * Windows 鼠标只有竖轮（横滚要按 Shift），而标签条本身没有纵向可滚的内容 ——
+   * 不映射的话，溢出之后滑轮完全没反应。触控板双指横滑自带 `deltaX`，直接放行。
+   *
    * v0.4.5：判定挪进 `lib/hscroll.ts` —— 对比窗口的标签条（`.diff-tabs`）要同一套规则，
    * 「溢出阈值 / 触控板 `deltaX` / `deltaMode` 折算」三条只写一遍，两处不会走偏。
    */
@@ -390,21 +614,19 @@ export function RepoTabs(): ReactElement {
     // 色条只在「分组区里的非固定标签」上出现（color 由 zoneOf 给出，0..5 循环复用）
     const color = zone.kind === 'group' ? zone.color : null;
 
-    // 拖动中：自己降透明（CSS 只降内容、不降底色，见 styles.css），落点画插入线
+    /*
+     * 拖动中：自己降透明（CSS 只降内容、不降底色，见 styles.css），表示「它原本在这儿」。
+     * 落点**不在这张标签上表达** —— 那枚浮标（`.rt-seam`）是挂在 body 上的独立层，
+     * 见文件上半段「拖动排序」那三条约束。
+     */
     const dragging = drag !== null && sameRepo(drag.path, path);
-    const dropSide =
-      drag !== null && drag.target !== null && sameRepo(drag.target.anchor, path)
-        ? drag.target.where === 'before'
-          ? ' is-drop-before'
-          : ' is-drop-after'
-        : '';
 
     return (
       <div
         key={path}
         className={`rt ${on ? 'is-on' : ''} ${loaded ? '' : 'is-pending'} ${
           loading ? 'is-loading' : ''
-        } ${pin !== null ? 'is-pinned' : ''}${dragging ? ' is-dragging' : ''}${dropSide}`}
+        } ${pin !== null ? 'is-pinned' : ''}${dragging ? ' is-dragging' : ''}`}
         role="tab"
         aria-selected={on}
         tabIndex={0}
