@@ -140,6 +140,7 @@ export function AmendMessageModal({ hash, message }: { hash: string; message: st
 export function historyCopy(action: HistoryAction, hash: string): {
   title: string;
   body: string;
+  /** 只有「光看 body 想不到」的后果才填：空串表示不画第二段。 */
   note: string;
   confirmLabel: string;
   /**
@@ -156,7 +157,7 @@ export function historyCopy(action: HistoryAction, hash: string): {
       return {
         title: `回滚提交 ${short}？`,
         body: 'git 会生成一条反向提交来抵消它；原来的提交还在历史里，不会消失。',
-        note: '如果这个提交已经被其他人拉走，回滚是最安全的做法（不改写历史）。',
+        note: '',
         confirmLabel: '回滚',
         abort: 'git revert --abort',
       };
@@ -164,7 +165,7 @@ export function historyCopy(action: HistoryAction, hash: string): {
       return {
         title: `检出提交 ${short}？`,
         body: 'HEAD 会切到这个提交上，进入游离状态：这里提交不会属于任何分支。',
-        note: '想在这个提交上继续干活，用「创建分支」比检出更稳妥。',
+        note: '',
         confirmLabel: '检出',
         abort: '',
       };
@@ -172,7 +173,7 @@ export function historyCopy(action: HistoryAction, hash: string): {
       return {
         title: `把 ${short} 拣选到当前分支？`,
         body: '会把这个提交的改动复制成当前分支上的一条新提交（hash 与原提交不同）。',
-        note: '如果当前分支已经有同样的改动，git 可能报空提交或冲突。',
+        note: '',
         confirmLabel: '拣选',
         abort: 'git cherry-pick --abort',
       };
@@ -188,7 +189,7 @@ export function historyCopy(action: HistoryAction, hash: string): {
       return {
         title: `把当前分支变基到 ${short} 之上？`,
         body: '当前分支的本地提交会被逐个重放到这个提交之上：内容一样，但 hash 全都会变。',
-        note: '已经推送过的分支变基后需要强推，会影响同事。不确定就先别做。',
+        note: '已推送过的分支变基后要强推，会影响同事。',
         confirmLabel: '变基',
         abort: 'git rebase --abort',
       };
@@ -284,9 +285,11 @@ export function ConfirmHistoryModal({ action, hash }: { action: HistoryAction; h
         <IconWarn />
         <span className="modal-note-body">{copy.body}</span>
       </div>
-      <div className="modal-note is-dim">
-        <span className="modal-note-body">{copy.note}</span>
-      </div>
+      {copy.note === '' ? null : (
+        <div className="modal-note is-dim">
+          <span className="modal-note-body">{copy.note}</span>
+        </div>
+      )}
       {blocked === 'conflict' ? (
         <div className="modal-note">
           <IconWarn />

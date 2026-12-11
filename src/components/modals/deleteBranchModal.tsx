@@ -363,9 +363,7 @@ export function DeleteBranchModal({ name }: { name: string }): ReactElement {
                   强制删除
                   <span className="del-opt-cmd">git branch -D</span>
                 </span>
-                <span className="del-opt-desc">
-                  已经合进当前分支了，和安全的区别只是少一层「已合并」检查。
-                </span>
+                <span className="del-opt-desc">跳过「已合并」检查。</span>
               </span>
             </label>
           </div>

@@ -503,9 +503,6 @@ export function SettingsModal({ initialSection }: { initialSection?: Section } =
               }}
             />
           </Row>
-          <div className="set-note">
-            浅色是冷灰底（石墨），暖沙是暖灰纸感 —— 两者都压掉了原来的纯白，久看更省眼。
-          </div>
           {prefs.theme === 'auto' ? (
             <div className="set-hint">
               跟随系统：当前系统是<b>{resolvedTheme === 'dark' ? '深色' : '浅色'}</b>
@@ -679,9 +676,6 @@ export function SettingsModal({ initialSection }: { initialSection?: Section } =
 
       return (
         <>
-          <div className="set-note" style={{ margin: '0 0 10px' }}>
-            这三项分别决定 B 区「打开目录」「打开终端」「用编辑器打开」实际拉起的程序。
-          </div>
           <div className="set-tgroup">
             {(
               [
@@ -719,13 +713,11 @@ export function SettingsModal({ initialSection }: { initialSection?: Section } =
                   hint={
                     isMac ? (
                       <>
-                        粘贴完整路径即可：可以是 <code>.app</code> 应用包（如{' '}
-                        <code>/Applications/Sublime Text.app</code>）或可执行文件；留空 = 交给系统默认。
+                        也可以直接指 <code>.app</code> 应用包。
                       </>
                     ) : (
                       <>
-                        粘贴完整路径即可；<code>%USER%</code> 启动时替换成当前用户名，
-                        <code>%HOME%</code> 替换成用户主目录。
+                        <code>%USER%</code> / <code>%HOME%</code> 会替换成用户名与主目录。
                       </>
                     )
                   }
@@ -793,12 +785,20 @@ export function SettingsModal({ initialSection }: { initialSection?: Section } =
             </button>
           </div>
           <div className="set-note" style={{ margin: '6px 0 14px' }}>
-            留空就用 PATH 里的 git。装在非默认目录（或没进 PATH）时在这里指定
+            装在非默认目录（或没进 PATH）时，填
             <code style={{ fontFamily: 'var(--mono)', margin: '0 4px' }}>git.exe</code>
             的完整路径。
           </div>
 
-          <div className="set-label">SSH 私钥</div>
+          <div
+            className="set-label"
+            {...tip({
+              title: 'SSH 私钥',
+              desc: '指定后 fetch / pull / push 都会显式带上这把钥匙（GIT_SSH_COMMAND），不再依赖 ssh 的默认查找。HTTPS 远端走的是系统凭据，与本项无关。',
+            })}
+          >
+            SSH 私钥
+          </div>
           <div className="set-pathrow">
             <input
               className="set-input"
@@ -861,13 +861,7 @@ export function SettingsModal({ initialSection }: { initialSection?: Section } =
           </div>
           <div className="set-note">
             填<b>私钥</b>本身（如 <code>C:/Users/你/.ssh/id_ed25519</code>），不是 <code>.pub</code>。
-            指定后 zgit 的所有 fetch / pull / push 都用 <code>GIT_SSH_COMMAND</code> 显式带这把钥匙，
-            不再依赖 ssh 的默认查找。这也是同类客户端能推、命令行却报
-            <code>Permission denied (publickey)</code> 的原因。
-          </div>
-          <div className="set-note">
-            私钥有口令时不会弹框（后台进程没有终端）：请先 <code>ssh-add</code> 到 ssh-agent，
-            或改用无口令的密钥。HTTPS 远端走的是系统凭据，与本项无关。
+            有口令的钥匙请先 <code>ssh-add</code> 到 ssh-agent。
           </div>
         </>
       );

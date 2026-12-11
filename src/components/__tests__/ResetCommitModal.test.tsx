@@ -65,7 +65,7 @@ describe('ResetCommitModal', () => {
     expect(screen.getByText(HASH.slice(0, 7))).toBeInTheDocument();
     expect(screen.getByText(MSG)).toBeInTheDocument();
     // 默认 Mixed
-    expect(screen.getByRole('button', { name: 'Reset 类型' })).toHaveTextContent('Mixed(');
+    expect(screen.getByRole('button', { name: 'Reset 类型' })).toHaveTextContent('保留改动');
     expect(screen.queryByText(/Hard 会丢弃工作区和暂存区的改动/)).toBeNull();
   });
 
@@ -94,7 +94,7 @@ describe('ResetCommitModal', () => {
     render(<ModalHost />);
 
     await userEvent.click(screen.getByRole('button', { name: 'Reset 类型' }));
-    await userEvent.click(screen.getByRole('button', { name: 'Hard(放弃所有本地更改)' }));
+    await userEvent.click(screen.getByRole('button', { name: '全部丢弃（Hard）' }));
 
     expect(screen.getByText(/Hard 会丢弃工作区和暂存区的改动（未跟踪的新文件不受影响）/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: '确定' }));

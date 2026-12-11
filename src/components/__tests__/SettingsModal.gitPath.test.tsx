@@ -55,8 +55,8 @@ describe('SettingsModal · Git 安装目录', () => {
     const input = await openGitSection();
 
     expect(screen.getByText('Git 安装目录')).toBeInTheDocument();
-    // 副文案是这句「留空就用 PATH 里的 git」（计划第 9 条逐字）
-    expect(screen.getByText(/留空就用 PATH 里的 git/)).toBeInTheDocument();
+    // 留空的含义由 placeholder 承担；副文案只说「什么时候才需要填」
+    expect(screen.getByText(/装在非默认目录/)).toBeInTheDocument();
     // 它在 SSH 私钥**上面**：找不到 git 连仓库都打不开，比私钥更前置
     const labels = Array.from(document.querySelectorAll('.set-label')).map((node) => node.textContent);
     expect(labels.indexOf('Git 安装目录')).toBeLessThan(labels.indexOf('SSH 私钥'));

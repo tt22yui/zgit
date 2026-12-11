@@ -186,7 +186,7 @@ export function PullBlockedModal({ info }: { info: PullBlockedInfo }): ReactElem
               title: '打开冲突视图',
               tag: '推荐',
               tone: 'rec',
-              desc: '逐块解决这些冲突，解决完标记为已解决即可，处理完再回来拉取',
+              desc: '逐块解决后回来重试',
               run: async () => {
                 setOverlay(null);
                 // 这个动作的全部意义就是把视图切到冲突视图，正是 `refreshOpState` 干的事

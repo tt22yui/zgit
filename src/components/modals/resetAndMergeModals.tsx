@@ -18,8 +18,8 @@ import { ModalShell } from './shell';
 
 /** 重置模式的两个选项（值用后端契约里的 `mixed` / `hard`）。 */
 const RESET_MODE_OPTIONS = [
-  { value: 'mixed', label: 'Mixed(保留所有变更，将差异保存到工作区)' },
-  { value: 'hard', label: 'Hard(放弃所有本地更改)' },
+  { value: 'mixed', label: '保留改动（Mixed）' },
+  { value: 'hard', label: '全部丢弃（Hard）' },
 ] as const;
 
 /**
@@ -287,8 +287,7 @@ export function MergeBranchModal({ name, remote }: { name: string; remote: boole
       <div className="modal-note">
         <IconWarn />
         <span className="modal-note-body">
-          产生冲突时会停在合并中间状态，并自动进入冲突视图；逐块解决后点「继续合并」，
-          或点「放弃合并」回到合并前。
+          可能停在冲突状态，处理完再点「继续合并」。
         </span>
       </div>
       {remote ? (
