@@ -4,7 +4,7 @@
 //!
 //! | 动作 | git 命令 | 脏工作区检查 | 可能冲突 |
 //! |---|---|---|---|
-//! | 创建标签 | `tag <name> <rev>` | 否 | 否 |
+//! | 创建标签 | `tag [-a -m <msg>] <name> <rev>` | 否 | 否 |
 //! | 创建补丁 | `format-patch -1 <rev> -o <dir>` | 否 | 否 |
 //! | 修改提交信息 | `commit --amend -m <msg>` | 否（非 HEAD 的祖先才要） | 否 |
 //! | 回滚 | `revert --no-edit <hash>` | 是 | 是 |
@@ -121,18 +121,49 @@ fn write_failure(out: &crate::git_runner::GitOutput, fallback: &str) -> AppError
 
 /* ============================== 1) 创建标签 ============================== */
 
-/// 在指定提交上打轻量标签：`git tag <name> <rev>`。
+/// 在指定提交上打标签：有说明走附注标签，没说明走轻量标签。
 ///
-/// 轻量标签（不用 `-a`）是刻意的：不弹编辑器、不需要额外配置，
-/// 用户想写注释可以在终端里 `git tag -a`。
-pub fn create_tag(repo: &str, tag: &str, rev: &str) -> Result<(), AppError> {
+/// * `message` 为 `None` 或 trim 后为空 → `git tag <name> <rev>`（**轻量**）；
+/// * 非空 → `git tag -a -m <msg> <name> <rev>`（**附注**）。
+///
+/// 为什么默认轻量：打标签最常见的用法是「给这个提交起个名字」，轻量标签一步到位、
+/// 不需要 `user.name` / `user.email`，也不多出一个 tag 对象；只有用户主动写了说明，
+/// 才让他承担附注标签的代价（要配置身份）。所以这条分叉由**说明是否为空**决定，
+/// 前端不额外问「要哪种」—— 空着就是轻量，这个按钮的行为跟改之前完全一样。
+///
+/// 附注标签的说明用 `-m` 直接给，**不走编辑器**：`-a` 不带 `-m` 会拉起 `core.editor`，
+/// 在这个桌面应用里等于把窗口挂死。说明里的换行原样进 tag 对象（多行说明合法）。
+pub fn create_tag(repo: &str, tag: &str, rev: &str, message: Option<&str>) -> Result<(), AppError> {
     let dir = repo_dir(repo)?;
     let name = require_tag_name(tag)?;
     let target = require_rev(rev, "提交哈希")?;
 
-    let out = GitRunner::run_write(&dir, &["tag", name, target], None, LOCAL_TIMEOUT)?;
+    // 只有空白（比如用户敲了几个空格又删掉）也算「没写说明」，按轻量走
+    let note = message.map(str::trim).filter(|text| !text.is_empty());
+    let out = match note {
+        Some(text) => GitRunner::run_write(
+            &dir,
+            &["tag", "-a", "-m", text, name, target],
+            None,
+            LOCAL_TIMEOUT,
+        )?,
+        None => GitRunner::run_write(&dir, &["tag", name, target], None, LOCAL_TIMEOUT)?,
+    };
     if out.ok() {
         return Ok(());
+    }
+    /*
+     * 附注标签要记 tagger，跟 `git commit` 一样依赖 user.name / user.email。
+     * 这条必须排在「同名标签已存在」之前：身份缺失时 git 的 stderr 也可能夹着别的
+     * 提示，而用户唯一能照做的动作是「去配身份」或「留空说明」。
+     * （不做集成测试：本机 git 配置会污染这条路径，见下方单测注释。）
+     */
+    if is_identity_missing(&out.stderr) {
+        return Err(AppError::new(
+            ErrCode::CommitIdentityMissing,
+            "附注标签要记录打标签的人：先在 git 里配置 user.name / user.email，或留空说明改为轻量标签",
+        )
+        .with_detail(out.stderr.clone()));
     }
     let stderr = out.stderr.to_lowercase();
     let message = if stderr.contains("already exists") {
@@ -783,14 +814,94 @@ mod tests {
     #[test]
     fn create_tag_points_at_the_requested_commit() {
         let (_dir, repo, c1, _c2) = fixture();
-        create_tag(&repo, "v1", &c1).expect("打标签应成功");
+        create_tag(&repo, "v1", &c1, None).expect("打标签应成功");
 
         let target = git(Path::new(&repo), &["rev-list", "-n", "1", "v1"]);
         assert_eq!(target, c1, "标签应指向传入的那个提交");
 
-        let err = create_tag(&repo, "v1", &c1).expect_err("同名标签应失败");
+        let err = create_tag(&repo, "v1", &c1, None).expect_err("同名标签应失败");
         assert_eq!(err.code, ErrCode::GitFailed);
         assert!(err.message.contains("同名标签"), "{}", err.message);
+    }
+
+    /// 有说明 → 附注标签：仓库里多出一个 `tag` 对象，说明能原样读回来。
+    ///
+    /// 判据用 `git cat-file -t`（`tag` vs `commit`）而不是「有没有 `.git/refs/tags`」：
+    /// 两种标签都存在同一个 ref 路径下，只有对象类型能区分它们。
+    ///
+    /// 「没配 user.name / user.email → `COMMIT_IDENTITY_MISSING`」这条**故意不做集成测试**：
+    /// 它依赖本机的全局 git 配置，开发机上通常是有身份的，测试只能靠清环境变量去伪造，
+    /// 一旦哪天 git 改了提示语就会假红。这条路径由 `error::is_identity_missing` 的
+    /// 单测（`fatal: empty ident name` 等字样）与本函数里那次分支判断共同守住。
+    #[test]
+    fn create_tag_with_message_creates_annotated_tag() {
+        let (_dir, repo, c1, _c2) = fixture();
+        let dir = Path::new(&repo);
+
+        create_tag(&repo, "v1", &c1, Some("发布 1.0")).expect("建附注标签应成功");
+
+        assert_eq!(git(dir, &["cat-file", "-t", "v1"]), "tag", "有说明时应是附注标签");
+        assert_eq!(
+            git(dir, &["for-each-ref", "--format=%(contents:subject)", "refs/tags/v1"]),
+            "发布 1.0",
+            "说明要能读回来（标题）"
+        );
+        // `-n1` 是给人看的那条路径：附注标签显示的是说明第一行，不是提交标题
+        assert!(git(dir, &["tag", "-n1", "v1"]).contains("发布 1.0"));
+        // 指向的仍是那个提交：解引用后是 commit，且 hash 一致
+        assert_eq!(git(dir, &["cat-file", "-t", "v1^{}"]), "commit");
+        assert_eq!(git(dir, &["rev-parse", "v1^{}"]), c1);
+    }
+
+    /// 无说明 → 轻量标签，且与改动之前**一模一样**（ref 直接指向 commit）。
+    ///
+    /// `None` 与 `Some("  ")` 都算「没写说明」：用户在输入框里敲了空格又删干净，
+    /// 不该因此变成「附注标签 + 身份缺失报错」。
+    #[test]
+    fn create_tag_without_message_stays_lightweight() {
+        let (_dir, repo, c1, _c2) = fixture();
+        let dir = Path::new(&repo);
+
+        create_tag(&repo, "v-none", &c1, None).expect("无说明应建成功");
+        create_tag(&repo, "v-blank", &c1, Some("  ")).expect("纯空白说明按无说明处理");
+
+        for name in ["v-none", "v-blank"] {
+            assert_eq!(git(dir, &["cat-file", "-t", name]), "commit", "{name} 应是轻量标签");
+            let refname = format!("refs/tags/{name}");
+            assert_eq!(
+                git(dir, &["for-each-ref", "--format=%(objecttype)", refname.as_str()]),
+                "commit",
+                "{name} 的 ref 应直接指向提交"
+            );
+            /*
+             * 这里**不能**用 `%(contents)` 判「没有说明」：ref 直接指向提交时，
+             * `%(contents)` 会退化成那条提交的信息（本例是 `c1`），看起来像「标签带说明」。
+             * 轻量标签「没有自己的对象」这件事只有 `cat-file -t` / `%(objecttype)` 说得清。
+             */
+            let deref = format!("{refname}^{{}}");
+            assert_eq!(git(dir, &["rev-parse", deref.as_str()]), c1);
+        }
+    }
+
+    /// 多行说明是合法的：`-m` 里的换行原样进 tag 对象，不会被 `-m` 合并成一行。
+    ///
+    /// （git 只在**多次**传 `-m` 时把各段拼成多段；这里是一次 `-m` 里带换行。）
+    #[test]
+    fn create_tag_accepts_multiline_message() {
+        let (_dir, repo, c1, _c2) = fixture();
+        let dir = Path::new(&repo);
+
+        create_tag(&repo, "v2", &c1, Some("标题行\n\n正文第二段")).expect("多行说明应建成功");
+
+        assert_eq!(git(dir, &["cat-file", "-t", "v2"]), "tag");
+        let body = git(dir, &["for-each-ref", "--format=%(contents)", "refs/tags/v2"]);
+        assert!(body.contains("标题行"), "{body}");
+        assert!(body.contains("正文第二段"), "{body}");
+        assert!(
+            git(dir, &["for-each-ref", "--format=%(contents:subject)", "refs/tags/v2"])
+                == "标题行",
+            "多行说明的标题是第一个非空行"
+        );
     }
 
     /// 以 `-` 开头的名字必须当场拒绝。
@@ -799,7 +910,7 @@ mod tests {
     #[test]
     fn create_tag_rejects_dash_prefixed_name() {
         let (_dir, repo, c1, _c2) = fixture();
-        let err = create_tag(&repo, "-l", &c1).expect_err("前导 - 应被拒绝");
+        let err = create_tag(&repo, "-l", &c1, None).expect_err("前导 - 应被拒绝");
         assert!(err.message.contains("不能以 - 开头"), "{}", err.message);
         // 真去列一遍：一个标签都没有（不是「建了个叫 -l 的标签」）
         let tags = git(Path::new(&repo), &["tag", "--list"]);
@@ -809,8 +920,14 @@ mod tests {
     #[test]
     fn create_tag_rejects_empty_name_and_rev() {
         let (_dir, repo, c1, _c2) = fixture();
-        assert_eq!(create_tag(&repo, "  ", &c1).unwrap_err().code, ErrCode::GitFailed);
-        assert_eq!(create_tag(&repo, "v1", "").unwrap_err().code, ErrCode::GitFailed);
+        assert_eq!(
+            create_tag(&repo, "  ", &c1, None).unwrap_err().code,
+            ErrCode::GitFailed
+        );
+        assert_eq!(
+            create_tag(&repo, "v1", "", None).unwrap_err().code,
+            ErrCode::GitFailed
+        );
     }
 
     #[test]

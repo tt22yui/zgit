@@ -334,7 +334,7 @@ export type Overlay =
    * 界面把一个错误的来源说得言之凿凿，比不说更糟。
    */
   | { kind: 'newBranchFrom'; from: string }
-  /** v0.7：在某个提交上打轻量标签（`rev` 是完整 hash） */
+  /** v0.7：在某个提交上打标签（`rev` 是完整 hash；给了说明就是附注标签） */
   | {
       kind: 'newTag';
       rev: string;
@@ -1422,13 +1422,16 @@ export interface AppStore {
 
   /* ------------------ v0.7 历史列表右键：提交级动作（CommitContextMenu） ------------------ */
   /**
-   * 在指定提交上打轻量标签（成功返回 true）。
+   * 在指定提交上打标签（成功返回 true）。
+   *
+   * `message` 可选：省略或全是空白 → 轻量标签（只指向提交）；有内容 → 附注标签，
+   * 说明会记进仓库（需要本地配置 user.name / user.email）。
    *
    * v0.3.17（计划第 22 条）：`push` 为真时创建成功后接着 `git push refs/tags/<tag>`。
    * 推送失败**不回滚**本地标签（本地已经建成了，回滚等于替用户丢掉一次成功），
    * 只把「本地已创建、远端没推上去」如实 toast 出去。
    */
-  createTagAt: (tag: string, rev: string, push?: boolean) => Promise<boolean>;
+  createTagAt: (tag: string, rev: string, push?: boolean, message?: string) => Promise<boolean>;
   /** 把指定提交导出成补丁到 `dir`（成功返回 true） */
   createPatchAt: (hash: string, dir: string) => Promise<boolean>;
   /** 回滚提交（`git revert --no-edit`） */
@@ -6711,7 +6714,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
 
     /* ================= v0.7 历史列表右键：提交级动作 ================= */
 
-    createTagAt: async (tag, rev, push = false) => {
+    createTagAt: async (tag, rev, push = false, message) => {
       const { repo, busy } = get();
       if (repo === null || busy !== null) {
         return false;
@@ -6721,9 +6724,15 @@ export const useAppStore = create<AppStore>()((set, get) => {
       }
       const target = repo.path;
       const name = tag.trim();
+      /*
+       * 说明决定标签类型：空（含只敲了空格）→ 轻量，保持老行为；
+       * 有内容 → 附注。`undefined` 而不是空串往上传，`ipc.createTag` 才不会
+       * 在后面塞一个 `message: ''` 让后端多一次 trim 判断。
+       */
+      const note = (message ?? '').trim();
       set({ busy: { kind: 'historyOp', label: '创建标签中…', path: target } });
       try {
-        await ipc.createTag(target, name, rev);
+        await ipc.createTag(target, name, rev, note === '' ? undefined : note);
         if (!sameRepo(get().activeTab, target)) {
           set({ busy: null });
           /*
@@ -6743,7 +6752,13 @@ export const useAppStore = create<AppStore>()((set, get) => {
         await get().reloadRefs();
         if (!push) {
           set({ busy: null });
-          get().pushToast('ok', `已创建标签 ${name}`, '轻量标签：只指向这个提交，没有额外注释');
+          get().pushToast(
+            'ok',
+            `已创建标签 ${name}`,
+            note === ''
+              ? '轻量标签：只指向这个提交，没有额外注释'
+              : '附注标签：说明已记进仓库',
+          );
           return true;
         }
 

@@ -89,8 +89,14 @@ export interface TagOptionRowProps {
   onChange: (checked: boolean) => void;
   /** 勾选框右侧那一行标题 */
   label: ReactNode;
-  /** 标题下面的说明文字 */
-  hint: ReactNode;
+  /**
+   * 标题下面的说明文字。
+   *
+   * 可选：常显的解释只是噪音（新建标签那条已经去掉），只有「为什么这一行是灰的」
+   * 这种**不解释就看不懂**的情形才传。不传时那一行 DOM 整个不渲染，
+   * 否则会多出一行空行把勾选行撑高。
+   */
+  hint?: ReactNode;
 }
 
 /**
@@ -128,7 +134,7 @@ export function TagOptionRow({
         <CheckTick />
         <span className="tag-opt-t">{label}</span>
       </label>
-      <div className="tag-opt-hint">{hint}</div>
+      {hint === undefined ? null : <div className="tag-opt-hint">{hint}</div>}
     </div>
   );
 }

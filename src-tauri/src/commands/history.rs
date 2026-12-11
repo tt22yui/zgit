@@ -17,17 +17,22 @@ use crate::state::{AppState, BusyKind};
 
 use super::{off_thread, require_dir};
 
-/// #51 `create_tag` —— 在指定提交上打轻量标签（`git tag <tag> <rev>`）。
+/// #51 `create_tag` —— 在指定提交上打标签（有说明 → 附注标签，无说明 → 轻量标签）。
+///
+/// `message` 省略或全是空白时完全是老行为（`git tag <tag> <rev>`）；
+/// 有说明才走 `git tag -a -m <msg>` —— 分叉在 [`crate::history::create_tag`] 里，
+/// 命令层只负责透传（错误码是唯一契约）。
 #[tauri::command]
 pub async fn create_tag(
     path: String,
     tag: String,
     rev: String,
+    message: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<(), AppError> {
     require_dir(&path)?;
     let _token = state.try_begin_write(BusyKind::HistoryOp)?;
-    off_thread(move || crate::history::create_tag(&path, &tag, &rev)).await
+    off_thread(move || crate::history::create_tag(&path, &tag, &rev, message.as_deref())).await
 }
 
 /// #52 `create_patch` —— 导出单个提交的补丁（`git format-patch -1 <rev> -o <dir>`）。

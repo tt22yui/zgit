@@ -171,7 +171,7 @@ export function DeleteTagModal({ name }: { name: string }): ReactElement {
 }
 
 /**
- * 在某个提交上打轻量标签。
+ * 在某个提交上打标签：说明留空 = 轻量标签，填了 = 附注标签。
  *
  * 校验是 git 标签名规则的**最小子集**：非空、不含空白、不以 `/` 或 `.` 开头。
  * 其余（`~^:?*[\`、`..`、结尾的 `.lock` …）交给 git 判，报错原文经 `failWith` 回来。
@@ -182,6 +182,13 @@ export function DeleteTagModal({ name }: { name: string }): ReactElement {
  * v0.3.17（计划第 22 条）：多了「同时推送到远端」（**默认不勾**）。两个入口
  * （历史右键「创建标签…」/ 侧栏标签区的 `+`）本来就共用这一个组件，所以勾选框
  * 只写一遍 —— 两处行为不可能不一致。
+ *
+ * 「说明（可选）」：**不额外问「要哪种标签」**。空着就是轻量（跟改之前一模一样），
+ * 写了才建附注标签 —— 两种标签的差别对多数人来说只是「要不要留一段话」，
+ * 拿一个类型开关去挡在名字前面，等于逼用户先学一遍 git 的对象模型。
+ *
+ * 标题右侧的 `sub` 因此只讲「打在哪」，不再写「轻量标签」：那句话在填了说明之后
+ * 就是错的，而弹窗里已经有一行灰字把两种情形说清了。
  */
 export function NewTagModal({
   rev,
@@ -198,6 +205,8 @@ export function NewTagModal({
   const branches = useAppStore((state) => state.branches);
 
   const [name, setName] = useState('');
+  /** 说明（附注标签的正文）；空 = 轻量标签，所以默认空串而不是必填 */
+  const [note, setNote] = useState('');
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   /**
@@ -243,8 +252,12 @@ export function NewTagModal({
      * v0.3.17：勾了「同时推送」就把这件事交给 `createTagAt` —— 创建成功后接着推，
      * 推送失败**不视为创建失败**（它会自己 toast「已创建、没推上去」并返回 true），
      * 所以这里不会因为网络问题把弹窗留住、再报一句「创建标签失败」。
+     *
+     * 说明按 trim 后的值往下传，空就给 `undefined`：轻量标签那条路径的载荷要跟
+     * 加这个输入框之前**逐字相同**，别让一个空串把老行为改掉。
      */
-    const ok = await createTagAt(name, rev, push && canPush);
+    const trimmed = note.trim();
+    const ok = await createTagAt(name, rev, push && canPush, trimmed === '' ? undefined : trimmed);
     if (ok) {
       setOverlay(null);
       return;
@@ -258,8 +271,8 @@ export function NewTagModal({
       title="创建标签"
       sub={
         branch === undefined
-          ? `轻量标签，指向提交 ${shortHash}`
-          : `轻量标签，指向 ${branch} 的 ${shortHash}`
+          ? `指向提交 ${shortHash}`
+          : `指向 ${branch} 的 ${shortHash}`
       }
       footer={
         <>
@@ -303,6 +316,28 @@ export function NewTagModal({
           }
         }}
       />
+      {/*
+        说明紧跟标签名（`input` 的 ↵ 仍然直接提交，`textarea` 的 ↵ 换行 ——
+        多行说明是合法且常见的，不该被当成「提交」）；所以这里**不挂** onKeyDown。
+
+        间距用行内 `marginTop`：`.modal-textarea` 的上下都不留白（改提交信息那个弹窗
+        靠前面一块 `.modal-note` 撑开），这里没有那块，不补的话两个框会贴成一条。
+        为一个数字往 `styles.css` 加一条规则会牵动所有 `.modal-b` 的使用方，不值。
+      */}
+      <textarea
+        className="modal-textarea"
+        style={{ marginTop: 10 }}
+        value={note}
+        rows={3}
+        spellCheck={false}
+        aria-label="说明（可选）"
+        placeholder="例如：正式发布，主要变化见 CHANGELOG"
+        onChange={(event) => {
+          setNote(event.target.value);
+          setError('');
+        }}
+      />
+      <div className="modal-hint">留空＝轻量标签，填了＝附注标签（说明会记进仓库）。</div>
       <div className="err">{error}</div>
       {/* v0.3.17（计划第 22 条）：创建时可选一起推到远端，默认不勾 */}
       <TagOptionRow
@@ -320,11 +355,12 @@ export function NewTagModal({
             {canPush ? <code>{remoteName}</code> : null}
           </>
         }
-        hint={
-          canPush
-            ? '默认不推：新标签通常要等 CI 跑过或跟构建产物一起发。推失败不会影响本地标签。'
-            : '这个仓库没有配置远端，只能先在本地打标签。'
-        }
+        /*
+         * 不再写「默认不推：……推失败不影响本地标签」那段解释 —— 勾选框只出现在
+         * 想推的人眼前，一句长说明反而把「创建」这个主按钮挤下去了。
+         * 只有置灰时才留一句：不解释就看不懂这行为什么是灰的。
+         */
+        hint={canPush ? undefined : '这个仓库没有配置远端，只能先在本地打标签。'}
       />
     </ModalShell>
   );

@@ -5,7 +5,7 @@
  * |---|---|---|
  * | 复制提交日志 | `get_commit_detail` → `copyText` | 格式同 `git show -s`（v0.4.0；只读，不随 busy 禁用） |
  * | 创建分支… | `overlay: newBranchAt` | 以这个提交为基点建分支并切过去 |
- * | 创建标签… | `overlay: newTag` | 轻量标签，名字在这里输入 |
+ * | 创建标签… | `overlay: newTag` | 标签，名字在这里输入 |
  * | 创建补丁… | `pickFolder` → `create_patch` | 选目录后立刻导出，不再弹第二个框 |
  * | 回滚此提交… | `overlay: confirmHistory` | `git revert --no-edit`（历史不改写） |
  * | 重置 <分支> 到此版本… | `overlay: resetCommit` | `git reset --mixed/--hard`，弹窗里选模式 |
@@ -98,7 +98,7 @@ export function CommitContextMenu({ x, y, hash, onClose }: CommitContextMenuProp
       /* 组一：在这个提交上「新建东西」（不改历史） */
       [
         { key: 'new-branch', label: '创建分支…', disabled: busyHere, title: '以这个提交为基点建一个分支，并立即切过去' },
-        { key: 'new-tag', label: '创建标签…', disabled: busyHere, title: '打一个轻量标签，只指向这个提交' },
+        { key: 'new-tag', label: '创建标签…', disabled: busyHere, title: '打一个标签，只指向这个提交' },
         { key: 'patch', label: '创建补丁…', disabled: busyHere, title: '选一个目录，把这条提交导出成 .patch' },
       ],
       /* 组二：改写当前分支（会动历史 / 工作区） */

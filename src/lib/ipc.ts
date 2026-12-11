@@ -743,9 +743,19 @@ export function checkoutRemoteBranch(path: string, remoteRef: string): Promise<v
 
 /* ============ v0.7：历史列表右键（提交级 9 条，见 CommitContextMenu） ============ */
 
-/** #51 `create_tag` —— 在指定提交上打轻量标签（`git tag <tag> <rev>`）。 */
-export function createTag(path: string, tag: string, rev: string): Promise<void> {
-  return call<void>('create_tag', { path, tag, rev });
+/**
+ * #51 `create_tag` —— 在指定提交上打标签：有说明 → 附注标签，没说明 → 轻量标签。
+ *
+ * `message` 只在真的有内容时才进载荷：空说明时发出去的参数跟改之前**逐字相同**
+ * （`{ path, tag, rev }`），轻量路径不受任何影响，也不必让后端分辨 `null` 与缺省。
+ */
+export function createTag(
+  path: string,
+  tag: string,
+  rev: string,
+  message?: string,
+): Promise<void> {
+  return call<void>('create_tag', message ? { path, tag, rev, message } : { path, tag, rev });
 }
 
 /**

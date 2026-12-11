@@ -133,7 +133,8 @@ describe('侧栏 · 标签分区常渲染 + 新建标签', () => {
       branch: 'main',
     });
     // 弹窗要把「打在哪儿」说清楚：分支名 + 短 hash
-    expect(await screen.findByText(`轻量标签，指向 main 的 ${HEAD_SHORT}`)).toBeInTheDocument();
+    // （`sub` 不再写死「轻量标签」—— 填了说明就是附注标签，那句会变错）
+    expect(await screen.findByText(`指向 main 的 ${HEAD_SHORT}`)).toBeInTheDocument();
   });
 
   it('有标签时 `+` 同样在（不是只在空态才给）', async () => {

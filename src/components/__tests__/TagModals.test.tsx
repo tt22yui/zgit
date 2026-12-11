@@ -243,4 +243,63 @@ describe('NewTagModal（可选同时推远端）', () => {
       expect(useAppStore.getState().overlay).toBeNull();
     });
   });
+
+  /*
+   * 说明决定标签类型，所以载荷也必须跟着变：
+   * 留空 → 载荷与加这个输入框之前**逐字相同**（没有 `message` 这个键），
+   * 填了 → 带上 trim 后的 `message`（后端据此走 `git tag -a -m`）。
+   *
+   * 为什么钉住「没有 message 键」而不只是「值是 undefined」：后端拿到的就是这份
+   * JSON，多一个 `message: null` 会让轻量那条路径多一种输入形态，白增分支。
+   */
+  it('说明留空 → create_tag 不带 message（轻量标签载荷不变）', async () => {
+    mock = installMockGit({ remoteTags: { names: [], ok: true } });
+    await openRepo();
+    setRefs();
+    useAppStore.setState({
+      overlay: { kind: 'newTag', rev: '9b43b16aa', shortHash: '9b43b16', branch: 'main' },
+    });
+    render(<ModalHost />);
+
+    // 只敲空格再提交：仍按「没写说明」处理
+    await userEvent.type(screen.getByPlaceholderText('例如 v0.7.0'), 'v0.8.0');
+    await userEvent.type(screen.getByLabelText('说明（可选）'), '   ');
+    await userEvent.click(screen.getByRole('button', { name: '创建' }));
+
+    await waitFor(() => {
+      expect(mock.count('create_tag')).toBe(1);
+    });
+    expect(mock.lastArgs('create_tag')).toEqual({
+      path: 'D:/tmp/fake-repo',
+      tag: 'v0.8.0',
+      rev: '9b43b16aa',
+    });
+  });
+
+  it('说明填了内容 → create_tag 带上 trim 后的 message（附注标签）', async () => {
+    mock = installMockGit({ remoteTags: { names: [], ok: true } });
+    await openRepo();
+    setRefs();
+    useAppStore.setState({
+      overlay: { kind: 'newTag', rev: '9b43b16aa', shortHash: '9b43b16', branch: 'main' },
+    });
+    render(<ModalHost />);
+
+    await userEvent.type(screen.getByPlaceholderText('例如 v0.7.0'), 'v0.8.0');
+    await userEvent.type(screen.getByLabelText('说明（可选）'), '  正式发布  ');
+    await userEvent.click(screen.getByRole('button', { name: '创建' }));
+
+    await waitFor(() => {
+      expect(mock.count('create_tag')).toBe(1);
+    });
+    expect(mock.lastArgs('create_tag')).toEqual({
+      path: 'D:/tmp/fake-repo',
+      tag: 'v0.8.0',
+      rev: '9b43b16aa',
+      message: '正式发布',
+    });
+    // 说明写进仓库了 —— toast 不能再自称「轻量标签」
+    const last = useAppStore.getState().toasts.at(-1);
+    expect(last?.sub ?? '').toContain('附注标签');
+  });
 });
