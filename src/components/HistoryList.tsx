@@ -31,7 +31,7 @@ import {
   type GraphRow,
   type GraphTerminal,
 } from '../lib/graph';
-import { buildRefChips, capChips, splitPrimaryBranch, type RefChip } from '../lib/refs';
+import { buildRefChips, capChips, splitPrimaryBranch, ORPHANED_TIP, type RefChip } from '../lib/refs';
 import { isEllipsized } from '../lib/ellipsis';
 import { baseName, dirName } from '../lib/paths';
 import { rememberScroll, takeScroll } from '../lib/scrollMemory';
@@ -447,16 +447,21 @@ export const HistoryRow = memo(function HistoryRow({
         {orphaned ? (
           <span
             className="ref orphaned"
-            {...tip({
-              title: '已丢弃',
-              desc: '已不在任何分支上：重置把它从分支上摘了下来，本地只剩 reflog（默认 30 天后会被 git 清理）· 右键「重置…到此版本」可以把它放回分支',
-            })}
+            {...tip(ORPHANED_TIP)}
           >
             已丢弃
           </span>
         ) : null}
         {shown.map((chip) => (
-          <span key={`${chip.kind}-${chip.name}`} className={`ref ${chip.kind}`} {...tip(chip.name)}>
+          <span
+            key={`${chip.kind}-${chip.name}`}
+            className={`ref ${chip.kind}`}
+            /*
+             * 名条与提交信息同一条判据：chip 有自己的 `max-width: 150px` + 省略号，
+             * 没被截断时气泡只是把行里已有的字重复一遍（`.hist-row .m .ref`）。
+             */
+            {...tip(chip.name, { when: isEllipsized })}
+          >
             {chip.label}
           </span>
         ))}

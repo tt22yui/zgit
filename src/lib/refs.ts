@@ -6,6 +6,19 @@
  * - `reachableFrom` 求某提交的祖先闭包，用于「点 ref 只看可达提交」（S-26）。
  */
 import type { BranchSet, Commit } from './types';
+import type { TipSpec } from '../components/Tooltip';
+
+/**
+ * 「已丢弃」提交的气泡文案（历史行角标与详情面板状态一栏**共用这一份**）。
+ *
+ * 起因（2026-12-11）：两处各写了一段 45~48 字的说明，同一件事两套措辞 ——
+ * 改一处必然漏另一处，而且都长到在 300px 气泡里折四行。
+ * 现在只留「后果 + 怎么找回来」两个信息点；「已不在任何分支上」由主行直说，不再复述。
+ */
+export const ORPHANED_TIP: TipSpec = {
+  title: '已丢弃',
+  desc: '重置后只剩 reflog（30 天后清理），右键「重置…到此版本」可放回',
+};
 
 /** chip 类型，对应 CSS `.ref.head / .ref.local / .ref.remote / .ref.tag`。 */
 export type RefKind = 'head' | 'local' | 'remote' | 'tag';

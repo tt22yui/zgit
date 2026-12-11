@@ -370,7 +370,7 @@ function ChangePane({
          * `memo(...)`，把 5 个 handler 当 props 传进去会每帧破一次浅比较。
          * 气泡由行组件在**自己的** render 里展开（内部 spread 不进 props，安全）。
          */
-        title={`${change.path}（单击选中 · 双击比对 · 右键更多）`}
+        title={change.path}
         {...rowProps(change, depth, showDir)}
         onPick={(mods: RowPickMods) => {
           onPick(change, mods);

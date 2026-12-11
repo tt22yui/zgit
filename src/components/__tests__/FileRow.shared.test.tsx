@@ -429,9 +429,10 @@ describe('⑤ 行内气泡挂在 `.p` 上 —— 行内禁用按钮的解释不�
     const path = row.querySelector('.p') as HTMLElement;
     expect(path).not.toBeNull();
     const parts = await hoverParts(path);
-    // `title` prop 由 `ChangeList` 传入，写的是完整路径 + 点击语义
+    // `title` prop 由 `ChangeList` 传入：只放完整路径
+    // （「单击选中 · 双击比对 · 右键更多」已从气泡撤掉 —— 每行都写一遍，且把路径挤成两三行）
     expect(parts.t).toContain('src/app/a.ts');
-    expect(parts.t).toContain('双击比对');
+    expect(parts.t).not.toContain('双击比对');
   });
 
   it('行尾「暂存」按钮 disabled 时，悬停仍弹它自己的说明（不被行内路径气泡顶掉）', async () => {

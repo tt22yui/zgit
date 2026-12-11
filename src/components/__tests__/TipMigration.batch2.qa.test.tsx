@@ -329,15 +329,20 @@ describe('侧栏分区头 · disabled 的 `+` 弹出的是自己的原因，不�
     expect(parts.d).toBe('原因');
   });
 
-  it('分区名自己的「收起 / 展开」气泡还在（修坑没把这条一起弄丢）', async () => {
+  it('分区名不再挂「收起 / 展开」气泡（标题本身就是文字，气泡零增量）', async () => {
     await openRepo();
     useAppStore.setState({ branches: { local: [], remote: [], tags: [] } });
     const container = renderSidebar();
     const name = container.querySelector('[data-section="tags"] .side-name');
     expect(name).not.toBeNull();
 
-    const parts = tipParts(await hoverTip(name as Element));
-    expect(['收起', '展开']).toContain(parts.t);
+    act(() => {
+      hideTip();
+    });
+    fireEvent.mouseOver(name as Element);
+    // 过掉 480ms 的排期窗口：真有气泡的话这时已经弹了
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    expect(screen.queryByRole('tooltip')).toBeNull();
   });
 });
 

@@ -59,6 +59,18 @@ async function hover(el: Element): Promise<Parts> {
   };
 }
 
+/** jsdom 不做布局：`scrollWidth` / `clientWidth` 恒为 0，得手动摆出「截断 / 不截断」。 */
+function fakeWidth(el: HTMLElement, scrollWidth: number, clientWidth: number): void {
+  Object.defineProperty(el, 'scrollWidth', { configurable: true, value: scrollWidth });
+  Object.defineProperty(el, 'clientWidth', { configurable: true, value: clientWidth });
+}
+
+/** 等过 480ms 的排期窗口：真有 timer 的话这时候早就弹了。 */
+async function expectNoTip(): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, 800));
+  expect(screen.queryByRole('tooltip')).toBeNull();
+}
+
 function resetStore(): void {
   useAppStore.setState({
     openTabs: [],
@@ -182,18 +194,6 @@ function noop3(_hash: string, _x: number, _y: number): void {
  * 行根一个气泡都没有。
  */
 describe('历史行 · 提交信息气泡（只在被截断时弹）', () => {
-  /** jsdom 不做布局：`scrollWidth` / `clientWidth` 恒为 0，得手动摆出「截断 / 不截断」。 */
-  function fakeWidth(el: HTMLElement, scrollWidth: number, clientWidth: number): void {
-    Object.defineProperty(el, 'scrollWidth', { configurable: true, value: scrollWidth });
-    Object.defineProperty(el, 'clientWidth', { configurable: true, value: clientWidth });
-  }
-
-  /** 等过 480ms 的排期窗口：真有 timer 的话这时候早就弹了。 */
-  async function expectNoTip(): Promise<void> {
-    await new Promise((resolve) => setTimeout(resolve, 800));
-    expect(screen.queryByRole('tooltip')).toBeNull();
-  }
-
   it('行根不挂气泡：行 `title` 属性为 null，悬停也不弹', async () => {
     const container = renderHistoryRow(commitOf());
     const row = container.querySelector('.hist-row') as HTMLElement;
@@ -282,23 +282,35 @@ describe('历史行 · 名条 / 当前 / 已丢弃 / chip / +N / hash', () => {
     expect((await hover(cur)).t).toBe('当前所在提交');
   });
 
-  it('「已丢弃」角标：长文案一个字都没丢（30 天 gc + 右键放回）', async () => {
+  it('「已丢弃」角标：只说后果与怎么找回，不复述状态', async () => {
     const container = renderHistoryRow(commitOf({ orphaned: true }));
     const chip = container.querySelector('.ref.orphaned') as HTMLElement;
     expect(chip).not.toBeNull();
     expect(chip.getAttribute('title')).toBeNull();
     const parts = await hover(chip);
     expect(parts.t).toBe('已丢弃');
-    expect(parts.d).toContain('已不在任何分支上');
-    expect(parts.d).toContain('默认 30 天后会被 git 清理');
-    expect(parts.d).toContain('右键「重置…到此版本」可以把它放回分支');
+    expect(parts.d).toContain('30 天后清理');
+    expect(parts.d).toContain('重置…到此版本');
+    // 「已不在任何分支上」由徽标与主行承担，说明里不再复述（两处文案已合并成一份常量）
+    expect(parts.d).not.toContain('已不在任何分支上');
   });
 
-  it('ref chip：气泡是完整 ref 名', async () => {
+  it('ref chip：被截断时给完整 ref 名；没截断就不弹', async () => {
     const container = renderHistoryRow(commitOf(), { chips: [MAIN, TAG] });
     const tagChip = container.querySelector('.ref.tag') as HTMLElement;
     expect(tagChip).not.toBeNull();
     expect(tagChip.getAttribute('title')).toBeNull();
+
+    // 行里已经看得见全名时弹出来只是重复一遍
+    fakeWidth(tagChip, 60, 60);
+    act(() => {
+      hideTip();
+    });
+    fireEvent.mouseOver(tagChip);
+    await expectNoTip();
+
+    // 被 150px 上限截断时才弹（`.hist-row .m .ref`）
+    fakeWidth(tagChip, 200, 60);
     expect((await hover(tagChip)).t).toBe('v1.0.0');
   });
 
@@ -342,7 +354,7 @@ function clickNoop(): void {
 }
 
 describe('文件行 / 目录行 · 原生 title 已撤，气泡挂在 `.p` 上', () => {
-  it('文件行根没有 title；气泡在 `.p` 上，含完整路径与点击语义', async () => {
+  it('文件行根没有 title；气泡在 `.p` 上，内容来自传入的 title', async () => {
     const { container } = render(
       <>
         <FileRow

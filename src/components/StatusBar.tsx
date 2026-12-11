@@ -12,6 +12,7 @@
 import { useEffect, useState, type ReactElement } from 'react';
 
 import * as ipc from '../lib/ipc';
+import { isEllipsized } from '../lib/ellipsis';
 import { opVerb } from '../lib/opKind';
 import { countsLabel, isClean } from '../lib/paths';
 import { pad2, parseTime } from '../lib/time';
@@ -277,16 +278,17 @@ export function StatusBar(): ReactElement {
       ) : null}
 
       <span className="right">
-        {/* F-01：仓库绝对路径放在右侧首位（标题栏的仓库芯片撤掉后，路径挪到这里） */}
-        <span className="sb-path" {...tip(repo?.path ?? '')}>
+        {/* F-01：仓库绝对路径放在右侧首位（标题栏的仓库芯片撤掉后，路径挪到这里）。
+            `.sb-path` 有 260px 上限 + 省略号：没被截断时气泡只是重复行内已有的字。 */}
+        <span className="sb-path" {...tip(repo?.path ?? '', { when: isEllipsized })}>
           {repo?.path ?? ''}
         </span>
         <span>UTF-8</span>
         <span>LF</span>
         {/* 首次加载时别报「0 个提交」：数字还没到就下结论，和列表的空态是同一类假消息 */}
         <span>{log.length === 0 && logLoading ? '读取中…' : `${log.length} 个提交`}</span>
-        {/* 版本号：纯展示，不可点、不提示更新 */}
-        <span className="sb-ver" {...tip(version === '' ? '' : `当前版本 v${version}`)}>
+        {/* 版本号：纯展示，不可点、不提示更新 —— 气泡也删了：行里已经写着「泽吉 vX.Y.Z」 */}
+        <span className="sb-ver">
           泽吉 v{version || '—'}
         </span>
       </span>

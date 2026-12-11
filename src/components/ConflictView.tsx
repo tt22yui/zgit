@@ -880,7 +880,7 @@ export function ConflictView(): ReactElement {
                 disabled={noBlocks}
                 /* v0.3.18（QA 复审 D1）：`stepTo` 只在**当前文件内**的冲突块之间移动，
                    原来说「按文件顺序走，已解决的文件跳过」与代码相反 */
-                {...tip({ title: '下一个冲突块', desc: '移到当前文件的下一个冲突块' })}
+                {...tip('下一个冲突块')}
                 onClick={() => stepTo(1)}
               >
                 →
@@ -941,7 +941,7 @@ export function ConflictView(): ReactElement {
                 disabled={undoStack.current.length === 0}
                 /* v0.3.18（QA 复审 D2）：`undo()` 会 `write(prev, true)` → 后端真的落盘，
                    原来说「不碰文件」与代码相反、也和按钮名「撤销写盘」自相矛盾 */
-                {...tip({ title: '撤销上一次写盘', desc: '把上一次写盘的内容再写回去（文件会被改回上一版）' })}
+                {...tip({ title: '撤销上一次写盘', desc: '把文件写回上一版' })}
                 onClick={undo}
               >
                 撤销
@@ -950,7 +950,7 @@ export function ConflictView(): ReactElement {
                 className="mini"
                 type="button"
                 disabled={redoStack.current.length === 0}
-                {...tip({ title: '重做上一次撤销', desc: '把刚撤销的那次写盘再做一遍' })}
+                {...tip('重做上一次撤销')}
                 onClick={redo}
               >
                 重做

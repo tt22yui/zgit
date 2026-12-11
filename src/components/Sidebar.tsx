@@ -23,6 +23,7 @@ import {
   type ReactElement,
 } from 'react';
 
+import { isEllipsized } from '../lib/ellipsis';
 import { branchFlag } from '../lib/refs';
 import { buildRefTree, type RefFolder, type RefLeaf, type RefNode } from '../lib/refTree';
 import { DEFAULT_SORT, isTimeSort, sortRefs, type SortMode } from '../lib/sort';
@@ -44,6 +45,17 @@ import {
 import { RefContextMenu } from './RefContextMenu';
 import { FloatingMenu, withGroups, type MenuItem } from './FloatingMenu';
 import { tip, tipIcon } from './Tooltip';
+
+/**
+ * 行根挂了气泡、但真正会截断的是行内的名字（`.tag-name` / `.b-name` 才有省略号）。
+ *
+ * `isEllipsized` 只能量元素自己：挂在整行上时 `scrollWidth` 恒等于 `clientWidth`，
+ * 永远判「没截断」—— 气泡要么永不出现，要么无条件出现。所以判据必须查子元素。
+ */
+function nameEllipsized(row: HTMLElement, selector: string): boolean {
+  const name = row.querySelector(selector);
+  return name !== null && isEllipsized(name);
+}
 
 /**
  * 分区里超过这个条数就**默认**收起来（v0.2.0）。
@@ -176,7 +188,7 @@ function SectionShell({
       >
         <IconCaret className="fold-caret" />
         {icon === undefined || icon === null ? null : <span className="side-ico">{icon}</span>}
-        <span className="side-name" {...tip(folded ? '展开' : '收起')}>
+        <span className="side-name">
           {title}
         </span>
         <span className="count">{count}</span>
@@ -236,7 +248,7 @@ function Tree<T>({
               role="button"
               tabIndex={0}
               aria-expanded={!folded}
-              {...tip({ title: folder.path, desc: `单击${folded ? '展开' : '收起'}这个目录` })}
+              {...tip(folder.path)}
               onClick={() => {
                 onToggle(scope, folder.path);
               }}
@@ -856,7 +868,7 @@ export function Sidebar(): ReactElement {
                 style={depthStyle(0)}
                 role="button"
                 tabIndex={0}
-                {...tip(tag.name)}
+                {...tip(tag.name, { when: (el) => nameEllipsized(el, '.tag-name') })}
                 // v0.1.6：标签行同样不再联动历史；右键菜单里保留「查看历史」。
                 onContextMenu={(event) => {
                   openRefMenu(event, 'tag', tag.name);

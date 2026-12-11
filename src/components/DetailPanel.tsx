@@ -11,7 +11,7 @@
  */
 import { useMemo, useState, type ReactElement } from 'react';
 
-import { buildRefChips } from '../lib/refs';
+import { buildRefChips, ORPHANED_TIP } from '../lib/refs';
 import { fullTime } from '../lib/time';
 import { isBusyFor, useAppStore } from '../store';
 import type { FileChange } from '../lib/types';
@@ -519,11 +519,7 @@ export function DetailPanel(): ReactElement {
             {pushState === 'orphaned' ? (
               <span
                 className="d-push is-orphaned"
-                {...tip({
-                  title: '已不在任何分支上',
-                  desc: '重置把它从分支上摘了下来，没被推送过，本地只剩 reflog（默认 30 天后会被 git 清理）。右键「重置…到此版本」可以把它放回分支',
-                  cmd: 'git reflog',
-                })}
+                {...tip({ ...ORPHANED_TIP, cmd: 'git reflog' })}
               >
                 已丢弃
               </span>
