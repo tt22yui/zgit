@@ -65,17 +65,17 @@ describe('历史表头 · 文字与列手柄之间的 6px', () => {
 });
 
 /**
- * 泳道列表头的小树（v1.2.9）。
+ * 泳道列表头的蘑菇（2026-12-13；v1.2.9 起是「三杈小树」）。
  *
  * 这里三条都是「少一条就废」：
  * 1. `bottom: -1px` —— 必须压过表头那 1px 的 `border-bottom`。停在 `bottom: 0` 的话，
- *    梗的下端与首行桩子的上端之间会被分隔线切出一道横口；而「梗与泳道线接成一条」
+ *    柄的下端与首行桩子的上端之间会被分隔线切出一道横口；而「柄与泳道线接成一条」
  *    正是这个图形存在的全部理由。
  * 2. `pointer-events: none` —— 同一格里还挂着改列宽的 `.col-res` 热区（`right: -5px`），
  *    svg 铺满整格就会把热区盖住。拖不动泳道列，比多一个图形严重得多。
- * 3. `overflow: visible` —— 梗的 1.5px 描边有一半落在 viewBox 之外。
+ * 3. `overflow: visible` —— 柄的描边有一半落在 viewBox 之外。
  */
-describe('历史表头 · 泳道列的小树', () => {
+describe('历史表头 · 泳道列的蘑菇', () => {
   it('图形压在表头底边那道 1px 分隔线之上', () => {
     const body = lastRuleBody('.hist-head .h-graph .tree');
     expect(body, '缺少 `.hist-head .h-graph .tree` 规则').not.toBeNull();
@@ -87,8 +87,31 @@ describe('历史表头 · 泳道列的小树', () => {
     expect(lastRuleBody('.hist-head .h-graph .tree')).toMatch(/pointer-events:\s*none/);
   });
 
-  it('梗/杈走 stroke、三颗包走 fill —— 都取泳道色，接缝处不换色', () => {
-    expect(lastRuleBody('.hist-head .h-graph .tree .ink')).toMatch(/stroke:\s*var\(--lane-0\)/);
-    expect(lastRuleBody('.hist-head .h-graph .tree .leaf')).toMatch(/fill:\s*var\(--lane-0\)/);
+  it('柄走 --lane-0：和首行泳道线同一条线、同一个色，接缝不换色', () => {
+    const ink = lastRuleBody('.hist-head .h-graph .tree .ink');
+    expect(ink).toMatch(/stroke:\s*var\(--lane-0\)/);
+  });
+
+  it('柄是 1.5px 纯描边竖线，和泳道线同粗细 —— 接起来才不突兀', () => {
+    const ink = lastRuleBody('.hist-head .h-graph .tree .ink');
+    /* `fill: none` 不能丢：一旦退回填充块，柄会有 3~4 倍于泳道线的宽度，接缝鼓出来。 */
+    expect(ink).toMatch(/fill:\s*none/);
+    /* 1.5 = HistoryList.tsx 里泳道线的 `strokeWidth={1.5}`，两处必须相等。 */
+    expect(ink).toMatch(/stroke-width:\s*1\.5\b/);
+  });
+
+  it('伞盖走主题强调色 --accent、斑点走主题底色 --bg：整颗蘑菇随主题变', () => {
+    const cap = lastRuleBody('.hist-head .h-graph .tree .cap');
+    expect(cap).toMatch(/fill:\s*var\(--accent\)/);
+    expect(cap).toMatch(/stroke:\s*var\(--bg\)/);
+    expect(lastRuleBody('.hist-head .h-graph .tree .leaf')).toMatch(/fill:\s*var\(--bg\)/);
+  });
+
+  it('不写死蘑菇色：三套主题块里没有 mushroom / mush 私有令牌', () => {
+    expect(code).not.toMatch(/--mush-/);
+    for (const theme of ['dark', 'light', 'warm']) {
+      const start = code.indexOf(`[data-theme="${theme}"]`);
+      expect(start, `缺少 [data-theme="${theme}"] 块`).toBeGreaterThan(-1);
+    }
   });
 });

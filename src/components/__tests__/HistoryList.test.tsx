@@ -114,7 +114,7 @@ describe('HistoryList · 五列与哈希列（D-03 / D-06）', () => {
     expect(head?.querySelector('.h-time')?.textContent).toContain('时间');
   });
 
-  it('泳道列的头是三杈各顶一颗包，梗落在 lane 0（x=9）上（v1.2.9）', async () => {
+  it('泳道列的头是一颗蘑菇：伞盖 + 柄 + 白斑，柄落在 lane 0（x=9）上（2026-12-13）', async () => {
     installMockGit({});
     await openRepo();
     const { container } = render(<HistoryList />);
@@ -124,23 +124,29 @@ describe('HistoryList · 五列与哈希列（D-03 / D-06）', () => {
        这一层只是给眼睛的「这里开始是泳道」。 */
     expect(tree?.getAttribute('aria-hidden')).toBe('true');
 
-    // 梗 + 三杈 = 4 段 ink；三颗包 = 3 个 circle
-    expect(tree?.querySelectorAll('path.ink')).toHaveLength(4);
-    expect(tree?.querySelectorAll('circle.leaf')).toHaveLength(3);
+    // 柄走 ink（lane-0，与竖线同色）、伞盖走 cap（主题强调色）、两颗斑点走 leaf（主题底色挖空）
+    expect(tree?.querySelectorAll('path.ink')).toHaveLength(1);
+    expect(tree?.querySelectorAll('path.cap')).toHaveLength(1);
+    expect(tree?.querySelectorAll('.leaf')).toHaveLength(2);
 
-    /* 落点是硬约束：梗的起点必须是 (9,26) —— 往下穿过表头那条 1px 分隔线，接着就是
+    /* 落点是硬约束：柄的起点必须是 (9,26) —— 往下穿过表头那条 1px 分隔线，接着就是
        首行 lane 0 的线（`laneX(0) = 9`）。写成别的 x 就跟泳道错开，这一块会变成浮在
-       表头上的装饰，而「与泳道线接成一条」正是它存在的理由。 */
-    expect(tree?.querySelector('path.ink')?.getAttribute('d')).toMatch(/^M9,26 L9,/);
+       表头上的装饰，而「与泳道线接成一条」正是它存在的理由。换蘑菇不改这条。 */
+    const stemD = tree?.querySelector('path.ink')?.getAttribute('d') ?? '';
+    expect(stemD).toMatch(/^M9,26 L9,[\d.]+\s*$/);
+    /* 柄必须是一条纯直线（只有 M 起笔 + L 收笔），不能退回填充块：填充会让柄比泳道线
+       粗好几倍，接缝鼓出来。粗细由 CSS 的 `stroke-width: 1.5` 钉死，和泳道线同规格。 */
+    expect(stemD.match(/[MLQZA]/g)).toEqual(['M', 'L']);
 
-    /* 三颗包要分到三处、且都在叉口（y=13.4）之上 —— 这一条守的是形状本身：
-       包要是挤在叉口，就又回到「一朵花球」那种读不出结构的画法了。 */
-    const knobs = [...(tree?.querySelectorAll('circle.leaf') ?? [])].map((dot) => ({
+    /* 白斑要落在伞盖上：伞盖 y 范围 5.6~15.6，斑点的 y 必须在这之间、且 x 不撞
+       lane 1（x=22）。守住这条，蘑菇才不会散成一朵云或糊到隔壁泳道。 */
+    const spots = [...(tree?.querySelectorAll('.leaf') ?? [])].map((dot) => ({
       cx: Number(dot.getAttribute('cx')),
       cy: Number(dot.getAttribute('cy')),
     }));
-    expect(knobs.map((dot) => dot.cx).sort((a, b) => a - b)).toEqual([4.2, 9, 13.8]);
-    expect(knobs.every((dot) => dot.cy < 9.4)).toBe(true);
+    expect(spots).toHaveLength(2);
+    expect(spots.every((dot) => dot.cy > 5.6 && dot.cy < 15.6 && dot.cx < 22)).toBe(true);
+    expect(spots.map((dot) => dot.cx).sort((a, b) => a - b)).toEqual([6.1, 11.9]);
   });
 
   it('行内哈希是 7 位短 sha，且不再挂气泡（完整 sha 在右侧详情）', async () => {
