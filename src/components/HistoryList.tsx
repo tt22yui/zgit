@@ -8,9 +8,10 @@
  *   里「为什么列会错位」的说明。列被拖宽、轨道总和超出容器时 grid 自身溢出，
  *   横向滚动 + 表头跟随仍然成立（风险 2）；
  * - 哈希列显示 **7 位短 sha**（`hash.slice(0, 7)`）；完整 40 位只在右侧详情里，
- *   行内**不挂气泡**（v1.2.8：与时间 / 作者 / 徽标一起撤掉，那些提示都在复述行里已有的字）；
- * - ref chip 固定最多 3 个（`REF_CHIP_LIMIT`），剩余收成 `+N`（`title` 给全量名单）——
- *   这是行里**唯一保留**的气泡，因为被折掉的名字别处看不见；
+ *   行内**不挂气泡**（v1.2.8：与时间 / 作者一起撤掉，那些提示都在复述行里已有的字）；
+ * - ref chip 固定最多 3 个（`REF_CHIP_LIMIT`），剩余收成 `+N`（`title` 给全量名单）；
+ *   名条 / chip 只有在**文字真被 CSS 截断**时才挂气泡（判据 `isEllipsized`，与提交信息
+ *   同一个口子）—— 没截断的徽标弹出来只是把行里已有的字重复一遍；
  * - 列宽拖动 / 双击复位见 `useColResize`；≤1280px 隐藏作者列且**保持 4 列**（R-4）。
  * - > 500 行才启用虚拟滚动（R-10）；虚拟层的绝对定位容器同样带 `max-content`。
  */
@@ -512,10 +513,9 @@ export const HistoryRow = memo(function HistoryRow({
 
           行内占位、不做绝对定位：绝对定位一旦算错就会压住提交信息。
 
-          **不挂气泡**（v1.2.8）：名条上写的就是分支名本身，再说一遍没有新信息；
-          名字过长时它按 `max-width: 210px` 截断，要看全名就选中这一行看右侧详情
-          （那里把该提交的全部 ref 都列出来了）。这一行里唯一保留气泡的是被折叠的
-          `+N` —— 那些名字在行里真的看不见，别处也没有出口。
+          **只在被截断时挂气泡**（2026-12-14 回调）：名条 `max-width: 210px`，长分支名
+          （`feature/2026-12/xxx`）在这个宽度里必然出省略号，而行内又没有别的地方能看全名 ——
+          与提交信息同一个判据（`isEllipsized`），没截断就不弹，不重复行里已有的字。
         */}
         {primary === null ? null : (
           <span
@@ -525,6 +525,7 @@ export const HistoryRow = memo(function HistoryRow({
               ['--name-bg' as string]: laneTintVar(row.lane),
               ['--name-line' as string]: laneLineVar(row.lane),
             }}
+            {...tip(primary.label, { when: isEllipsized })}
           >
             {primary.label}
           </span>
@@ -541,13 +542,20 @@ export const HistoryRow = memo(function HistoryRow({
           那里是「这一行到底怎么了」的固定出口，与行内徽标同挂一份说明是两处维护。
         */}
         {orphaned ? <span className="ref orphaned">已丢弃</span> : null}
+        {/* chip 的顺序由 `compareChips` 排好（本地 → 远程 → 标签，组内当前 / main / 名称）；
+            单个 chip 被 `max-width: 150px` 截断时挂气泡给全名 —— 分支名越长越可能是
+            唯一能区分它的那段（`feature/fix-xxx` 们的前缀全一样），省略号一盖就分不清了。 */}
         {shown.map((chip) => (
-          <span key={`${chip.kind}-${chip.name}`} className={`ref ${chip.kind}`}>
+          <span
+            key={`${chip.kind}-${chip.name}`}
+            className={`ref ${chip.kind}`}
+            {...tip(chip.label, { when: isEllipsized })}
+          >
             {chip.label}
           </span>
         ))}
-        {/* `+N` 是这一行里唯一还留气泡的徽标：被折叠掉的那些 ref 名行里看不见，
-            别处（详情面板的分支栏）也只列当前这条提交的 ref —— 去掉等于没入口。 */}
+        {/* `+N` 的气泡是**无条件**的（与上面两个「截断才弹」不同）：被折叠掉的那些 ref 名
+            行里根本看不见，别处（详情面板的分支栏）也只列当前这条提交的 ref —— 去掉等于没入口。 */}
         {hidden > 0 ? (
           <span className="ref more" {...tip(hiddenNames.join(', '))}>
             +{hidden}

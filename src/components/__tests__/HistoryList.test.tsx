@@ -225,6 +225,71 @@ describe('HistoryList · ref chip 收敛（D-07）', () => {
   });
 });
 
+/* ============ 徽标「被截断才弹气泡」（2026-12-14） ============ */
+
+describe('HistoryList · 徽标截断才弹气泡', () => {
+  /*
+   * 名条 / chip 都是 `overflow: hidden` + `text-overflow: ellipsis` + `max-width`，
+   * 长分支名在行内只剩前半截；而 v1.2.8 把这两处气泡整批撤了（理由：没截断时只是
+   * 复述行里已有的字）。现在折中：**判据沿用提交信息那一套**（`isEllipsized`），
+   * 只有真的被裁掉才弹。
+   *
+   * jsdom 没有布局，所有元素的 `scrollWidth` / `clientWidth` 都是 0 —— 所以
+   * 「被截断」这一档必须手动把两个读数架上去；「没截断」就是默认的 0/0。
+   */
+  function truncate(el: Element): void {
+    Object.defineProperty(el, 'scrollWidth', { configurable: true, value: 190 });
+    Object.defineProperty(el, 'clientWidth', { configurable: true, value: 150 });
+  }
+
+  const longBranches: BranchSet = {
+    local: [
+      { name: 'main', isRemote: false, commitHash: '9b43b16aa', upstream: null, ahead: 0, behind: 0, isCurrent: true },
+      { name: 'feature/2026-12-history-badges', isRemote: false, commitHash: '9b43b16aa', upstream: null, ahead: 0, behind: 0, isCurrent: false },
+    ],
+    remote: [],
+    tags: [],
+  };
+
+  async function mountWithLongBranch(): Promise<HTMLElement> {
+    installMockGit({});
+    await openRepo();
+    await act(async () => {
+      useAppStore.setState({ branches: longBranches });
+    });
+    return renderList();
+  }
+
+  it('名条被截断 → 悬停给全名', async () => {
+    const container = await mountWithLongBranch();
+    // main 是 head，被摘成名条；长分支留在 chip 里
+    const nametag = container.querySelector('.hist-row .nametag') as HTMLElement;
+    expect(nametag.textContent).toBe('main');
+    truncate(nametag);
+    expect((await tipOf(nametag)).t).toBe('main');
+  });
+
+  it('chip 被截断 → 悬停给完整分支名', async () => {
+    const container = await mountWithLongBranch();
+    const chip = container.querySelector('.hist-row .ref.local') as HTMLElement;
+    expect(chip.textContent).toBe('feature/2026-12-history-badges');
+    truncate(chip);
+    expect((await tipOf(chip)).t).toBe('feature/2026-12-history-badges');
+  });
+
+  it('没被截断 → 悬停不弹（不重复行里已有的字）', async () => {
+    const container = await mountWithLongBranch();
+    const nametag = container.querySelector('.hist-row .nametag') as HTMLElement;
+    const chip = container.querySelector('.hist-row .ref.local') as HTMLElement;
+    fireEvent.mouseOver(nametag);
+    await sleep(800);
+    expect(screen.queryByRole('tooltip')).toBeNull();
+    fireEvent.mouseOver(chip);
+    await sleep(800);
+    expect(screen.queryByRole('tooltip')).toBeNull();
+  });
+});
+
 /*
  * HEAD 位置标记（v0.3.12 → v1.2.8 换形）：原来是「左缘竖条 + 当前徽标」，
  * 现在只在泳道列画一枚小箭头（`.head-arrow`），行里不再出现「当前」字样。
