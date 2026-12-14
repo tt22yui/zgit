@@ -109,7 +109,7 @@ describe('buildRefChips', () => {
     expect(chips.get('aaa1111')).toEqual([{ kind: 'tag', name: 'v0.1.0', label: 'v0.1.0' }]);
   });
 
-  it('同一提交多个 ref 时按 head → local → remote → tag 排序', () => {
+  it('同一提交多个 ref 时本地分支在前、远程紧跟其后', () => {
     const chips = buildRefChips(branches);
     expect(chips.get('ccc3333')?.map((chip) => chip.kind)).toEqual(['head', 'remote']);
     expect(chips.get('bbb2222')?.map((chip) => chip.kind)).toEqual(['local', 'remote']);
@@ -210,7 +210,7 @@ describe('capChips / chip 权重（D-07）', () => {
     expect(capChips(chips).hiddenNames).toEqual(['d']);
   });
 
-  it('排序权重 head > local > tag > remote', () => {
+  it('排序权重：本地分支组（含当前分支）→ 远程分支组 → 标签', () => {
     const branches: BranchSet = {
       local: [
         { name: 'main', isRemote: false, commitHash: 'h1', upstream: null, ahead: 0, behind: 0, isCurrent: true },
@@ -222,7 +222,48 @@ describe('capChips / chip 权重（D-07）', () => {
       tags: [{ name: 'v1.0.0', commitHash: 'h1', creatorDate: '2026-01-01T00:00:00+08:00' }],
     };
     const chips = buildRefChips(branches).get('h1') ?? [];
-    expect(chips.map((item) => item.kind)).toEqual(['head', 'local', 'tag', 'remote']);
+    expect(chips.map((item) => item.kind)).toEqual(['head', 'local', 'remote', 'tag']);
+  });
+
+  it('组内排序：当前分支 → main → 其他分支按名称', () => {
+    const at = (name: string, isCurrent = false): Branch => ({
+      name,
+      isRemote: false,
+      commitHash: 'h1',
+      upstream: null,
+      ahead: 0,
+      behind: 0,
+      isCurrent,
+    });
+    const branches: BranchSet = {
+      // 故意乱序喂入，验证的是排序器而不是后端输出顺序
+      local: [at('feature/z'), at('main'), at('develop', true), at('feature/a')],
+      remote: [
+        { ...at('origin/feature/b'), isRemote: true },
+        { ...at('origin/main'), isRemote: true },
+        { ...at('origin/feature/a'), isRemote: true },
+      ],
+      tags: [{ name: 'v1.0.0', commitHash: 'h1', creatorDate: '2026-01-01T00:00:00+08:00' }],
+    };
+    const chips = buildRefChips(branches).get('h1') ?? [];
+    expect(chips.map((item) => item.name)).toEqual([
+      // 本地组：当前分支固定第一（泳道名条摘它），再 main，再按名称
+      'develop',
+      'main',
+      'feature/a',
+      'feature/z',
+      // 远程组：origin/main 优先，再按名称
+      'origin/main',
+      'origin/feature/a',
+      'origin/feature/b',
+      // 标签组殿后
+      'v1.0.0',
+    ]);
+  });
+
+  it('当前分支是 main 时它既是 head 又在最前（不重复出现）', () => {
+    const chips = buildRefChips(branches).get('ccc3333') ?? [];
+    expect(chips.map((item) => item.name)).toEqual(['main', 'origin/main']);
   });
 });
 

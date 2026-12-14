@@ -220,8 +220,8 @@ describe('HistoryList · ref chip 收敛（D-07）', () => {
     expect(chips).toHaveLength(4);
     const more = firstRow?.querySelector('.ref.more');
     expect(more?.textContent).toBe('+1');
-    // main 已经是名条了，剩下的按权重排：本地两支 → 标签 → 远程，折掉的只有 remote
-    expect((await tipOf(more as Element)).t).toBe('origin/main');
+    // main 已经是名条了，剩下的按权重排：本地两支 → 远程 → 标签，折掉的是殿后的标签
+    expect((await tipOf(more as Element)).t).toBe('v1.0.0');
   });
 });
 

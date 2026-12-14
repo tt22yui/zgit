@@ -49,20 +49,62 @@ export interface RefFilter {
   short?: 'current';
 }
 
-/** chip 的稳定排序权重：HEAD → 本地 → 标签 → 远程（v0.3 D-07 改序）。 */
-function chipWeight(kind: RefKind): number {
+/**
+ * chip 的分组权重：本地分支组 → 远程分支组 → 标签组（2026-12-14 改序，前身 D-07）。
+ *
+ * 历史行一行里最先要回答的是「这条提交在我哪条线上」：本地分支（含当前分支）
+ * 权重最高，其次是它对应的远程分支，最后才是标签 —— 标签只是时间刻度，不是泳道。
+ */
+function chipGroup(kind: RefKind): number {
   switch (kind) {
     case 'head':
-      return 0;
     case 'local':
+      return 0;
+    case 'remote':
       return 1;
     case 'tag':
       return 2;
-    case 'remote':
-      return 3;
     default:
-      return 4;
+      return 3;
   }
+}
+
+/** 名称比较器：与 `lib/sort.ts` 同一规则（`numeric` 让 `v1.2.9` < `v1.2.10`）。 */
+const CHIP_COLLATOR = new Intl.Collator('zh', { numeric: true, sensitivity: 'base' });
+
+/** 分支名去掉 remote 前缀后是否是 main（`origin/main` 也算）。 */
+function isMainBranch(chip: RefChip): boolean {
+  const short = chip.kind === 'remote' ? remoteShortName(chip.name) : chip.name;
+  return short === 'main';
+}
+
+/**
+ * 组内比较（调用前两者同组）：当前分支 → main → 按名称。
+ *
+ * - 当前分支（`head`）永远排本地组第一：泳道名条摘的就是它（见 `splitPrimaryBranch`），
+ *   若它按名称让位给 main，名条会指到别的分支上去；
+ * - 其余分支 main 优先，再按名称自然序 —— 用户要的是「一眼看到主干，再看活分支」；
+ * - 标签组不排（返回 0），保持后端 `for-each-ref` 的顺序（稳定排序不会打乱）。
+ */
+function compareInGroup(a: RefChip, b: RefChip): number {
+  if (a.kind === 'head' || b.kind === 'head') {
+    return (a.kind === 'head' ? 0 : 1) - (b.kind === 'head' ? 0 : 1);
+  }
+  if (a.kind === 'tag' || b.kind === 'tag') {
+    return 0;
+  }
+  const aMain = isMainBranch(a);
+  const bMain = isMainBranch(b);
+  if (aMain !== bMain) {
+    return aMain ? -1 : 1;
+  }
+  return CHIP_COLLATOR.compare(a.name, b.name);
+}
+
+/** chip 的稳定排序：先按分组权重，再按组内规则（见 {@link compareInGroup}）。 */
+function compareChips(a: RefChip, b: RefChip): number {
+  const group = chipGroup(a.kind) - chipGroup(b.kind);
+  return group !== 0 ? group : compareInGroup(a, b);
 }
 
 /**
@@ -106,7 +148,7 @@ export interface PrimaryBranchSplit {
 /**
  * 把「这一行的第一个分支」摘出来给泳道名条用。
  *
- * 判据：`chips` 是 `buildRefChips` 的产物（已按 `chipWeight` 排好 head → local → tag → remote），
+ * 判据：`chips` 是 `buildRefChips` 的产物（已按 `compareChips` 排好 本地 → 远程 → 标签），
  * 所以**第一个 `kind !== 'tag'`** 就是优先级最高的分支。
  *
  * 三条边界（都由调用方的用例钉住）：
@@ -135,7 +177,8 @@ export function remoteShortName(name: string): string {
  * `BranchSet` → `Map<commitHash, RefChip[]>`。
  *
  * 同一个提交可能同时被本地分支、远程分支、标签引用，返回顺序固定为
- * head → local → remote → tag，同类型内保持 git 输出顺序（`for-each-ref` 已排序）。
+ * 本地分支组（当前分支 → main → 名称）→ 远程分支组（main → 名称）→ 标签组（原序），
+ * 见 `compareChips`。
  */
 export function buildRefChips(branches: BranchSet): Map<string, RefChip[]> {
   const map = new Map<string, RefChip[]>();
@@ -177,7 +220,7 @@ export function buildRefChips(branches: BranchSet): Map<string, RefChip[]> {
   }
 
   for (const list of map.values()) {
-    list.sort((a, b) => chipWeight(a.kind) - chipWeight(b.kind));
+    list.sort(compareChips);
   }
   return map;
 }
