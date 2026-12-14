@@ -19,7 +19,7 @@ import { RepoTabs } from '../RepoTabs';
 import { ModalHost } from '../Modal';
 import { TooltipLayer } from '../Tooltip';
 import { useAppStore } from '../../store';
-import type { TabMeta } from '../../lib/tabs';
+import { EMPTY_BRANCHES, defaultUi, type TabMeta, type TabSnapshot } from '../../lib/tabs';
 import type { RepoSnapshot } from '../../lib/types';
 
 function repoOf(path: string, name: string): RepoSnapshot {
@@ -53,6 +53,28 @@ function meta(name: string, extra: Partial<TabMeta> = {}): TabMeta {
     group: null,
     pin: null,
     ...extra,
+  };
+}
+
+/** 非激活标签的最小数据片：这里只关心 `data.repo.ahead`（未推送提交数）。 */
+function snapshotOf(path: string, name: string, ahead: number): TabSnapshot {
+  const tabMeta = meta(name);
+  return {
+    ui: defaultUi({ pushAfter: false }),
+    meta: tabMeta,
+    data: {
+      repo: { ...repoOf(path, name), ahead },
+      branches: EMPTY_BRANCHES,
+      log: [],
+      hasMore: false,
+      status: null,
+      stashList: [],
+      remoteTags: null,
+      commitDetail: null,
+      stashDetail: null,
+      lastRefreshAt: 0,
+      remoteTagsAt: 0,
+    },
   };
 }
 
@@ -283,6 +305,62 @@ describe('RepoTabs', () => {
     await waitFor(() => {
       expect(screen.getByRole('tooltip').querySelector('.ti-t')).toHaveTextContent('repo-b');
       expect(screen.getByRole('tooltip').querySelector('.ti-d')).toHaveTextContent('D:/b');
+    });
+  });
+
+  it('tooltip 追加未提交文件 / 未推送提交的个数（激活与非激活标签都算）', async () => {
+    useAppStore.setState({
+      openTabs: [A, B],
+      activeTab: A,
+      repo: { ...repoOf(A, 'repo-a'), ahead: 2 },
+      status: { changes: [], stagedCount: 0, unstagedCount: 0 },
+      tabMeta: {
+        [A]: meta('repo-a', { dirty: true, changeCount: 2 }),
+        [B]: meta('repo-b', { dirty: true, changeCount: 3 }),
+      },
+      // 非激活标签的 ahead 存在自己的数据片里
+      perRepo: { [B]: snapshotOf(B, 'repo-b', 1) },
+    });
+    const { container } = render(
+      <>
+        <RepoTabs />
+        <TooltipLayer />
+      </>,
+    );
+
+    fireEvent.mouseOver(container.querySelector(`[data-tab="${A}"]`) as HTMLElement);
+    await waitFor(() => {
+      const desc = screen.getByRole('tooltip').querySelector('.ti-d');
+      expect(desc).toHaveTextContent('2 个未提交文件');
+      expect(desc).toHaveTextContent('2 个未推送提交');
+    });
+
+    fireEvent.mouseOver(container.querySelector(`[data-tab="${B}"]`) as HTMLElement);
+    await waitFor(() => {
+      const desc = screen.getByRole('tooltip').querySelector('.ti-d');
+      expect(desc).toHaveTextContent('3 个未提交文件');
+      expect(desc).toHaveTextContent('1 个未推送提交');
+    });
+  });
+
+  it('干净且已推送的标签：tooltip 只有路径，不出现个数行', async () => {
+    useAppStore.setState({
+      activeTab: A,
+      repo: { ...repoOf(A, 'repo-a'), ahead: 0 },
+      tabMeta: { [A]: meta('repo-a'), [B]: meta('repo-b') },
+      perRepo: {},
+    });
+    const { container } = render(
+      <>
+        <RepoTabs />
+        <TooltipLayer />
+      </>,
+    );
+    fireEvent.mouseOver(container.querySelector(`[data-tab="${A}"]`) as HTMLElement);
+    await waitFor(() => {
+      const desc = screen.getByRole('tooltip').querySelector('.ti-d');
+      expect(desc).toHaveTextContent('D:/a');
+      expect(desc?.textContent).toBe('D:/a');
     });
   });
 

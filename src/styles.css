@@ -8852,6 +8852,9 @@ select:focus-visible,
   font-size: var(--fs-xs);
   color: var(--text-3);
   line-height: 1.55;
+  /* 说明行可能是多行（标签气泡：路径 + 未提交 / 未推送个数），保留调用方给的 `\n`；
+     普通句子不含换行，行为与 `normal` 一致，只在有 `\n` 的地方多断一行。 */
+  white-space: pre-line;
 }
 .tip .ti-c {
   margin-top: 4px;

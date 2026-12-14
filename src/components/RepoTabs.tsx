@@ -119,6 +119,8 @@ export function RepoTabs(): ReactElement {
   const tabMeta = useAppStore((state) => state.tabMeta);
   const groups = useAppStore((state) => state.groups);
   const repo = useAppStore((state) => state.repo);
+  // 非激活标签的「未推送提交数」只能从这里拿：`repo` 只镜像当前标签
+  const perRepo = useAppStore((state) => state.perRepo);
   const overlay = useAppStore((state) => state.overlay);
   const switchTab = useAppStore((state) => state.switchTab);
   const openLazyTab = useAppStore((state) => state.openLazyTab);
@@ -662,6 +664,27 @@ export function RepoTabs(): ReactElement {
     const color = zone.kind === 'group' ? zone.color : null;
 
     /*
+     * 悬浮提示里的两个「个数」（2026-12-14）。
+     *
+     * - 未提交文件：`tabMeta.changeCount` 对激活 / 非激活都一样准 —— 它由 `applyStatus`
+     *   和 `saveCurrent` 两条路同步维护，不必再单独读 `status`（少一个订阅，也就少一次
+     *   全标签条重渲染）；
+     * - 未推送提交：只有激活标签的 `repo.ahead` 是实时的，其余标签在上次切走时存进了
+     *   `perRepo[path].data.repo`。`null` = 没有上游（数字没有意义）→ 按 0 处理。
+     *
+     * 为 0 的那一项不占行：只有真正有东西时才在提示里加一行，两个都干净就只剩路径。
+     */
+    const changeCount = meta?.changeCount ?? 0;
+    const ahead = on ? (repo?.ahead ?? 0) : (perRepo[path]?.data.repo?.ahead ?? 0);
+    const counts: string[] = [];
+    if (loaded && changeCount > 0) {
+      counts.push(`${changeCount} 个未提交文件`);
+    }
+    if (loaded && ahead > 0) {
+      counts.push(`${ahead} 个未推送提交`);
+    }
+
+    /*
      * 拖动中：自己降透明（CSS 只降内容、不降底色，见 styles.css），表示「它原本在这儿」。
      * 落点**不在这张标签上表达** —— 那枚浮标（`.rt-seam`）是挂在 body 上的独立层，
      * 见文件上半段「拖动排序」那三条约束。
@@ -692,7 +715,8 @@ export function RepoTabs(): ReactElement {
          */
         {...tip({
           title: name,
-          desc: loaded ? path : `${path}（未加载，点击打开）`,
+          // 说明行第一行仍是完整路径（或未加载提示），两个计数各占一行，读起来不挤
+          desc: [loaded ? path : `${path}（未加载，点击打开）`, ...counts].join('\n'),
         })}
         onPointerDown={(event) => {
           beginDrag(path, event);

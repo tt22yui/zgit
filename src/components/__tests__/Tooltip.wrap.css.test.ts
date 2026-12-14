@@ -72,4 +72,8 @@ describe('气泡 · 长名字必须折行', () => {
   it('命令行仍保留换行（多条命令不能挤成一行）', () => {
     expect(block('.tip .ti-c')).toContain('white-space: pre-wrap');
   });
+
+  it('说明行保留换行（标签气泡的路径 + 未提交 / 未推送个数各占一行）', () => {
+    expect(block('.tip .ti-d')).toContain('white-space: pre-line');
+  });
 });
