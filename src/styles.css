@@ -2729,6 +2729,29 @@ body.is-pane-resizing { cursor: col-resize; user-select: none; }
   user-select: text;
 }
 
+/*
+ * 首行标题（2026-12-14 之前这里只靠 `word-break` 折行、没有任何上限）。
+ *
+ * **为什么必须封顶**：这是结构问题，不是排版口味。`.detail` 是纵向 flex 列，
+ * `.d-files` 用 `flex: 1 1 auto` 吃剩余高度、自己才是滚动容器；而 `.d-head`
+ * 既没有 `max-height` 也没有自己的滚动条，默认 `min-height: auto` 也不会收缩。
+ * 于是首行写多长，`.d-head` 就长多高 —— 400px 宽、`--fs-lg` 下大约 24 字一行，
+ * 一句 300 字（贴日志、`Merge branch '超长分支名' into '超长分支名'` 这类自动生成的
+ * 首行都是常态）就是十几行，把「变更文件」压到 0 高：那片列表被压扁之后连滚都滚不了，
+ * 整块 E 区等于废了。
+ *
+ * 2 行是折中（先定 3 行，看着偏厚改成 2）：正常标题（含长 scope）一行就读完，
+ * 合并提交那种「两截分支名」正好两行，真超了再靠下面两个出口读全。
+ *
+ * **没有展开态**（2026-12-14 二次收口）：第一版做了「点标题切换 `is-open`」，后来
+ * 拿掉了 —— 同一屏里选中不同提交时标题高度会跟着变，下面的元信息与文件列表跟着跳；
+ * 而且 500 字硬上限在，展开也只看得到 500 字。全文统一只走悬停气泡
+ * （`isClampedY` 判定真被卡住才弹，见 `DetailPanel.tsx` 的 `titleTip`）。
+ *
+ * `max-height` 与 `-webkit-line-clamp` 同值重复表达同一件事：clamp 在 `display`
+ * 被别处改掉、或旧 WebView2 不认时，这条仍然把盒子钉在 2 行，`overflow: hidden`
+ * 兜住溢出的半个字。`1.5em` 就是 `line-height: 1.5`，两边必须一起改。
+ */
 .d-msg {
   color: var(--text);
   font-size: var(--fs-lg);
@@ -2736,6 +2759,11 @@ body.is-pane-resizing { cursor: col-resize; user-select: none; }
   line-height: 1.5;
   margin: 0 0 8px;
   word-break: break-word;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  max-height: calc(1.5em * 2);
+  overflow: hidden;
 }
 .d-msg .scope { color: var(--accent); font-weight: 600; }
 

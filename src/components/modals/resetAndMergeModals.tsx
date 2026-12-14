@@ -6,6 +6,7 @@
  */
 import { useEffect, useState, type ReactElement } from 'react';
 
+import { clipTip } from '../../lib/clip';
 import type { MergePreview } from '../../lib/types';
 import { shortTime } from '../../lib/time';
 import { useAppStore } from '../../store';
@@ -96,7 +97,7 @@ export function ResetCommitModal({ hash, msg }: { hash: string; msg: string }): 
           <span className="reset-v">
             <IconBranch className="branch-ico" />
             <span className="mono">{hash.slice(0, 7)}</span>
-            <span className="reset-msg" {...tip(msg)}>
+            <span className="reset-msg" {...tip(clipTip(msg, { clipHint: '完整内容请复制提交日志查看' }))}>
               {msg === '' ? '（没有提交信息）' : msg}
             </span>
           </span>

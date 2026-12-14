@@ -35,6 +35,7 @@ import {
   type GraphTerminal,
 } from '../lib/graph';
 import { buildRefChips, capChips, splitPrimaryBranch, type RefChip } from '../lib/refs';
+import { clipTip } from '../lib/clip';
 import { isEllipsized } from '../lib/ellipsis';
 import { baseName, dirName } from '../lib/paths';
 import { rememberScroll, takeScroll } from '../lib/scrollMemory';
@@ -488,6 +489,9 @@ export const HistoryRow = memo(function HistoryRow({
             还挡住下面两行历史；
           - `wide` 把气泡放宽到 460px：一句 60 字的提交信息折两行就能读完，
             默认 300px 会折成一根四行的竖条。
+          - **主行最多 500 字**（2026-12-14，`clipTip`）：「切了首行就够了」在
+            「把整段日志写进 `-m`」面前不成立 —— 首行本身就能几千字，460px 宽的气泡
+            当场折成几十行、糊住半屏历史。超出的不进气泡，也不做「看更多」入口。
 
           spread 在组件自己的 render 里是安全的：`memo` 只浅比较**父传进来的 props**，
           这些 handler 不进 props、不参与比较（反过来的写法才有问题 —— 见 `FileRow`）。
@@ -498,7 +502,9 @@ export const HistoryRow = memo(function HistoryRow({
         */}
         <span
           className="msg"
-          {...tip({ title: subject, wide: true }, { when: isEllipsized })}
+          {...tip(clipTip(subject, { clipHint: '完整内容请复制提交日志查看' }), {
+            when: isEllipsized,
+          })}
         >
           {commit.msg}
         </span>

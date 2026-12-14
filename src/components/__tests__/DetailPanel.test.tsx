@@ -16,7 +16,7 @@ import userEvent from '@testing-library/user-event';
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
 
 import { DetailPanel } from '../DetailPanel';
-import { TooltipLayer } from '../Tooltip';
+import { TooltipLayer, hideTip } from '../Tooltip';
 import { change, installMockGit, invokeMock, textPreview } from '../../test/gitMock';
 import { useAppStore } from '../../store';
 
@@ -572,5 +572,173 @@ describe('DetailPanel · 文件行的状态是图标徽标', () => {
 
     // 整行文本只有「路径 + 行数」，字母时代的那个 `M` 不再出现
     expect(row.textContent).toBe('src/App.tsx+12-3');
+  });
+});
+
+/* ==================== 2026-12-14：首行超长不再吃满整块 E 区 ==================== */
+
+describe('DetailPanel · 提交首行超长', () => {
+  /**
+   * 截图里的那条 `Merge branch 'zhangjian1110' into 'model'`：合并提交的首行由 git /
+   * GitLab 按分支名拼出来，分支名一长首行就跟着长；再加上有人习惯把整段日志塞进
+   * `-m`，首行几百字是真实会发生的输入。
+   *
+   * 结构上的故障是：`.d-head` 没有高度上限、也不滚动，`.d-files` 才是 E 区唯一的
+   * 滚动容器（`flex: 1 1 auto`）—— 标题越长，文件列表被压得越扁，最后压到 0 高连
+   * 滚都滚不了。修法分两层，这里钉的是**行为层**（行数封顶在 `styles.css`，
+   * 由 `detailMsg.css.test.ts` 钉住）。
+   */
+  const longMsg = `Merge branch '${'feature/very-long-branch-name-'.repeat(8)}' into 'model'`;
+
+  const longLog = [
+    {
+      hash: '9b43b16aa',
+      shortHash: '9b43b16',
+      msg: longMsg,
+      author: 'tianlan',
+      authorEmail: 'tianlan@example.com',
+      ts: '2026-10-26T19:43:00+08:00',
+      parents: ['21f0e08aa'],
+      isMerge: true,
+      unpushed: false,
+    },
+    {
+      hash: '21f0e08aa',
+      shortHash: '21f0e08',
+      msg: 'chore: 忽略构建/渲染临时产物',
+      author: 'tianlan',
+      authorEmail: 'tianlan@example.com',
+      ts: '2026-10-26T19:40:00+08:00',
+      parents: [],
+      isMerge: false,
+      unpushed: false,
+    },
+  ];
+
+  it('首行一个字都不丢（截断只交给 CSS，不在 JS 里砍字符串）', async () => {
+    installMockGit({ log: longLog });
+    await openHistory();
+
+    const { container } = render(<DetailPanel />);
+    expect(container.querySelector('.d-msg')?.textContent).toBe(longMsg);
+    // 也没有退化成原生 `title`（全站只用自绘 .tip）
+    expect(container.querySelector('.d-msg')?.hasAttribute('title')).toBe(false);
+  });
+
+  it('点标题不再展开：没有 onClick、没有 is-open（2026-12-14 二次收口）', async () => {
+    installMockGit({ log: longLog });
+    await openHistory();
+
+    const { container } = render(<DetailPanel />);
+    const title = container.querySelector('.d-msg') as HTMLElement;
+    fireEvent.click(title);
+
+    // 类名只有一个 `d-msg`：既不展开，也没有任何「展开中」的痕迹
+    expect(title.className).toBe('d-msg');
+    expect(container.querySelector('.d-msg.is-open')).toBeNull();
+  });
+
+  /**
+   * 500 字硬上限（用户口径）：标题最多 2 行、点击不展开，气泡是唯一的全文出口；
+   * 但气泡本身也封 500 字 —— 首行写成几千字时，460px 宽的气泡会折成几十行糊住窗口。
+   * 超过 500 字的部分**不进 DOM**，想看全走右键「复制提交日志」到编辑器。
+   */
+  describe('500 字上限', () => {
+    const head = 'fix: 一次性导入 TPMS 全量日志 '; // 让裁剪点落在一眼能认的位置
+    // 尾巴放一个唯一标记：断言「第 501 个字之后就没了」时，`x` 满篇都是、断不出来
+    const hugeMsg = `${head}${'x'.repeat(900)}TAIL-UNIQUE-END`;
+
+    const hugeLog = [{ ...longLog[0]!, msg: hugeMsg }, longLog[1]!];
+
+    /** jsdom 没有布局：要判「被卡住」得手动把两个读数架上去。 */
+    function clamp(el: Element): void {
+      Object.defineProperty(el, 'scrollHeight', { configurable: true, value: 120 });
+      Object.defineProperty(el, 'clientHeight', { configurable: true, value: 45 });
+    }
+
+    it('标题只渲染前 500 字（没有任何尾注、也不留多余的字）', async () => {
+      installMockGit({ log: hugeLog });
+      await openHistory();
+
+      const { container } = render(<DetailPanel />);
+      const title = container.querySelector('.d-msg') as HTMLElement;
+      // `CommitMessage` 会把 `fix:` 拆进 `.scope`，拼回来的 `textContent` 就是原文前缀
+      expect(title.textContent).toBe(hugeMsg.slice(0, 500));
+      // 没有尾注节点（展开态撤掉后，尾注看不见就不该留在 DOM 里）
+      expect(title.querySelector('.d-msg-cut')).toBeNull();
+      // 第 501 个字起，一个字都不在面板里
+      expect(title.textContent).not.toContain('TAIL-UNIQUE-END');
+    });
+
+    it('点标题也不改变渲染：仍然 500 字、仍然没有展开态', async () => {
+      installMockGit({ log: hugeLog });
+      await openHistory();
+
+      const { container } = render(<DetailPanel />);
+      const title = container.querySelector('.d-msg') as HTMLElement;
+      fireEvent.click(title);
+
+      expect(title.className).toBe('d-msg');
+      expect(title.textContent).toBe(hugeMsg.slice(0, 500));
+    });
+
+    it('短于 500 字但超两行 → 气泡给全文，并说明「已折叠」', async () => {
+      installMockGit({ log: longLog });
+      await openHistory();
+
+      const { container } = render(
+        <>
+          <DetailPanel />
+          <TooltipLayer />
+        </>,
+      );
+      const title = container.querySelector('.d-msg') as HTMLElement;
+      clamp(title);
+
+      hideTip();
+      fireEvent.mouseOver(title);
+      const bubble = await waitFor(
+        () => {
+          const found = screen.getByRole('tooltip');
+          expect(found.querySelector('.ti-t')?.textContent).toBe(longMsg);
+          return found;
+        },
+        { timeout: 2000 },
+      );
+
+      expect(bubble.querySelector('.ti-d')?.textContent).toContain('已折叠');
+      expect(bubble.querySelector('.ti-d')?.textContent).toContain('复制提交日志');
+    });
+
+    it('悬停气泡也只到 500 字，并在说明行交代总字数', async () => {
+      installMockGit({ log: hugeLog });
+      await openHistory();
+
+      const { container } = render(
+        <>
+          <DetailPanel />
+          <TooltipLayer />
+        </>,
+      );
+      const title = container.querySelector('.d-msg') as HTMLElement;
+      clamp(title);
+
+      hideTip();
+      fireEvent.mouseOver(title);
+      // 气泡是模块级单例：等它变成**这一颗**（主行 500 字 + 省略号）再断言，
+      // 否则读到上一个用例残留的（那会是假绿/假红）
+      const bubble = await waitFor(
+        () => {
+          const found = screen.getByRole('tooltip');
+          expect(Array.from(found.querySelector('.ti-t')?.textContent ?? '')).toHaveLength(501);
+          return found;
+        },
+        { timeout: 2000 },
+      );
+
+      expect(bubble.querySelector('.ti-t')?.textContent?.endsWith('…')).toBe(true);
+      expect(bubble.querySelector('.ti-d')?.textContent).toContain(String(hugeMsg.length));
+      expect(bubble.querySelector('.ti-d')?.textContent).toContain('复制提交日志');
+    });
   });
 });

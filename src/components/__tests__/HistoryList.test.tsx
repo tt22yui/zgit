@@ -903,3 +903,44 @@ describe('HistoryList · 泳道端头', () => {
     expect(container.querySelector('.cap-end')).toBeNull();
   });
 });
+
+/*
+ * 提交信息气泡的 **500 字上限**（2026-12-14，与详情标题同一条口径）。
+ *
+ * 首行本身就能有几千字（把整段日志写进 `-m`）：460px 宽的气泡会折成几十行、糊住
+ * 半屏历史。所以气泡与详情标题共用 `lib/clip.ts` 的 `MSG_CLIP_CHARS`，
+ * 超出的部分不进气泡，也不提供应用内入口（想看全走右键「复制提交日志」）。
+ */
+describe('HistoryList · 提交信息气泡的 500 字上限', () => {
+  const hugeMsg = `fix: 一次性导入 TPMS 全量日志 ${'x'.repeat(900)}TAIL-UNIQUE-END`;
+
+  /** jsdom 没有布局：要判「被截断」得手动把两个读数架上去。 */
+  function ellipsize(el: Element): void {
+    Object.defineProperty(el, 'scrollWidth', { configurable: true, value: 9000 });
+    Object.defineProperty(el, 'clientWidth', { configurable: true, value: 300 });
+  }
+
+  it('悬停气泡主行只到 500 字，说明行交代总字数', async () => {
+    installMockGit({});
+    await openRepo();
+    // 换掉这一行的提交信息（后端 `msg` 就是 `%s`，本来就只可能是首行）
+    act(() => {
+      const log = useAppStore.getState().log as Commit[];
+      useAppStore.setState({ log: log.map((row, i) => (i === 0 ? { ...row, msg: hugeMsg } : row)) });
+    });
+
+    const container = renderList();
+    const msg = container.querySelector('.hist-row .msg') as HTMLElement;
+    ellipsize(msg);
+
+    hideTip();
+    fireEvent.mouseOver(msg);
+    const bubble = await waitFor(() => screen.getByRole('tooltip'), { timeout: 2000 });
+
+    const line = bubble.querySelector('.ti-t')?.textContent ?? '';
+    expect(Array.from(line)).toHaveLength(501); // 500 字 + 省略号
+    expect(line.endsWith('…')).toBe(true);
+    expect(line).not.toContain('TAIL-UNIQUE-END');
+    expect(bubble.querySelector('.ti-d')?.textContent).toContain(String(hugeMsg.length));
+  });
+});

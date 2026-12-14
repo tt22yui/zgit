@@ -23,6 +23,7 @@ import {
   type ReactElement,
 } from 'react';
 
+import { clipTip } from '../lib/clip';
 import { isEllipsized } from '../lib/ellipsis';
 import { branchFlag } from '../lib/refs';
 import { buildRefTree, type RefFolder, type RefLeaf, type RefNode } from '../lib/refTree';
@@ -966,7 +967,7 @@ export function Sidebar(): ReactElement {
               style={depthStyle(0)}
               role="button"
               tabIndex={0}
-              {...tip({ title: item.msg, desc: '右键有恢复 / 删除 / 重命名' })}
+              {...tip(clipTip(item.msg, { desc: '右键有恢复 / 删除 / 重命名' }))}
               onClick={() => {
                 void selectStash(stash === index ? null : index);
               }}

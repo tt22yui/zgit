@@ -24,3 +24,24 @@ export interface TextWidths {
 export function isEllipsized(el: TextWidths): boolean {
   return el.scrollWidth - el.clientWidth > 1;
 }
+
+/**
+ * 同一件事的**纵向**版：行数被 `-webkit-line-clamp` 卡住了吗（2026-12-14）。
+ *
+ * 为什么不能复用 `isEllipsized`：多行封顶的元素 `scrollWidth` 与 `clientWidth` 相等
+ * （文字是折行、不是横向溢出），横着判永远返回「没截断」。纵向的对应量是
+ * `scrollHeight` 比 `clientHeight` 高出 1px 以上 —— 阈值同样取 1，理由一致。
+ *
+ * 用法前提：元素必须真的在跑「`-webkit-line-clamp` + `overflow: hidden`」
+ * （`.d-msg`）。被测元素若还能正常撑高（比如已经点了「展开」），
+ * 这两个值自然相等，返回 `false` —— 调用方不必自己判断「现在是展开还是收起」。
+ */
+export interface TextHeights {
+  scrollHeight: number;
+  clientHeight: number;
+}
+
+/** 行数是否被卡住（内容高出可视高度 1px 以上）。 */
+export function isClampedY(el: TextHeights): boolean {
+  return el.scrollHeight - el.clientHeight > 1;
+}
