@@ -410,3 +410,69 @@ describe('RepoTabs · 横向溢出滚动', () => {
     expect(strip.scrollLeft).toBe(0);
   });
 });
+
+/* ==================== v1.2.10 · 溢出渐隐（方案 C 动态双侧） ==================== */
+
+describe('RepoTabs · 溢出渐隐的两侧 class', () => {
+  function fakeMetrics(el: HTMLElement, scrollWidth: number, clientWidth: number): void {
+    Object.defineProperty(el, 'scrollWidth', { configurable: true, value: scrollWidth });
+    Object.defineProperty(el, 'clientWidth', { configurable: true, value: clientWidth });
+  }
+
+  beforeEach(() => {
+    useAppStore.setState({
+      openTabs: [A, B, C],
+      activeTab: A,
+      tabMeta: { [A]: meta('repo-a'), [B]: meta('repo-b'), [C]: meta('repo-c') },
+      groups: [],
+    });
+  });
+
+  it('停在最左：只有右侧还有被藏住的标签 → 只挂 can-right', () => {
+    const { container } = render(<RepoTabs />);
+    const strip = container.querySelector('.rt-scroll') as HTMLElement;
+    fakeMetrics(strip, 600, 200);
+    strip.scrollLeft = 0;
+
+    fireEvent.scroll(strip);
+
+    expect(strip.classList.contains('can-left')).toBe(false);
+    expect(strip.classList.contains('can-right')).toBe(true);
+  });
+
+  it('滚到中段：两侧都有被藏住的标签 → can-left / can-right 同时挂上', () => {
+    const { container } = render(<RepoTabs />);
+    const strip = container.querySelector('.rt-scroll') as HTMLElement;
+    fakeMetrics(strip, 600, 200);
+    strip.scrollLeft = 150;
+
+    fireEvent.scroll(strip);
+
+    expect(strip.classList.contains('can-left')).toBe(true);
+    expect(strip.classList.contains('can-right')).toBe(true);
+  });
+
+  it('滚到最右：右侧到头恢复清晰，只剩左侧渐隐', () => {
+    const { container } = render(<RepoTabs />);
+    const strip = container.querySelector('.rt-scroll') as HTMLElement;
+    fakeMetrics(strip, 600, 200);
+    strip.scrollLeft = 400; // scrollWidth - clientWidth = 400
+
+    fireEvent.scroll(strip);
+
+    expect(strip.classList.contains('can-left')).toBe(true);
+    expect(strip.classList.contains('can-right')).toBe(false);
+  });
+
+  it('没有溢出（或窗口变宽把内容放下）→ 两侧都不渐隐', () => {
+    const { container } = render(<RepoTabs />);
+    const strip = container.querySelector('.rt-scroll') as HTMLElement;
+    fakeMetrics(strip, 200, 200);
+    strip.scrollLeft = 0;
+
+    fireEvent(window, new Event('resize'));
+
+    expect(strip.classList.contains('can-left')).toBe(false);
+    expect(strip.classList.contains('can-right')).toBe(false);
+  });
+});

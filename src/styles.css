@@ -6342,7 +6342,40 @@ body.is-col-resizing { cursor: col-resize; user-select: none; }
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: none;
+  /*
+   * 溢出渐隐（v1.2.10 · 方案 C 动态双侧）。
+   *
+   * 裁切边界就在滚动区自己的右缘（`+` 在滚动区外，不会被一起淡化），以前标签
+   * 在这里被一刀切断、字停在半截。用 `mask-image` 让内容在贴边的一段距离内逐渐
+   * 变透明，融进标题栏底色 —— 而不是盖一层同色渐变块：分组底色 / hover 底色 /
+   * 三套主题都能自动跟随，不必每个主题手配遮罩颜色。
+   *
+   * `--fl` / `--fr` 默认 0：两侧都到头（或没溢出）时就是锐利边缘。由 `RepoTabs`
+   * 在 scroll / resize 时按「那一侧还有没有藏住的标签」切 `.can-left` / `.can-right`，
+   * 滚到尽头自动恢复清晰，不会把最后一张标签的尾巴白白削淡。
+   *
+   * 只作用在 `.rt-scroll` 上：拖动浮层 `.rt-ghost` 与落点浮标 `.rt-seam` 都挂在
+   * body 上，不受这个 mask 影响。
+   */
+  --fl: 0px;
+  --fr: 0px;
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 var(--fl),
+    #000 calc(100% - var(--fr)),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 var(--fl),
+    #000 calc(100% - var(--fr)),
+    transparent 100%
+  );
 }
+.rt-scroll.can-left { --fl: 24px; }
+.rt-scroll.can-right { --fr: 28px; }
 /* 散标签（未分组）之间同样拉开：否则一串未分组标签看起来又像一组 */
 .rt-scroll > .rt { margin-right: 10px; }
 .rt-scroll > :last-child { margin-right: 0; }

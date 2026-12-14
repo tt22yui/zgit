@@ -88,6 +88,24 @@ const AUTOSCROLL_MAX = 12;
 const SEAM_W = 3;
 const SEAM_OVERHANG = 3;
 
+/**
+ * 溢出渐隐的两侧开关（v1.2.10 · 方案 C 动态双侧，规则见 `styles.css` 的 `.rt-scroll`）。
+ *
+ * 只在「那一侧还有被藏住的标签」时给 `.rt-scroll` 挂 `.can-left` / `.can-right`
+ * （CSS 里分别对应 `--fl` / `--fr` 的渐隐宽度）；两侧都到头就都撤掉，边缘恢复锐利。
+ * 直接切 class 不走 React state：滚动时每帧都会调，走 state 等于每帧重渲整条标签条。
+ * 阈值 1px 吸收亚像素取整（scrollLeft / clientWidth 可能是小数）。
+ */
+function syncScrollFades(el: HTMLElement): void {
+  // 浏览器会把 scrollLeft 夹在 [0, max] 内；测试环境（jsdom）不做钳制，会读出负数
+  // （「激活标签自动可见」里那段减法造成），先夹一下再判，避免把负偏移误判成「右侧还有内容」
+  const left = Math.max(0, el.scrollLeft);
+  const canLeft = left > 1;
+  const canRight = left + el.clientWidth < el.scrollWidth - 1;
+  el.classList.toggle('can-left', canLeft);
+  el.classList.toggle('can-right', canRight);
+}
+
 /** 右键菜单的挂载状态（位置 + 命中的标签）。 */
 interface CtxState {
   x: number;
@@ -179,7 +197,36 @@ export function RepoTabs(): ReactElement {
     } else if (box.right > strip.right - pad) {
       el.scrollLeft += box.right - (strip.right - pad);
     }
+    // 滚完立刻同步两侧渐隐：不等异步的 scroll 事件，避免闪一帧「该淡的没淡」
+    syncScrollFades(el);
   }, [activeTab]);
+
+  /**
+   * 两侧渐隐跟随滚动位置 / 可视宽度变化（v1.2.10 · 方案 C）。
+   *
+   * 依赖 `openTabs` / `tabMeta` / `groups`：标签增删、改名、分组都可能改变内容宽度，
+   * 而滚动事件只在滚动时来 —— 内容刚被塞到溢出、用户还没滚时，右侧就该先淡起来。
+   * `ResizeObserver` 兜住窗口缩放 / 固定区变宽这种容器尺寸变化。
+   */
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (el === null) {
+      return;
+    }
+    const sync = (): void => {
+      syncScrollFades(el);
+    };
+    sync();
+    el.addEventListener('scroll', sync, { passive: true });
+    window.addEventListener('resize', sync);
+    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(sync);
+    observer?.observe(el);
+    return () => {
+      el.removeEventListener('scroll', sync);
+      window.removeEventListener('resize', sync);
+      observer?.disconnect();
+    };
+  }, [openTabs, tabMeta, groups]);
 
   /* ------------------------------ 拖动排序 ------------------------------ */
   /*

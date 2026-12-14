@@ -91,3 +91,24 @@ describe('标签条 · 焦点环不许跑出盒子（2026-12-03）', () => {
     expect(block('[tabindex]:focus-visible')).toContain('outline: 2px solid var(--ring)');
   });
 });
+
+describe('标签条 · 溢出渐隐（v1.2.10 · 方案 C 动态双侧）', () => {
+  it('渐隐做在 .rt-scroll 自己的 mask 上（不是盖一层同色块）', () => {
+    const body = block('.rt-scroll');
+    // 两套写法都要：WebView2 认 -webkit-mask-image，标准属性兜底
+    expect(body).toContain('-webkit-mask-image: linear-gradient(');
+    expect(body).toContain('mask-image: linear-gradient(');
+    // 默认两侧都是 0：没溢出 / 滚到尽头时边缘保持锐利
+    expect(body).toContain('--fl: 0px');
+    expect(body).toContain('--fr: 0px');
+    expect(body).toContain('var(--fl)');
+    expect(body).toContain('calc(100% - var(--fr))');
+  });
+
+  it('can-left / can-right 分别给出左侧 / 右侧渐隐宽度（两个方向独立）', () => {
+    const left = block('.rt-scroll.can-left');
+    const right = block('.rt-scroll.can-right');
+    expect(left).toMatch(/--fl:\s*(?!0px)\d+px/);
+    expect(right).toMatch(/--fr:\s*(?!0px)\d+px/);
+  });
+});
