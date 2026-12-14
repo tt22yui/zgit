@@ -3599,12 +3599,18 @@ body.is-pane-resizing { cursor: col-resize; user-select: none; }
 /* 历史列表的提交右键菜单也复用这一条分割线（全局规则，别处的间距按本行数值走） */
 .menu-sep { height: 1px; background: var(--border); margin: 5px 4px; }
 
+/*
+ * 层级取 205：**必须压在 `.modal-host`（200）之上** —— 设置页里点「检查更新」、
+ * 账号页里保存凭据都会在弹窗开着的时候弹 toast，压在遮罩下面会被 `--overlay`
+ * 盖成一块「藏在设置后面的灰字」。仍低于 onboarding 等待层（210）、diff 浮窗
+ * （250/260）与区域标注（300），那些是全屏接管场景，不需要被 toast 打断。
+ */
 .toast-host {
   position: fixed;
   left: 50%;
   bottom: 44px;
   transform: translateX(-50%);
-  z-index: 120;
+  z-index: 205;
   display: flex;
   flex-direction: column;
   align-items: center;

@@ -980,8 +980,12 @@ export function probeTools(items: ToolProbeRequest[]): Promise<ToolProbeResult[]
  * 网络不通 / 仓库还没发过带清单的版本时**抛错**（调用方决定是静默还是提示）；
  * 只有用户主动打开「设置 → 关于」才会调这里，启动时不再自动探测。
  */
-export function checkUpdate(): Promise<UpdateInfo | null> {
-  return call<UpdateInfo | null>('check_update');
+export async function checkUpdate(): Promise<UpdateInfo | null> {
+  try {
+    return await call<UpdateInfo | null>('check_update');
+  } catch (e) {
+    throw liftUpdateError(e);
+  }
 }
 
 /**
@@ -990,8 +994,28 @@ export function checkUpdate(): Promise<UpdateInfo | null> {
  * 返回后**必须**紧接着调 `quitApp`：替换器在等本进程退出，退出它才换位。
  * 前端的做法是先播 1 秒左右的「正在重启」提示再退出，否则窗口会凭空消失。
  */
-export function installUpdate(): Promise<string> {
-  return call<string>('install_update');
+export async function installUpdate(): Promise<string> {
+  try {
+    return await call<string>('install_update');
+  } catch (e) {
+    throw liftUpdateError(e);
+  }
+}
+
+/**
+ * 更新链路的命令（`check_update` / `install_update`）在 Rust 侧返回 `Result<_, String>`，
+ * reject 出来的是**已经面向用户的中文原因**（超时 / 连不上 / 校验失败…）。
+ *
+ * 但 `normalizeError` 会把纯字符串降级成 `AppError('GIT_FAILED', '操作失败', 原文)`，
+ * 原文只进 `detail`，而 `errorText` 只读 `message` → 最后的 toast 显示成
+ * 「git 命令执行失败」，真正的原因一个字都看不见。更新和 git 无关，这里把原文提回主文案。
+ */
+function liftUpdateError(err: unknown): AppError {
+  const appErr = err instanceof AppError ? err : normalizeError(err);
+  if (appErr.message === '操作失败' && appErr.detail !== null && appErr.detail.trim() !== '') {
+    return new AppError(appErr.code, appErr.detail);
+  }
+  return appErr;
 }
 
 /**
