@@ -29,7 +29,9 @@ pub fn run() {
             .get(index + 1)
             .and_then(|text| text.parse::<u32>().ok())
             .unwrap_or(0);
-        update::run_replacer(pid);
+        // macOS：`--apply-update <pid> <目标 .app 路径>`；Windows 没有第三个参数
+        let target_bundle = args.get(index + 2).map(std::path::PathBuf::from);
+        update::run_replacer(pid, target_bundle);
         return;
     }
 

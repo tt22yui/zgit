@@ -1,9 +1,17 @@
-//! 自动更新：从 GitHub Releases 取新版本，**原地替换 exe**。
+//! 自动更新：从 GitHub Releases 取新版本，Windows **原地替换 exe**、macOS **整包替换 .app**。
 //!
-//! 通道只有一个：`https://github.com/<owner>/<repo>/releases/latest/download/latest.json`。
-//! `latest.json` 与裸 exe 由 `scripts/pack.mjs` 产出、`.github/workflows/release.yml`
-//! 在打 tag 时挂到 Release 上。`releases/latest/download/<asset>` 这条路径走的是
-//! GitHub 的「最新正式 Release」跳转，**不经过 API**，所以不吃匿名 60 次/小时的配额。
+//! 通道按平台分两份清单（都在同一个 Release 的 `releases/latest/download/` 下，
+//! `releases/latest/download/<asset>` 走的是 GitHub 的「最新正式 Release」跳转，
+//! **不经过 API**，所以不吃匿名 60 次/小时的配额）：
+//!
+//! - Windows：`latest.json` → 裸 `zgit-v<ver>-win64.exe`（`scripts/pack.mjs` 产出）；
+//! - macOS：`latest-mac.json` → `zgit-v<ver>-mac-<arch>.app.tar.gz`（整个 `.app` 打包）。
+//!
+//! 为什么 macOS 必须换整包而不是换 `Contents/MacOS/zgit` 一个文件：
+//! `.app` 里还有 `Info.plist`、框架、资源，且整个包带代码签名（`hardenedRuntime`）——
+//! 只改包内一个文件会让签名失效（macOS 直接报「已损坏」/ 拒绝启动），版本升级时
+//! 资源也可能变。所以 macOS 走「解压到应用同级的临时目录 → 等旧进程退出 →
+//! 整包改名换位 → 重启」。旧版 macOS 客户端没有这套链路，第一次要从 dmg 手动装一次。
 //!
 //! 为什么不用 `tauri-plugin-updater`：
 //!
@@ -12,8 +20,9 @@
 //! 装了别的目录，用户下次打开看到的是空仓库列表，等于「数据丢了」。这是本项目
 //! 最不能接受的结果。
 //!
-//! 所以这里自己做：清单 → 下载到**同目录** → 起一个替换器等旧进程退出 → 换位 → 重启。
-//! exe 路径一个字节都不变，旁边的 `data/` 自然还在。
+//! 所以这里自己做：清单 → 下载并校验 sha256 → 起一个替换器等旧进程退出 → 换位 → 重启。
+//! Windows 的 exe 路径一个字节都不变，旁边的 `data/` 自然还在；macOS 数据本来就在
+//! `~/Library/Application Support/zgit`，整包替换不受影响。
 //!
 //! 安全边界：清单里的 `sha256` 只防「传了一半」和「拿错了文件」，**不构成防篡改**——
 //! 清单和载荷在同一个 Release 里，能改 Release 的人能同时改两者。真正的可信边界是
@@ -33,17 +42,36 @@ use sha2::{Digest, Sha256};
 /// 那边负责把清单里的载荷地址拼成这个仓库的 Release 下载链接，这边负责去同一条路径取。
 pub const UPDATE_REPO: &str = "tt22yui/zgit";
 
+/// 清单文件名（按平台）。Windows 读 `latest.json`，macOS 读 `latest-mac.json`。
+///
+/// 两份清单分开是为了不互相拖累：Windows 端老版本只认 `latest.json`（里面必须是指向
+/// 裸 exe 的地址），Windows 产物保持不变；mac 载荷是 `.app.tar.gz`，只能放进另一份。
+/// `scripts/pack.mjs` 里的同名常量必须与这里一致。
+fn manifest_file_name(is_mac: bool) -> &'static str {
+    if is_mac {
+        "latest-mac.json"
+    } else {
+        "latest.json"
+    }
+}
+
+/// 本平台对应的清单文件名。
+fn current_manifest_name() -> &'static str {
+    manifest_file_name(cfg!(target_os = "macos"))
+}
+
 /// 清单地址。
 ///
 /// 允许用环境变量 `ZGIT_UPDATE_BASE` 覆盖「清单所在的目录」，只为两件事：本机联调
 /// （起个静态服务临时当更新源，不用真的发一个版本），以及哪天换源能应急切。
 /// 正常使用别设它。
 pub fn manifest_url() -> String {
+    let name = current_manifest_name();
     match std::env::var("ZGIT_UPDATE_BASE") {
         Ok(custom) if !custom.trim().is_empty() => {
-            format!("{}/latest.json", custom.trim().trim_end_matches('/'))
+            format!("{}/{}", custom.trim().trim_end_matches('/'), name)
         }
-        _ => format!("https://github.com/{UPDATE_REPO}/releases/latest/download/latest.json"),
+        _ => format!("https://github.com/{UPDATE_REPO}/releases/latest/download/{name}"),
     }
 }
 
@@ -263,7 +291,8 @@ pub fn check(current: &str) -> Result<Option<UpdateInfo>, String> {
     match status {
         200 => parse_manifest(&text, current, &base_of(&url)),
         404 => Err(format!(
-            "更新通道上还没有 latest.json（{url}）——可能还没发过带清单的版本"
+            "更新通道上还没有 {}（{url}）——可能还没发过带清单的版本",
+            current_manifest_name()
         )),
         other => Err(format!("更新通道返回 HTTP {other}（{url}）")),
     }
@@ -313,15 +342,213 @@ pub struct UpdateProgress {
 /// 20MB 的包大约 80 次事件，肉眼是连续走的，主线程也不会被淹。
 const PROGRESS_STEP: u64 = 256 * 1024;
 
-/// 下载新 exe 到**当前 exe 同目录**的 `zgit.new.exe`，边下边算 sha256。
+/* ------------------------------ macOS 整包替换的路径规划 ------------------------------ */
+
+/// 从可执行文件路径反推 `.app` 包路径：
+/// `/Applications/zgit.app/Contents/MacOS/zgit` → `/Applications/zgit.app`。
 ///
-/// 直接落在程序目录而不是 `%TEMP%`：`rename` 跨卷会退化成「复制 + 删除」，
-/// 既慢又不是原子的。程序目录通常就在 D 盘，而 `%TEMP%` 在 C 盘。
+/// 纯路径计算、不碰盘，Windows 单测也能覆盖（macOS 分支本地编不到，按项目惯例抽出来）。
+pub fn mac_bundle_of(exe: &Path) -> Option<PathBuf> {
+    let is_app = |path: &&Path| {
+        path.extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("app"))
+    };
+    // `ancestors()` 从自身开始；exe 本身不会叫 *.app，但仍显式跳过自己
+    let found = exe.ancestors().skip(1).find(is_app)?;
+    Some(found.to_path_buf())
+}
+
+/// 应用所在目录下隐藏的更新暂存目录：`<app 的父目录>/.zgit-update-<pid>`。
+///
+/// 必须和 `.app` 在同一个父目录（同一卷），后面 `rename` 换成正式包才是原子的；
+/// 放 `/tmp` 再 rename 跨卷会退化成复制，而且还可能被系统清掉。
+fn mac_staging_dir(bundle: &Path, pid: u32) -> PathBuf {
+    let parent = bundle.parent().unwrap_or_else(|| Path::new("."));
+    parent.join(format!(".zgit-update-{pid}"))
+}
+
+/// 暂存目录名前缀（启动清理时按它识别）。
+const STAGING_PREFIX: &str = ".zgit-update-";
+
+/// 解压后的目录里找 `.app` 包（只看顶层、只认目录、忽略 `._` 之类的隐藏项）。
+///
+/// 不只认死 `zgit.app`：用户可能把安装后的应用改过名，而归档里永远是构建时的产品名。
+fn find_app_bundle(dir: &Path) -> Option<PathBuf> {
+    let mut found: Option<PathBuf> = None;
+    for entry in fs::read_dir(dir).ok()?.flatten() {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.starts_with('.') || !path.is_dir() || !name.ends_with(".app") {
+            continue;
+        }
+        if found.is_some() {
+            return None; // 多个 .app：不确定该换哪个，当失败处理
+        }
+        found = Some(path);
+    }
+    found
+}
+
+/// 旧包的备份路径：`/Applications/zgit.app` → `/Applications/zgit.app.old`。
+fn mac_backup_bundle(bundle: &Path) -> Option<PathBuf> {
+    let name = bundle.file_name()?.to_string_lossy().to_string();
+    Some(bundle.with_file_name(format!("{name}.old")))
+}
+
+/// 当前运行位置能不能自动更新（纯函数，便于在 Windows 上测 macOS 的判断）。
+///
+/// 三类位置替换不了：
+/// - `AppTranslocation`：从下载目录/隔离位置直接打开时 macOS 会把应用搬到随机只读路径；
+/// - `/Volumes/`：从 dmg 挂载卷里直接运行，卷是只读的；
+/// - 应用所在目录不可写（装到别人名下的目录 / 受管机器）。
+fn mac_update_blocked_reason(bundle: &Path, parent_writable: bool) -> Option<String> {
+    let text = bundle.to_string_lossy();
+    if text.contains("AppTranslocation") || text.contains("/AppTranslocation/") {
+        return Some(
+            "当前是从下载位置直接运行（macOS 隔离路径），无法自动替换。请先把应用拖到「应用程序」文件夹，再从那里打开后更新"
+                .to_string(),
+        );
+    }
+    if text.starts_with("/Volumes/") {
+        return Some(
+            "当前是从磁盘映像（dmg）里直接运行的，无法自动替换。请先把应用拖到「应用程序」文件夹，再更新"
+                .to_string(),
+        );
+    }
+    if !parent_writable {
+        return Some(
+            "应用所在目录不可写，无法自动更新。请把应用移到「应用程序」或手动下载新版本".to_string(),
+        );
+    }
+    None
+}
+
+/// 用系统 `tar` 解压 `.app.tar.gz`。
+///
+/// macOS 自带 bsdtar，能保留符号链接、权限与代码签名相关的扩展属性；不引第三方解压库。
+fn extract_bundle_archive(archive: &Path, dest: &Path) -> Result<(), String> {
+    let output = std::process::Command::new("/usr/bin/tar")
+        .arg("-xzf")
+        .arg(archive)
+        .arg("-C")
+        .arg(dest)
+        .output()
+        .map_err(|err| format!("解压更新包失败：{err}"))?;
+    if !output.status.success() {
+        let detail = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("解压更新包失败：{}", detail.trim()));
+    }
+    Ok(())
+}
+
+/// 整包换位：`staged`（解压出来的新 `.app`）→ `target`（正在用的 `.app`）。
+///
+/// 与 exe 的 [`swap`] 同思路：先把旧包改名为 `.old` 备份，再把新包改名到位；
+/// 新包换位失败就把备份改回去，保证用户手上始终有一个能打开的包。
+/// 不依赖 mac API，Windows 单测用临时目录也能验证。
+pub fn swap_app_bundle(staged: &Path, target: &Path) -> Result<PathBuf, String> {
+    let backup = mac_backup_bundle(target).ok_or_else(|| "取不到应用包名".to_string())?;
+    // 上一轮留下的备份先清掉（删不掉不算错，可能被占用）
+    let _ = fs::remove_dir_all(&backup);
+
+    let had_target = target.exists();
+    if had_target {
+        fs::rename(target, &backup).map_err(|err| format!("备份旧版本失败：{err}"))?;
+    }
+
+    match fs::rename(staged, target) {
+        Ok(()) => {
+            let _ = fs::remove_dir_all(&backup);
+            Ok(target.to_path_buf())
+        }
+        Err(err) => {
+            if had_target {
+                let _ = fs::rename(&backup, target);
+            }
+            Err(format!("替换应用包失败：{err}"))
+        }
+    }
+}
+
+/// 清理应用目录下遗留的更新暂存目录（只删 `.zgit-update-*` 目录）。
+fn cleanup_staging_dirs(parent: &Path) {
+    let Ok(entries) = fs::read_dir(parent) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.starts_with(STAGING_PREFIX) {
+            let path = entry.path();
+            if path.is_dir() {
+                let _ = fs::remove_dir_all(&path);
+            }
+        }
+    }
+}
+
+/// macOS 安装第一步：下载整包归档到暂存目录、校验、解压，返回新包里的替换器可执行文件。
+fn stage_mac_with_progress(
+    exe: &Path,
+    info: &UpdateInfo,
+    on_progress: &mut dyn FnMut(UpdateProgress),
+) -> Result<PathBuf, String> {
+    let bundle = mac_bundle_of(exe)
+        .ok_or_else(|| "自动更新需要在 .app 应用包内运行（当前不是从 .app 启动）".to_string())?;
+    let parent = bundle
+        .parent()
+        .ok_or_else(|| "取不到应用所在目录".to_string())?
+        .to_path_buf();
+    let writable = crate::paths::probe_writable(&parent);
+    if let Some(reason) = mac_update_blocked_reason(&bundle, writable) {
+        return Err(reason);
+    }
+
+    let staging = mac_staging_dir(&bundle, std::process::id());
+    let _ = fs::remove_dir_all(&staging);
+    fs::create_dir_all(&staging).map_err(|err| format!("建更新暂存目录失败：{err}"))?;
+
+    let archive = staging.join("update.tar.gz");
+    if let Err(err) = download_to(&info.url, info, &archive, on_progress) {
+        let _ = fs::remove_dir_all(&staging);
+        return Err(err);
+    }
+
+    let extracted = extract_bundle_archive(&archive, &staging).and_then(|()| {
+        let _ = fs::remove_file(&archive);
+        let new_bundle =
+            find_app_bundle(&staging).ok_or_else(|| "更新包里没有找到 .app 应用包".to_string())?;
+        let bin_name = exe
+            .file_name()
+            .ok_or_else(|| "取不到当前可执行文件名".to_string())?;
+        let replacer = new_bundle.join("Contents").join("MacOS").join(bin_name);
+        if !replacer.is_file() {
+            return Err("更新包结构与当前版本不一致（缺少可执行文件）".to_string());
+        }
+        Ok(replacer)
+    });
+
+    if extracted.is_err() {
+        // 失败不留下半成品暂存目录
+        let _ = fs::remove_dir_all(&staging);
+    }
+    extracted
+}
+
+/// 下载新版本并准备好替换器：Windows 落 `zgit.new.exe`，macOS 解压出新 `.app` 并返回
+/// 其中可执行的路径（替换器就是从那儿以 `--apply-update` 启动的）。
+///
+/// 直接落在程序目录（Win）或应用同级暂存目录（mac）而不是 `%TEMP%`：`rename` 跨卷会
+/// 退化成「复制 + 删除」，既慢又不是原子的。
 pub fn stage_with_progress(
     info: &UpdateInfo,
     on_progress: &mut dyn FnMut(UpdateProgress),
 ) -> Result<PathBuf, String> {
     let exe = std::env::current_exe().map_err(|err| format!("取不到自身路径：{err}"))?;
+
+    if cfg!(target_os = "macos") {
+        return stage_mac_with_progress(&exe, info, on_progress);
+    }
 
     if !exe_dir_writable() {
         return Err("程序目录不可写，无法自动更新。请手动下载新版本替换".to_string());
@@ -463,19 +690,51 @@ fn alert(title: &str, body: &str) {
     }
 }
 
-#[cfg(not(windows))]
+/// 把字符串转成 AppleScript 字面量（双引号包裹并转义 `\` 与 `"`）。
+///
+/// 纯函数，Windows 单测也能覆盖；`osascript` 的提示框内容里有路径与中文，直接拼会炸。
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn applescript_literal(text: &str) -> String {
+    let escaped = text.replace('\\', "\\\\").replace('"', "\\\"");
+    format!("\"{escaped}\"")
+}
+
+#[cfg(target_os = "macos")]
+fn alert(title: &str, body: &str) {
+    use std::process::Command;
+    // macOS 从 Finder 启动没有终端，stderr 没人看得到 —— 用系统弹窗把失败原因说给用户
+    let script = format!(
+        "display dialog {} with title {} buttons {{\"好\"}} default button \"好\" with icon caution",
+        applescript_literal(body),
+        applescript_literal(title)
+    );
+    let _ = Command::new("/usr/bin/osascript")
+        .arg("-e")
+        .arg(script)
+        .status();
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
 fn alert(title: &str, body: &str) {
     eprintln!("{title}: {body}");
 }
 
-/// 起替换器：新 exe 以 `--apply-update <当前 pid>` 自我启动，本进程随后退出。
+/// 起替换器：新 exe / 新包内可执行文件以 `--apply-update <当前 pid>` 自我启动，本进程随后退出。
 ///
 /// 不自替换是因为 Windows 不允许覆盖一个正在运行的 exe；但**允许重命名**
 /// 一个正在运行的 exe，所以替换器可以先等旧进程死透，再改名换位。
+///
+/// macOS 额外传一个参数：当前运行的 `.app` 路径（替换器要把它换成自己所在的暂存新包）。
 pub fn launch_replacer(staged: &Path) -> Result<(), String> {
     let pid = std::process::id();
     let mut command = std::process::Command::new(staged);
     command.arg("--apply-update").arg(pid.to_string());
+    if cfg!(target_os = "macos") {
+        let exe = std::env::current_exe().map_err(|err| format!("取不到自身路径：{err}"))?;
+        let bundle = mac_bundle_of(&exe)
+            .ok_or_else(|| "找不到当前 .app 应用包".to_string())?;
+        command.arg(bundle);
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -514,7 +773,32 @@ fn wait_for_exit(pid: u32) {
     std::thread::sleep(Duration::from_millis(150));
 }
 
-#[cfg(not(windows))]
+/// macOS：旧进程不是本进程的子进程，拿不到 `waitpid`，用 `kill -0` 轮询它还活没活着。
+#[cfg(target_os = "macos")]
+fn process_alive(pid: u32) -> bool {
+    if pid == 0 {
+        return false;
+    }
+    std::process::Command::new("/bin/kill")
+        .args(["-0", &pid.to_string()])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .status()
+        .map(|status| status.success())
+        .unwrap_or(false)
+}
+
+/// macOS 等旧进程退出：最多等 30 秒，之后留一点缓冲让 LaunchServices / 文件句柄收尾。
+#[cfg(target_os = "macos")]
+fn wait_for_exit(pid: u32) {
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    while process_alive(pid) && std::time::Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(80));
+    }
+    std::thread::sleep(Duration::from_millis(250));
+}
+
+#[cfg(all(not(windows), not(target_os = "macos")))]
 fn wait_for_exit(_pid: u32) {}
 
 /// 把 `zgit.new.exe` 换成 `zgit.exe`。返回换位后的正式路径。
@@ -615,11 +899,84 @@ pub fn run_relauncher(wait_pid: u32) {
     std::process::exit(0);
 }
 
+/// macOS 替换器：等旧进程退出 → 把暂存新包换到当前 `.app` 的位置 → 用 `open` 重新拉起。
+///
+/// `target_bundle` 由主进程在 [`launch_replacer`] 里作为 `--apply-update` 的第二个参数传入
+/// （用户可能改过应用名，不能靠归档里的名字猜目标路径）。
+fn run_replacer_mac(wait_pid: u32, target_bundle: Option<PathBuf>) {
+    wait_for_exit(wait_pid);
+
+    let staged_exe = match std::env::current_exe() {
+        Ok(path) => path,
+        Err(err) => {
+            alert("ZGit · 更新失败", &format!("取不到自身路径：{err}"));
+            std::process::exit(1);
+        }
+    };
+    let Some(staged_bundle) = mac_bundle_of(&staged_exe) else {
+        alert("ZGit · 更新失败", "找不到更新后的 .app 应用包");
+        std::process::exit(1);
+    };
+    let Some(target) = target_bundle else {
+        alert("ZGit · 更新失败", "缺少要替换的目标应用路径");
+        std::process::exit(1);
+    };
+
+    match swap_app_bundle(&staged_bundle, &target) {
+        Ok(target) => {
+            // 暂存目录里只剩下空壳 / 解压残留，顺手清掉
+            if let Some(staging) = staged_bundle.parent() {
+                let _ = fs::remove_dir_all(staging);
+            }
+            if let Err(err) = relaunch_mac(&target) {
+                alert(
+                    "ZGit · 更新完成但启动失败",
+                    &format!("{err}\n\n请手动打开：\n{}", target.display()),
+                );
+            }
+        }
+        Err(err) => {
+            let backup_name = mac_backup_bundle(&target)
+                .and_then(|path| path.file_name().map(|name| name.to_string_lossy().to_string()))
+                .unwrap_or_else(|| format!("{}.old", target.display()));
+            alert(
+                "ZGit · 更新失败",
+                &format!(
+                    "{err}\n\n原版本没有被破坏，重新打开原来的应用即可。\n\
+                     若原应用不见了，可把同目录里的 {backup_name} 改回原名恢复。"
+                ),
+            );
+        }
+    }
+    std::process::exit(0);
+}
+
+/// macOS 重新拉起换位后的 `.app`。走系统 `open`：LaunchServices 负责把它当成正常的
+/// GUI 应用激活（Dock 图标、前台焦点都对），不直接在终端式地裸起内部二进制。
+fn relaunch_mac(target_bundle: &Path) -> Result<(), String> {
+    let status = std::process::Command::new("/usr/bin/open")
+        .arg("-n")
+        .arg(target_bundle)
+        .status()
+        .map_err(|err| format!("启动新版本失败：{err}"))?;
+    if !status.success() {
+        return Err(format!("启动新版本失败：open 退出码 {status}"));
+    }
+    Ok(())
+}
+
 /// `--apply-update <pid>` 的完整流程。只在替换器进程里跑，不初始化任何状态。
 ///
 /// 这个进程**必须跳过后续的所有初始化**（`paths::init_webview_env` 之前就 return），
 /// 它要做的是等旧进程退出，此时数据目录还被对方锁着。
-pub fn run_replacer(wait_pid: u32) {
+///
+/// macOS 时 `target_bundle` 是 `--apply-update` 后的第二个参数（当前 `.app` 的路径）。
+pub fn run_replacer(wait_pid: u32, target_bundle: Option<PathBuf>) {
+    if cfg!(target_os = "macos") {
+        run_replacer_mac(wait_pid, target_bundle);
+        return;
+    }
+
     wait_for_exit(wait_pid);
 
     let staged = match std::env::current_exe() {
@@ -657,13 +1014,22 @@ pub fn run_replacer(wait_pid: u32) {
 
 /// 启动时清理上一轮可能残留的下载文件。
 ///
-/// **只删 `*.new.exe`，不删 `*.old.exe`**：后者是用户的回滚保险。
-/// 万一是新版本自己有问题（比如 WebView2 起不来），把 `.old.exe` 改个名就能回去；
-/// 启动时顺手删掉等于把这条退路堵死。它要到下一次更新时才被覆盖。
+/// **只删 `*.new.exe` / macOS 的 `.zgit-update-*` 暂存目录，不删 `*.old.exe`**：
+/// 后者是用户的回滚保险。万一是新版本自己有问题（比如 WebView2 起不来），
+/// 把 `.old.exe` 改个名就能回去；启动时顺手删掉等于把这条退路堵死。
+/// 它要到下一次更新时才被覆盖。
 pub fn cleanup_leftovers() {
     let Ok(exe) = std::env::current_exe() else {
         return;
     };
+    if cfg!(target_os = "macos") {
+        if let Some(bundle) = mac_bundle_of(&exe) {
+            if let Some(parent) = bundle.parent() {
+                cleanup_staging_dirs(parent);
+            }
+        }
+        return;
+    }
     let _ = fs::remove_file(staged_path(&exe));
 }
 
@@ -945,5 +1311,123 @@ mod tests {
         assert_eq!(fs::read(&target).unwrap(), b"new-version");
 
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /* ------------------------------ macOS 整包替换的纯逻辑单测 ------------------------------ */
+
+    #[test]
+    fn manifest_file_name_is_split_by_platform() {
+        assert_eq!(manifest_file_name(false), "latest.json");
+        assert_eq!(manifest_file_name(true), "latest-mac.json");
+    }
+
+    #[test]
+    fn mac_bundle_of_walks_up_to_the_app_bundle() {
+        let exe = Path::new("/Applications/zgit.app/Contents/MacOS/zgit");
+        assert_eq!(mac_bundle_of(exe), Some(PathBuf::from("/Applications/zgit.app")));
+        // 不在 .app 里（比如 cargo run 的裸二进制）：识别不出来
+        assert_eq!(mac_bundle_of(Path::new("/Users/me/dev/zgit/target/release/zgit")), None);
+        // 名字里带 .app 但不是路径段的，不该误认
+        assert_eq!(mac_bundle_of(Path::new("/Applications/my.app.backup/zgit")), None);
+    }
+
+    #[test]
+    fn find_app_bundle_picks_the_single_app_and_ignores_junk() {
+        let dir = scratch("find-app");
+        fs::create_dir_all(dir.join(".hidden.app")).unwrap();
+        fs::write(dir.join("notdir.app"), b"not-a-dir").unwrap();
+        assert_eq!(find_app_bundle(&dir), None, "只有隐藏项/文件时不该认");
+
+        fs::write(dir.join("._zgit.app"), b"appledouble").unwrap();
+        fs::create_dir_all(dir.join("zgit.app").join("Contents")).unwrap();
+        assert_eq!(find_app_bundle(&dir), Some(dir.join("zgit.app")));
+
+        fs::create_dir_all(dir.join("other.app")).unwrap();
+        assert_eq!(find_app_bundle(&dir), None, "多个 .app 时当失败处理");
+
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn mac_update_blocked_reason_covers_readonly_locations() {
+        let normal = Path::new("/Applications/zgit.app");
+        assert_eq!(mac_update_blocked_reason(normal, true), None);
+        assert!(mac_update_blocked_reason(normal, false).unwrap().contains("不可写"));
+        assert!(mac_update_blocked_reason(
+            Path::new("/private/var/folders/xx/AppTranslocation/abc/d/zgit.app"),
+            true
+        )
+        .unwrap()
+        .contains("隔离"));
+        assert!(mac_update_blocked_reason(Path::new("/Volumes/zgit/zgit.app"), true)
+            .unwrap()
+            .contains("磁盘映像"));
+    }
+
+    /// 整包换位成功：新包到位、旧包清掉、暂存位置不再有包。
+    #[test]
+    fn swap_app_bundle_replaces_whole_bundle() {
+        let dir = scratch("swap-app");
+        let target = dir.join("zgit.app");
+        fs::create_dir_all(target.join("Contents/MacOS")).unwrap();
+        fs::write(target.join("Contents/MacOS/zgit"), b"old-binary").unwrap();
+        fs::write(target.join("old-only-resource"), b"old").unwrap();
+
+        let staging = mac_staging_dir(&target, 4242);
+        assert_eq!(staging.file_name().unwrap(), ".zgit-update-4242");
+        assert_eq!(staging.parent(), Some(dir.as_path()));
+        let staged = staging.join("zgit.app");
+        fs::create_dir_all(staged.join("Contents/MacOS")).unwrap();
+        fs::write(staged.join("Contents/MacOS/zgit"), b"new-binary").unwrap();
+
+        let result = swap_app_bundle(&staged, &target).unwrap();
+        assert_eq!(result, target);
+        assert_eq!(fs::read(target.join("Contents/MacOS/zgit")).unwrap(), b"new-binary");
+        assert!(!target.join("old-only-resource").exists(), "整包替换不能残留旧包文件");
+        assert!(!dir.join("zgit.app.old").exists(), "成功后备份应删掉");
+        assert!(!staged.exists(), "暂存包应已改名到位");
+
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// 整包换位失败（暂存包不见了）：必须把备份改回去，原包仍可用。
+    #[test]
+    fn swap_app_bundle_rolls_back_on_failure() {
+        let dir = scratch("swap-app-fail");
+        let target = dir.join("zgit.app");
+        fs::create_dir_all(target.join("Contents/MacOS")).unwrap();
+        fs::write(target.join("Contents/MacOS/zgit"), b"old-binary").unwrap();
+
+        let missing_staged = dir.join(".zgit-update-1").join("zgit.app");
+        let err = swap_app_bundle(&missing_staged, &target).unwrap_err();
+        assert!(err.contains("替换应用包失败"), "actual: {err}");
+        assert_eq!(fs::read(target.join("Contents/MacOS/zgit")).unwrap(), b"old-binary");
+        assert!(!dir.join("zgit.app.old").exists(), "回滚后不应留下备份");
+
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn cleanup_staging_dirs_only_removes_our_temp_dirs() {
+        let dir = scratch("cleanup-staging");
+        fs::create_dir_all(dir.join(".zgit-update-11/sub")).unwrap();
+        fs::write(dir.join(".zgit-update-11/sub/f"), b"x").unwrap();
+        fs::create_dir_all(dir.join(".zgit-update-22")).unwrap();
+        fs::create_dir_all(dir.join("zgit.app")).unwrap();
+        fs::write(dir.join(".zgit-update-file"), b"keep").unwrap();
+
+        cleanup_staging_dirs(&dir);
+        assert!(!dir.join(".zgit-update-11").exists());
+        assert!(!dir.join(".zgit-update-22").exists());
+        assert!(dir.join("zgit.app").exists(), "不能动正常应用包");
+        assert!(dir.join(".zgit-update-file").exists(), "只删目录");
+
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn applescript_literal_escapes_quotes_and_backslashes() {
+        assert_eq!(applescript_literal("a\"b\\c"), "\"a\\\"b\\\\c\"");
+        assert_eq!(applescript_literal("更新失败：C:\\x"), "\"更新失败：C:\\\\x\"");
     }
 }

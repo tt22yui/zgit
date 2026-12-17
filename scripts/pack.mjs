@@ -6,13 +6,15 @@
  *   Windows  zgit-v<ver>-win64.zip     解压即用，给人手工发
  *            zgit-v<ver>-win64.exe     自动更新的载荷（裸 exe，不打 zip）
  *            latest.json               更新清单（Windows 专属）
- *   macOS    zgit-v<ver>-mac-<arch>.dmg  拖进 Applications 即可
- *            `<arch>` 是 arm64 / x64 / universal（CI 出 universal：一份 dmg 两种 Mac 都能装）
+ *   macOS    zgit-v<ver>-mac-<arch>.dmg  拖进 Applications 即可（手动安装）
+ *            zgit-v<ver>-mac-<arch>.app.tar.gz  自动更新的载荷（整个 .app 打包）
+ *            latest-mac.json           更新清单（macOS 专属）
+ *            `<arch>` 是 arm64 / x64 / universal（CI 出 universal：一份包两种 Mac 都能装）
  *
- * 三种产物都由 `.github/workflows/release.yml` 在打 tag 时挂到 **GitHub Release** 上：
- * 客户端读 `releases/latest/download/latest.json` 找新版本，再按清单里的 `url`
- * 下裸 exe（见 `src-tauri/src/system/update.rs`）。这里**不再有任何投递动作** ——
- * 以前那套「`--publish` 拷到内网共享盘」已随 SMB 通道一起移除。
+ * 全部产物都由 `.github/workflows/release.yml` 在打 tag 时挂到 **GitHub Release** 上：
+ * 客户端读 `releases/latest/download/latest.json`（macOS 读 `latest-mac.json`）找新版本，
+ * 再按清单里的 `url` 下对应载荷（见 `src-tauri/src/system/update.rs`）。这里**不再有任何
+ * 投递动作** —— 以前那套「`--publish` 拷到内网共享盘」已随 SMB 通道一起移除。
  *
  * 为什么不给 Windows 出 NSIS/MSI 安装包：本程序的数据（`data/prefs.json`、WebView2 目录）
  * 跟着 exe 走，而安装器会按自己的默认目录装 —— 装到别处 = 用户打开后仓库列表是空的。
@@ -21,9 +23,10 @@
  * 为什么 macOS 的 dmg 由 Tauri 出、这里只改名：dmg 的挂载布局、卷标、签名都是打包器的事，
  * 自己拼一个只是徒增出错面。这里只把它复制成统一命名，便于和 win64.zip 一起发。
  *
- * 载荷特意不用 zip：客户端只要能「下文件 + 比 sha256 + 改名」，
- * 省掉解压依赖，也少一层出错的地方。macOS 没有自动更新（`update.rs` 的换位链路只服务 exe），
- * 所以那边不产 latest.json。
+ * Windows 载荷特意不用 zip：客户端只要能「下文件 + 比 sha256 + 改名」，
+ * 省掉解压依赖，也少一层出错的地方。macOS 必须整包替换 `.app`（只换包内二进制会让
+ * 代码签名失效），所以载荷是 `.app.tar.gz`，由系统自带 `tar` 解压；两份清单分开命名
+ * （`latest.json` / `latest-mac.json`），互不影响老客户端。
  *
  * 入口：平时不用直接跑它 —— `npm run tauri build` 会在编译完自动调这里（见 scripts/tauri.mjs，
  * 因为 Tauri 的 targets 里没有 zip，只能靠 npm 这一层收口）。
@@ -167,6 +170,8 @@ const notes = notesAt >= 0 ? argv[notesAt + 1] ?? "" : "";
 const mb = (bytes) => `${(bytes / 1024 / 1024).toFixed(1)} MB`;
 const payload = join(releaseDir, `${name}.exe`);
 const localManifest = join(releaseDir, "latest.json");
+/** macOS 的清单文件名。**必须和 `update.rs` 的 `manifest_file_name(true)` 一致**。 */
+const localMacManifest = join(releaseDir, "latest-mac.json");
 
 // ---------- 以下只产出产物：zip / dmg / 裸 exe / 清单 ----------
 
@@ -214,7 +219,42 @@ function packMac() {
   copyFileSync(source, out);
   console.log(`✓ ${out}`);
   console.log(`  来自 ${found[0]}（${mb(statSync(out).size)}）`);
-  console.log("  macOS 没有自动更新，dmg 直接发；Windows 的 latest.json 不在这里产。");
+
+  // 自动更新载荷：把 Tauri 打出来的 .app 整包打成 tar.gz。
+  // 不换包内单个二进制：.app 带代码签名（hardenedRuntime）与资源，只改一个文件会让签名
+  // 失效、macOS 会拒绝启动。tar 保留权限、符号链接与扩展属性，客户端用系统 tar 解压。
+  const macosDir = join(releaseDir, "bundle", "macos");
+  const apps = existsSync(macosDir)
+    ? readdirSync(macosDir).filter((file) => file.endsWith(".app"))
+    : [];
+  if (apps.length !== 1) {
+    console.error(
+      `✗ ${macosDir} 下应当正好有 1 个 .app，实际 ${apps.length} 个：${apps.join(", ") || "无"}\n` +
+        "  bundle.targets 是 [\"dmg\"] 时 Tauri 也会生成 bundle/macos/<app>.app；找不到说明打包输出变了。"
+    );
+    process.exit(1);
+  }
+  const appName = apps[0];
+  const archiveName = `${name}.app.tar.gz`;
+  const archive = join(releaseDir, archiveName);
+  if (existsSync(archive)) {
+    unlinkSync(archive);
+  }
+  execFileSync("/usr/bin/tar", ["-czf", archive, "-C", macosDir, appName], { stdio: "inherit" });
+  const bytes = readFileSync(archive);
+  const manifest = {
+    version,
+    url: payloadUrl(archiveName),
+    sha256: createHash("sha256").update(bytes).digest("hex"),
+    size: bytes.length,
+    notes,
+    pub_date: new Date().toISOString(),
+  };
+  writeFileSync(localMacManifest, JSON.stringify(manifest, null, 2) + "\n");
+
+  console.log(`✓ ${archiveName}（更新载荷 ${mb(bytes.length)}，含 ${appName}）`);
+  console.log(`✓ latest-mac.json  v${version}  sha256 ${manifest.sha256.slice(0, 12)}…`);
+  console.log(`  下一步：提交并打 tag v${version}，推 tag 后 CI 会把 dmg / tar.gz / 清单挂到 GitHub Release`);
 }
 
 function packWindows() {

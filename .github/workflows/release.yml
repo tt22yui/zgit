@@ -10,6 +10,10 @@ name: release
 # 按清单里的 `url` 下裸 exe 并原地替换。所以 Windows 任务的 Release 附件必须包含
 # `latest.json` + `zgit-v*-win64.exe`，缺一个自动更新就断了。
 #
+# macOS 任务同样产出自动更新载荷：整个 `.app` 打成 `zgit-v*-mac-*.app.tar.gz`，配
+# `latest-mac.json`（客户端读 `releases/latest/download/latest-mac.json`）。必须整包替换
+# 而非换包内二进制——签名/资源都在包里。两份清单分开命名，互不干扰。
+#
 # 不做签名 —— 更新的可信边界是「这个仓库的写权限」（清单和载荷在同一个 Release 里，
 # sha256 只防「传了一半」；理由写在 update.rs 顶部，那里也解释了为什么不用
 # tauri-plugin-updater）。macOS 的签名 / 公证需要 Apple 开发者证书，目前没有，
@@ -131,7 +135,9 @@ jobs:
         run: npm ci
 
       # `npm run pack` = `node scripts/tauri.mjs build`，`--` 之后的参数原样转给 tauri CLI。
-      # 产物：target/universal-apple-darwin/release/zgit-v<ver>-mac-universal.dmg
+      # 产物：target/universal-apple-darwin/release/zgit-v<ver>-mac-universal.dmg（手动安装）
+      #       + zgit-v<ver>-mac-universal.app.tar.gz（自动更新载荷）
+      #       + latest-mac.json（macOS 更新清单，客户端读 releases/latest/download/latest-mac.json）
       - name: Pack
         run: npm run pack -- --target universal-apple-darwin
 
@@ -140,7 +146,10 @@ jobs:
         with:
           name: zgit-macos-${{ github.ref_name }}
           if-no-files-found: error
-          path: src-tauri/target/universal-apple-darwin/release/zgit-v*-mac-*.dmg
+          path: |
+            src-tauri/target/universal-apple-darwin/release/zgit-v*-mac-*.dmg
+            src-tauri/target/universal-apple-darwin/release/zgit-v*-mac-*.app.tar.gz
+            src-tauri/target/universal-apple-darwin/release/latest-mac.json
 
       # 两个 job 都要写 body_path：action-gh-release 更新已有 Release 时会把 body
       # 设成自己算出来的值，谁后到谁生效 —— 只给一个 job 设，另一个后到就会把正文清空。
@@ -154,3 +163,5 @@ jobs:
           body_path: .release-notes.md
           files: |
             src-tauri/target/universal-apple-darwin/release/zgit-v*-mac-*.dmg
+            src-tauri/target/universal-apple-darwin/release/zgit-v*-mac-*.app.tar.gz
+            src-tauri/target/universal-apple-darwin/release/latest-mac.json

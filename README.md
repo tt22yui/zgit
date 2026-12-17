@@ -33,7 +33,7 @@ Tauri 2（Rust）+ React 19 + TypeScript。主支持 Windows，macOS 提供通�
 | F 区 · 更新 | GitHub Releases 读清单 → 校验 sha256 → 原地替换 exe（不换目录，`data/` 跟着走） |
 
 **不做**：`git add -p`、文件系统监听（刷新时机 = 窗口重获焦点 / 每次 git 操作成功后 / F5）、
-推拉之外的历史改写（rebase -i、cherry-pick 等）、非 Windows 的自动更新。
+推拉之外的历史改写（rebase -i、cherry-pick 等）。
 
 ## 原则：只为 Git 做扩展，纯本地、不收集、无账号
 
@@ -87,11 +87,11 @@ CI、issue、代码评审——那些是别人的事。判断一个功能该不�
 | 平台 | 文件 | 怎么装 |
 |---|---|---|
 | Windows 10/11 x64 | `zgit-v<ver>-win64.zip` | 解压到任意目录，双击 `zgit.exe`。不要放进 `Program Files`——`data/` 跟着 exe 走，目录只读会存不住偏好 |
-| macOS（Intel + Apple Silicon） | `zgit-v<ver>-mac-universal.dmg` | 拖进 `/Applications`。**当前未签名、未公证**，首次打开会被 Gatekeeper 拦，见下方「macOS 未签名怎么办」 |
+| macOS（Intel + Apple Silicon） | `zgit-v<ver>-mac-universal.dmg` | 拖进 `/Applications`。**当前未签名、未公证**，首次打开会被 Gatekeeper 拦，见下方「macOS 未签名怎么办」。装好后可在应用内自动更新 |
 
 Windows 版内置更新：在「设置 → 关于」里点检查，按 `latest.json` 校验 sha256 后就地替换 exe（目录不变）。
+macOS 版同样在「设置 → 关于」里更新：按 `latest-mac.json` 下载整个 `.app` 包并替换（应用需放在可写的「应用程序」目录；从 dmg 或下载隔离位置直接运行时无法替换，会提示先拖进「应用程序」）。
 启动时**不会**自动查更新，状态栏的版本号只是展示，不打扰。
-macOS 没有自动更新，换版本重下一次 dmg。
 
 ### macOS 未签名怎么办
 
