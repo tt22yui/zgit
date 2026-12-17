@@ -43,6 +43,8 @@ function reset(): void {
     stashDetail: null,
     view: 'history',
     commit: null,
+    commitSel: [],
+    commitAnchor: null,
     stash: null,
     filter: null,
     q: '',

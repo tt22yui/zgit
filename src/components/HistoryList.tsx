@@ -141,8 +141,9 @@ interface HistoryRowProps {
    * 是字符串不是对象 —— 它进 `memo(HistoryRow)` 的浅比较，必须是稳定值。
    */
   terminal: GraphTerminal | null;
-  onPick: (hash: string) => void;
-  /** 右键：把这一行设为选中并弹出提交菜单（位置用视口坐标） */
+  /** 点击行：`mode` 由修饰键决定（普通 / Ctrl·Cmd 切换 / Shift 连选） */
+  onPick: (hash: string, mode: 'single' | 'toggle' | 'range') => void;
+  /** 右键：保持已选行、或把未选中的行退成单选，然后弹出提交菜单（位置用视口坐标） */
   onContext: (hash: string, x: number, y: number) => void;
 }
 
@@ -316,8 +317,13 @@ export const HistoryRow = memo(function HistoryRow({
        * 右键重置），未推送 / 不在链上靠泳道与压淡表达，要看细节就点开右侧详情（状态一栏
        * 有完整说明）。行根只保留一个用途 —— 提交信息被截断时展开全文（见下面 `.msg`）。
        */
-      onClick={() => {
-        onPick(commit.hash);
+      onClick={(event) => {
+        const mode = event.shiftKey
+          ? 'range'
+          : event.ctrlKey || event.metaKey
+            ? 'toggle'
+            : 'single';
+        onPick(commit.hash, mode);
       }}
       onContextMenu={(event) => {
         // 右键先要阻止浏览器默认菜单，再把这一行设为选中（菜单头部的「提交 …」才对得上）
@@ -333,7 +339,12 @@ export const HistoryRow = memo(function HistoryRow({
       onKeyDown={(event) => {
         if (event.key === 'Enter' || event.key === ' ') {
           event.preventDefault();
-          onPick(commit.hash);
+          const mode = event.shiftKey
+            ? 'range'
+            : event.ctrlKey || event.metaKey
+              ? 'toggle'
+              : 'single';
+          onPick(commit.hash, mode);
         }
       }}
     >
@@ -580,6 +591,7 @@ export function HistoryList(): ReactElement {
   const log = useAppStore((state) => state.log);
   const branches = useAppStore((state) => state.branches);
   const commit = useAppStore((state) => state.commit);
+  const commitSel = useAppStore((state) => state.commitSel);
   const q = useAppStore((state) => state.q);
   const hasMore = useAppStore((state) => state.hasMore);
   const logLoading = useAppStore((state) => state.logLoading);
@@ -692,6 +704,8 @@ export function HistoryList(): ReactElement {
 
   const chipsByHash = useMemo(() => buildRefChips(branches), [branches]);
   const rows = useMemo(() => computeGraph(log), [log]);
+  /* 多选集合转 Set 供每行 O(1) 查；必须在提前 return 之前（hooks 顺序固定） */
+  const selectedSet = useMemo(() => new Set(commitSel), [commitSel]);
 
   /**
    * 未推送提交的 hash 集合（`commit.unpushed` 由后端按 `rev-list <ref> --not <upstream>` 算）。
@@ -906,19 +920,37 @@ export function HistoryList(): ReactElement {
 
   // 稳定引用：`memo(HistoryRow)` 才能让"选中某一行"不牵动其它行
   const onPick = useCallback(
-    (hash: string): void => {
-      void selectCommit(hash);
+    (hash: string, mode: 'single' | 'toggle' | 'range'): void => {
+      void selectCommit(hash, mode);
     },
     [selectCommit],
   );
 
-  // 右键：先选中该行（详情面板跟着换），再开菜单。两条渲染路径共用同一个回调。
+  /*
+   * 右键：命中已选中的行 → 保持整批；命中未选中的行 → 退成单选。
+   * 多选列表按当前日志行序收集（新 → 旧），菜单据此决定回滚 / 拣选的顺序。
+   */
   const onContext = useCallback(
     (hash: string, x: number, y: number): void => {
-      void selectCommit(hash);
-      setMenu({ kind: 'commitCtx', x, y, hash });
+      const state = useAppStore.getState();
+      const currentSel = state.commitSel.length > 0 ? state.commitSel : state.commit === null ? [] : [state.commit];
+      if (!currentSel.includes(hash)) {
+        void state.selectCommit(hash, 'single');
+        setMenu({ kind: 'commitCtx', x, y, hash });
+        return;
+      }
+      const selectedSet = new Set(currentSel);
+      const hashes = state.log
+        .map((item) => item.hash)
+        .filter((item) => selectedSet.has(item));
+      const ordered = hashes.includes(hash) ? hashes : [hash, ...hashes.filter((item) => item !== hash)];
+      if (ordered.length > 1) {
+        setMenu({ kind: 'commitCtx', x, y, hash, hashes: ordered });
+      } else {
+        setMenu({ kind: 'commitCtx', x, y, hash });
+      }
     },
-    [selectCommit, setMenu],
+    [setMenu],
   );
 
   /** 滚动位置的 rAF 句柄（同帧内多次 scroll 只写一次）。 */
@@ -1148,7 +1180,9 @@ export function HistoryList(): ReactElement {
   const rowProps = (row: GraphRow, index: number): HistoryRowProps => ({
     row,
     index,
-    selected: row.commit.hash === commit,
+    // 多选集合为空（旧数据 / 首帧）时退回单选的 `commit`
+    selected:
+      selectedSet.size > 0 ? selectedSet.has(row.commit.hash) : row.commit.hash === commit,
     chips: chipsByHash.get(row.commit.hash) ?? EMPTY_CHIPS,
     timeMode: prefs.time,
     rowHeight: ROW_HEIGHT,
@@ -1343,6 +1377,7 @@ export function HistoryList(): ReactElement {
           x={menu.x ?? 0}
           y={menu.y ?? 0}
           hash={menu.hash}
+          hashes={menu.hashes}
           onClose={() => {
             setMenu(null);
             /*

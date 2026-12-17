@@ -43,6 +43,8 @@ function reset(): void {
     status: null,
     stashList: [],
     commit: null,
+    commitSel: [],
+    commitAnchor: null,
     menu: null,
     overlay: null,
     busy: null,

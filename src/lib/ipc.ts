@@ -759,17 +759,23 @@ export function createTag(
 }
 
 /**
- * #52 `create_patch` —— 把单个提交导出成补丁（`git format-patch -1 <rev> -o <dir>`）。
+ * #52 `create_patch` —— 把一条或多条提交导出成补丁到 `dir`。
  *
- * 返回**文件名**（不含目录），前端用来拼「已导出 0001-xxx.patch」这句提示。
+ * `revs` 是提交 hash 列表（**列表行序：新 → 旧**），后端按时间旧→新输出；
+ * 连续线性区间走一次 `format-patch <oldest>^..<newest>`，否则逐条 `-1` 导出。
+ * 返回**文件名**列表（不含目录），前端用来拼「已导出」提示。
  */
-export function createPatch(path: string, rev: string, dir: string): Promise<string> {
-  return call<string>('create_patch', { path, rev, dir });
+export function createPatch(path: string, revs: string[], dir: string): Promise<string[]> {
+  return call<string[]>('create_patch', { path, revs, dir });
 }
 
-/** #53 `revert_commit` —— `git revert --no-edit <hash>`；冲突时返回 `OPERATION_CONFLICT`。 */
-export function revertCommit(path: string, hash: string): Promise<void> {
-  return call<void>('revert_commit', { path, hash });
+/**
+ * #53 `revert_commit` —— `git revert --no-edit <hash>...`；冲突时返回 `OPERATION_CONFLICT`。
+ *
+ * `hashes` 按要回滚的顺序传（新 → 旧），中途冲突会停在半路，由用户决定继续或放弃。
+ */
+export function revertCommit(path: string, hashes: string[]): Promise<void> {
+  return call<void>('revert_commit', { path, hashes });
 }
 
 /**
@@ -816,9 +822,9 @@ export function commitMessage(path: string, rev: string): Promise<string> {
   return call<string>('commit_message', { path, rev });
 }
 
-/** #57 `cherry_pick` —— `git cherry-pick <hash>`。 */
-export function cherryPick(path: string, hash: string): Promise<void> {
-  return call<void>('cherry_pick', { path, hash });
+/** #57 `cherry_pick` —— `git cherry-pick <hash>...`（多提交按传入顺序依次拣选）。 */
+export function cherryPick(path: string, hashes: string[]): Promise<void> {
+  return call<void>('cherry_pick', { path, hashes });
 }
 
 /** #58 `merge_commit` —— `git merge --no-edit <hash>`。 */

@@ -174,6 +174,12 @@ export interface MenuState {
   ref?: { kind: 'local' | 'remote' | 'tag'; name: string };
   /** 右键命中的提交（`kind === 'commitCtx'`）：完整 hash（菜单动作要回传给 git） */
   hash?: string;
+  /**
+   * 多选提交（`kind === 'commitCtx'`）：当前选中的提交列表（**列表行序：新 → 旧**）。
+   *
+   * 只有多选（>1 条）时才带这个字段；单条沿用 `hash`，既有菜单与测试形状不变。
+   */
+  hashes?: string[];
 }
 
 /**
@@ -358,7 +364,7 @@ export type Overlay =
    * 用专用弹窗而不是 `ConfirmModal`：这些动作可能**冲突**，冲突后要留在弹窗里说明，
    * 而 `ConfirmModal` 的 `finally` 一定会 `setOverlay(null)`，二次提示会被当场抹掉。
    */
-  | { kind: 'confirmHistory'; action: HistoryAction; hash: string }
+  | { kind: 'confirmHistory'; action: HistoryAction; hash: string; hashes?: string[] }
   /**
    * v0.1.9：贮藏的删除 / 清空 / 重命名（侧栏右键菜单）。
    *
@@ -812,6 +818,15 @@ export interface AppStore {
   /** 仓库中间态 + 冲突清单（`kind === 'idle'` 表示没有进行中的操作） */
   opState: OpState | null;
   commit: string | null;
+  /**
+   * 历史列表选中的提交（多选）。
+   *
+   * `commit` 仍是「当前活动提交」（右侧详情面板看的那条）；`commitSel` 是行高亮集合。
+   * 单选时二者都是同一条，`commitSel = [commit]`。单选右沿用 `commit` 的既有读取方。
+   */
+  commitSel: string[];
+  /** Shift 连选的锚点（上一次点击的提交 hash）；没有多选时为 null */
+  commitAnchor: string | null;
   stash: number | null;
   filter: RefFilter | null;
   q: string;
@@ -1120,7 +1135,7 @@ export interface AppStore {
 
   applyStashList: (list: Stash[]) => void;
 
-  selectCommit: (hash: string | null) => Promise<void>;
+  selectCommit: (hash: string | null, mode?: 'single' | 'toggle' | 'range') => Promise<void>;
   selectStash: (index: number | null) => Promise<void>;
   setView: (view: View) => void;
   /**
@@ -1442,10 +1457,10 @@ export interface AppStore {
    * 只把「本地已创建、远端没推上去」如实 toast 出去。
    */
   createTagAt: (tag: string, rev: string, push?: boolean, message?: string) => Promise<boolean>;
-  /** 把指定提交导出成补丁到 `dir`（成功返回 true） */
-  createPatchAt: (hash: string, dir: string) => Promise<boolean>;
-  /** 回滚提交（`git revert --no-edit`） */
-  revertCommit: (hash: string) => Promise<HistoryOutcome>;
+  /** 把指定提交导出成补丁到 `dir`（单条或按要求顺序传多条；成功返回 true） */
+  createPatchAt: (hash: string | string[], dir: string) => Promise<boolean>;
+  /** 回滚提交（`git revert --no-edit`，可多条；顺序即 git 收到的顺序） */
+  revertCommit: (hash: string | string[]) => Promise<HistoryOutcome>;
   /** 把当前分支重置到这个提交（v0.3.1：模式由弹窗里选，front-end 统一放行脏工作区） */
   resetTo: (hash: string, mode: ResetMode) => Promise<HistoryOutcome>;
   /** 撤销最近一次提交（`git reset --soft HEAD^`） */
@@ -1454,8 +1469,8 @@ export interface AppStore {
   checkoutCommit: (hash: string) => Promise<HistoryOutcome>;
   /** 改最新提交的提交信息（只有 `hash === HEAD` 时可用） */
   amendMessage: (hash: string, message: string) => Promise<HistoryOutcome>;
-  /** 把提交拣选到当前分支 */
-  cherryPick: (hash: string) => Promise<HistoryOutcome>;
+  /** 把提交拣选到当前分支（可多条；顺序即 git 收到的顺序，调用方按旧→新传） */
+  cherryPick: (hash: string | string[]) => Promise<HistoryOutcome>;
   /** 把提交合并进当前分支 */
   mergeCommit: (hash: string) => Promise<HistoryOutcome>;
   /** 以该提交为基点变基当前分支 */
@@ -2745,6 +2760,8 @@ export const useAppStore = create<AppStore>()((set, get) => {
     | 'commitDetail'
     | 'stashDetail'
     | 'commit'
+    | 'commitSel'
+    | 'commitAnchor'
     | 'stash'
     | 'filter'
     | 'q'
@@ -2763,6 +2780,8 @@ export const useAppStore = create<AppStore>()((set, get) => {
     commitDetail: null,
     stashDetail: null,
     commit: null,
+    commitSel: [],
+    commitAnchor: null,
     stash: null,
     filter: null,
     q: '',
@@ -3550,6 +3569,8 @@ export const useAppStore = create<AppStore>()((set, get) => {
     fileScope: null,
     opState: null,
     commit: null,
+    commitSel: [],
+    commitAnchor: null,
     stash: null,
     filter: null,
     q: '',
@@ -4615,6 +4636,8 @@ export const useAppStore = create<AppStore>()((set, get) => {
           repo: snapshot,
           // 仓库切换时清掉与旧仓库绑定的选中态
           commit: samePath ? prev.commit : null,
+          commitSel: samePath ? prev.commitSel : [],
+          commitAnchor: samePath ? prev.commitAnchor : null,
           stash: samePath ? prev.stash : null,
           filter,
         };
@@ -4727,12 +4750,23 @@ export const useAppStore = create<AppStore>()((set, get) => {
         const state = get();
         const first = page.commits[0];
         if (first === undefined) {
-          if (state.commit !== null) {
+          if (state.commit !== null || state.commitSel.length > 0) {
             void get().selectCommit(null);
           }
           return;
         }
-        const stillThere = state.commit !== null && page.commits.some((commit) => commit.hash === state.commit);
+        /*
+         * 多选集合跟着刷新收窄：已不存在的 hash（变基 / 重置后被摘掉、或者切换了筛选）
+         * 必须从高亮集合里剔除，否则菜单会带着看不见的提交去发请求。
+         */
+        const present = new Set(page.commits.map((commit) => commit.hash));
+        const prunedSel = state.commitSel.filter((hash) => present.has(hash));
+        const prunedAnchor =
+          state.commitAnchor !== null && present.has(state.commitAnchor) ? state.commitAnchor : null;
+        if (prunedSel.length !== state.commitSel.length || prunedAnchor !== state.commitAnchor) {
+          set({ commitSel: prunedSel, commitAnchor: prunedAnchor });
+        }
+        const stillThere = state.commit !== null && present.has(state.commit);
         if (!stillThere) {
           void get().selectCommit(first.hash);
         }
@@ -4782,21 +4816,79 @@ export const useAppStore = create<AppStore>()((set, get) => {
 
     /* ============================== 选中 / 视图 ============================== */
 
-    selectCommit: async (hash) => {
-      const { repo } = get();
+    selectCommit: async (hash, mode = 'single') => {
+      const { repo, log, commitSel, commitAnchor } = get();
       if (repo === null) {
         return;
       }
       const target = repo.path;
-      set({ commit: hash, stash: null, activeFile: null, commitDetail: null });
       if (hash === null) {
+        set({ commit: null, commitSel: [], commitAnchor: null, stash: null, activeFile: null, commitDetail: null });
+        return;
+      }
+      /*
+       * 三手势（与变更列表 `selectChange` 同一套语义）：
+       * - single：普通点击 / 键盘激活，只选这一条；
+       * - toggle：Ctrl / Cmd 切换（至少保留一条，与变更列表一致）；
+       * - range：Shift 连选，锚点所在行到当前行（闭区间，按当前列表行序）。
+       *
+       * 活动提交 `commit` 决定详情面板看哪条：单选 / 连选是本次点击的行；切换掉活动行时
+       * 退到最后一条仍在选中集合里的提交。
+       */
+      let nextSel: string[];
+      let nextAnchor: string | null;
+      let nextCommit: string | null = hash;
+      if (mode === 'toggle') {
+        if (commitSel.includes(hash)) {
+          if (commitSel.length > 1) {
+            nextSel = commitSel.filter((item) => item !== hash);
+            nextCommit = get().commit === hash ? (nextSel[nextSel.length - 1] ?? null) : get().commit;
+          } else {
+            nextSel = commitSel.length > 0 ? commitSel : [hash];
+          }
+        } else {
+          nextSel = [...commitSel, hash];
+        }
+        nextAnchor = hash;
+      } else if (mode === 'range') {
+        const order = log.map((item) => item.hash);
+        const anchor = commitAnchor ?? hash;
+        const from = order.indexOf(anchor);
+        const to = order.indexOf(hash);
+        if (from < 0 || to < 0) {
+          nextSel = [hash];
+          nextAnchor = hash;
+        } else {
+          const [start, end] = from <= to ? [from, to] : [to, from];
+          nextSel = order.slice(start, end + 1);
+          nextAnchor = anchor;
+        }
+      } else {
+        nextSel = [hash];
+        nextAnchor = hash;
+      }
+      // 活动提交不在选中集合里（理论上不会发生）时兜回本次点击的行
+      if (nextCommit === null || !nextSel.includes(nextCommit)) {
+        nextCommit = nextSel.includes(hash) ? hash : (nextSel[0] ?? hash);
+      }
+      const active = nextCommit;
+      const changed = get().commit !== active;
+      set({
+        commit: active,
+        commitSel: nextSel,
+        commitAnchor: nextAnchor,
+        stash: null,
+        activeFile: null,
+        ...(changed ? { commitDetail: null } : {}),
+      });
+      if (active === null) {
         return;
       }
       set({ detailLoading: true });
       try {
-        const detail = await ipc.getCommitDetail(target, hash);
+        const detail = await ipc.getCommitDetail(target, active);
         // 用户可能已经切到别的提交 / 别的仓库，丢弃过期响应
-        if (get().commit === hash && sameRepo(get().activeTab, target)) {
+        if (get().commit === active && sameRepo(get().activeTab, target)) {
           set({ commitDetail: detail, detailLoading: false });
         }
       } catch (e) {
@@ -7051,35 +7143,51 @@ export const useAppStore = create<AppStore>()((set, get) => {
       if (repo === null || busy !== null) {
         return false;
       }
+      const hashes = Array.isArray(hash) ? hash : [hash];
+      if (hashes.length === 0) {
+        return false;
+      }
       const target = repo.path;
       set({ busy: { kind: 'historyOp', label: '导出补丁中…', path: target } });
+      const single = hashes.length === 1;
       try {
-        const name = await ipc.createPatch(target, hash, dir);
+        const names = await ipc.createPatch(target, hashes, dir);
+        const title = single ? `已导出补丁 ${names[0] ?? ''}` : `已导出 ${names.length} 个补丁`;
         if (!sameRepo(get().activeTab, target)) {
           set({ busy: null });
-          finishAwayFrom(target, 'ok', `已导出补丁 ${name}`, dir);
+          finishAwayFrom(target, 'ok', title, dir);
           return true;
         }
         set({ busy: null });
         // 补丁只是往磁盘写文件，仓库状态没变 → 不刷 refs / log
-        get().pushToast('ok', `已导出补丁 ${name}`, dir);
+        get().pushToast('ok', title, dir);
         return true;
       } catch (e) {
         set({ busy: null });
-        failWith(asAppError(e), `导出 ${shortHash(hash)} 的补丁失败`);
+        failWith(
+          asAppError(e),
+          single ? `导出 ${shortHash(hashes[0] ?? '')} 的补丁失败` : `导出 ${hashes.length} 个补丁失败`,
+        );
         return false;
       }
     },
 
-    revertCommit: (hash) =>
-      runHistoryOp({
-        call: (target) => ipc.revertCommit(target, hash),
+    revertCommit: (hash) => {
+      const hashes = Array.isArray(hash) ? hash : [hash];
+      const single = hashes.length === 1;
+      return runHistoryOp({
+        call: (target) => ipc.revertCommit(target, hashes),
         busyLabel: '回滚中…',
-        title: `已回滚提交 ${shortHash(hash)}`,
-        sub: 'git 生成了一条反向提交，历史没有被改写',
-        failContext: `回滚 ${shortHash(hash)} 失败`,
+        title: single ? `已回滚提交 ${shortHash(hashes[0] ?? '')}` : `已回滚 ${hashes.length} 条提交`,
+        sub: single
+          ? 'git 生成了一条反向提交，历史没有被改写'
+          : `git 生成了 ${hashes.length} 条反向提交，历史没有被改写`,
+        failContext: single
+          ? `回滚 ${shortHash(hashes[0] ?? '')} 失败`
+          : `回滚 ${hashes.length} 条提交失败`,
         reloadRepo: false,
-      }),
+      });
+    },
 
     resetTo: (hash, mode) =>
       runHistoryOp({
@@ -7164,15 +7272,24 @@ export const useAppStore = create<AppStore>()((set, get) => {
       }
     },
 
-    cherryPick: (hash) =>
-      runHistoryOp({
-        call: (target) => ipc.cherryPick(target, hash),
+    cherryPick: (hash) => {
+      const hashes = Array.isArray(hash) ? hash : [hash];
+      const single = hashes.length === 1;
+      return runHistoryOp({
+        call: (target) => ipc.cherryPick(target, hashes),
         busyLabel: '拣选中…',
-        title: `已拣选 ${shortHash(hash)} 到当前分支`,
-        sub: '生成了一条新提交（hash 与原提交不同）',
-        failContext: `拣选 ${shortHash(hash)} 失败`,
+        title: single
+          ? `已拣选 ${shortHash(hashes[0] ?? '')} 到当前分支`
+          : `已拣选 ${hashes.length} 条提交到当前分支`,
+        sub: single
+          ? '生成了一条新提交（hash 与原提交不同）'
+          : '按顺序生成了新提交（hash 与原提交不同）',
+        failContext: single
+          ? `拣选 ${shortHash(hashes[0] ?? '')} 失败`
+          : `拣选 ${hashes.length} 条提交失败`,
         reloadRepo: false,
-      }),
+      });
+    },
 
     mergeCommit: (hash) =>
       runHistoryOp({

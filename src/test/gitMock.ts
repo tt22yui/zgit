@@ -1032,9 +1032,14 @@ export function installMockGit(options: MockGitOptions = {}): MockGit {
     // v0.7 历史右键：提交级 9 条（默认成功；冲突 / 脏工作区用 failOnce 注入）
     create_tag: () => undefined,
     create_patch: (args) => {
-      // 真实后端返回补丁文件名；这里按 hash 拼一个稳定的名字
-      const rev = String(args?.['rev'] ?? '0000000');
-      return `0001-${rev.slice(0, 7)}.patch`;
+      // 真实后端返回补丁文件名列表（按旧→新）；这里按 hash 拼稳定的名字
+      const raw = args?.['revs'];
+      const revs = Array.isArray(raw)
+        ? raw.map((item) => String(item))
+        : [String(args?.['rev'] ?? '0000000')];
+      return revs.map(
+        (rev, index) => `${String(index + 1).padStart(4, '0')}-${rev.slice(0, 7)}.patch`,
+      );
     },
     revert_commit: () => undefined,
     /**

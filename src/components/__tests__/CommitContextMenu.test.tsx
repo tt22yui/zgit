@@ -42,6 +42,8 @@ function reset(): void {
     status: null,
     stashList: [],
     commit: null,
+    commitSel: [],
+    commitAnchor: null,
     menu: null,
     overlay: null,
     busy: null,
@@ -240,7 +242,7 @@ describe('CommitContextMenu · 危险动作：确认 → IPC', () => {
     });
     expect(mock.lastArgs('revert_commit')).toEqual({
       path: 'D:/tmp/fake-repo',
-      hash: SECOND_HASH,
+      hashes: [SECOND_HASH],
     });
     expect(useAppStore.getState().overlay).toBeNull();
   });

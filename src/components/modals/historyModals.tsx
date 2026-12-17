@@ -136,8 +136,13 @@ export function AmendMessageModal({ hash, message }: { hash: string; message: st
   );
 }
 
-/** 每个危险动作的文案与后果（确认弹窗的「说清楚」全靠这张表）。 */
-export function historyCopy(action: HistoryAction, hash: string): {
+/**
+ * 每个危险动作的文案与后果（确认弹窗的「说清楚」全靠这张表）。
+ *
+ * `count` 只影响支持批量的两个动作（回滚 / 拣选）：>1 条时标题改成条数，
+ * 并补一句「中途冲突会停下来，可以继续或放弃」。单条文案与旧版逐字一致。
+ */
+export function historyCopy(action: HistoryAction, hash: string, count = 1): {
   title: string;
   body: string;
   /** 只有「光看 body 想不到」的后果才填：空串表示不画第二段。 */
@@ -152,13 +157,16 @@ export function historyCopy(action: HistoryAction, hash: string): {
   abort: string;
 } {
   const short = hash.slice(0, 7);
+  const batch = count > 1;
   switch (action) {
     case 'revert':
       return {
-        title: `回滚提交 ${short}？`,
-        body: 'git 会生成一条反向提交来抵消它；原来的提交还在历史里，不会消失。',
-        note: '',
-        confirmLabel: '回滚',
+        title: batch ? `回滚这 ${count} 条提交？` : `回滚提交 ${short}？`,
+        body: batch
+          ? `git 会按从新到旧的顺序为这 ${count} 条提交各生成一条反向提交；原来的提交还在历史里，不会消失。`
+          : 'git 会生成一条反向提交来抵消它；原来的提交还在历史里，不会消失。',
+        note: batch ? '中途遇到冲突会停下来，处理冲突后可以继续（git revert --continue）或放弃这次回滚。' : '',
+        confirmLabel: batch ? `回滚 ${count} 条` : '回滚',
         abort: 'git revert --abort',
       };
     case 'checkout':
@@ -171,10 +179,12 @@ export function historyCopy(action: HistoryAction, hash: string): {
       };
     case 'cherryPick':
       return {
-        title: `把 ${short} 拣选到当前分支？`,
-        body: '会把这个提交的改动复制成当前分支上的一条新提交（hash 与原提交不同）。',
-        note: '',
-        confirmLabel: '拣选',
+        title: batch ? `把这 ${count} 条提交拣选到当前分支？` : `把 ${short} 拣选到当前分支？`,
+        body: batch
+          ? `会按从旧到新的顺序，把这 ${count} 条提交的改动依次复制成当前分支上的新提交（hash 与原提交不同）。`
+          : '会把这个提交的改动复制成当前分支上的一条新提交（hash 与原提交不同）。',
+        note: batch ? '中途遇到冲突会停下来，处理冲突后可以继续（git cherry-pick --continue）或放弃这次拣选。' : '',
+        confirmLabel: batch ? `拣选 ${count} 条` : '拣选',
         abort: 'git cherry-pick --abort',
       };
     case 'merge':
@@ -204,7 +214,16 @@ export function historyCopy(action: HistoryAction, hash: string): {
  *
  * v0.3.1：重置从这里搬走了（`ResetCommitModal`，多一个 Mixed/Hard 的选择）。
  */
-export function ConfirmHistoryModal({ action, hash }: { action: HistoryAction; hash: string }): ReactElement {
+export function ConfirmHistoryModal({
+  action,
+  hash,
+  hashes,
+}: {
+  action: HistoryAction;
+  hash: string;
+  /** 多选批量动作的提交列表（顺序已由菜单按动作排好）；单条时不传 */
+  hashes?: string[];
+}): ReactElement {
   const setOverlay = useAppStore((state) => state.setOverlay);
   const revertCommit = useAppStore((state) => state.revertCommit);
   const checkoutCommit = useAppStore((state) => state.checkoutCommit);
@@ -216,16 +235,17 @@ export function ConfirmHistoryModal({ action, hash }: { action: HistoryAction; h
   /** `conflict` / `dirty` 是「需要用户决策」，不是失败：留在弹窗里说明，不关窗 */
   const [blocked, setBlocked] = useState<'conflict' | 'dirty' | null>(null);
   const [error, setError] = useState('');
-  const copy = historyCopy(action, hash);
+  const list = hashes !== undefined && hashes.length > 0 ? hashes : [hash];
+  const copy = historyCopy(action, hash, list.length);
 
   const run = async (): Promise<HistoryOutcome> => {
     switch (action) {
       case 'revert':
-        return revertCommit(hash);
+        return revertCommit(list);
       case 'checkout':
         return checkoutCommit(hash);
       case 'cherryPick':
-        return cherryPick(hash);
+        return cherryPick(list);
       case 'merge':
         return mergeCommit(hash);
       case 'rebase':

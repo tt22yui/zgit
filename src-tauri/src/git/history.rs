@@ -181,28 +181,31 @@ pub fn create_tag(repo: &str, tag: &str, rev: &str, message: Option<&str>) -> Re
 
 /* ============================== 2) 创建补丁 ============================== */
 
-/// 把单个提交导出成补丁：`git format-patch -1 <rev> -o <dir>`。
+/// 单条提交导出成补丁：`git format-patch -1 [--start-number N] <rev> -o <dir>`。
 ///
-/// 返回**文件名**（不含目录）：用户要的是「生成了 0001-xxx.patch」这句提示，
-/// 完整路径在 toast 的副文案里由前端拼。
-pub fn create_patch(repo: &str, rev: &str, dir: &str) -> Result<String, AppError> {
-    let repo = repo_dir(repo)?;
-    let target = require_rev(rev, "提交哈希")?;
-    let out_dir = dir.trim();
-    if out_dir.is_empty() {
-        return Err(AppError::new(ErrCode::GitFailed, "没有选择保存目录"));
-    }
-    // 目录可能是用户新建的（对话框允许），先确保它存在
-    std::fs::create_dir_all(out_dir).map_err(|e| {
-        AppError::new(ErrCode::PathMissing, "这个目录写不进去，换一个试试").with_detail(e.to_string())
-    })?;
-
-    let out = GitRunner::run_write(
-        &repo,
-        &["format-patch", "-1", target, "-o", out_dir],
-        None,
-        LOCAL_TIMEOUT,
-    )?;
+/// `start_number` 只在多条非连续导出时给（让文件名按 0001、0002… 顺延）；
+/// 单条走原命令（参数一字不改），返回**文件名**（不含目录）。
+fn export_one_patch(
+    repo: &Path,
+    target: &str,
+    out_dir: &str,
+    start_number: Option<usize>,
+) -> Result<String, AppError> {
+    let start = start_number.map(|number| number.to_string());
+    let out = match start.as_deref() {
+        Some(number) => GitRunner::run_write(
+            repo,
+            &["format-patch", "-1", "--start-number", number, target, "-o", out_dir],
+            None,
+            LOCAL_TIMEOUT,
+        )?,
+        None => GitRunner::run_write(
+            repo,
+            &["format-patch", "-1", target, "-o", out_dir],
+            None,
+            LOCAL_TIMEOUT,
+        )?,
+    };
     if !out.ok() {
         return Err(write_failure(&out, "生成补丁失败"));
     }
@@ -223,6 +226,130 @@ pub fn create_patch(repo: &str, rev: &str, dir: &str) -> Result<String, AppError
         .unwrap_or(produced)
         .trim();
     Ok(name.to_string())
+}
+
+/// 选中的这串 commit（**旧 → 新**）是否是一条连续线性链（每条都是单亲、且父提交正好是上一条）。
+///
+/// 只有连续线性才敢用一次 `format-patch oldest^..newest`：跨分支 / 有合并 / 漏了中间提交时，
+/// 区间会多带出没选中的提交；根提交没有 `^` 父，也走不了区间。
+fn is_linear_chain(repo: &Path, oldest_first: &[&str]) -> bool {
+    let Some(first) = oldest_first.first() else {
+        return false;
+    };
+    // 根提交没有父提交，`oldest^` 解析失败 → 不能走区间
+    if rev_parse(repo, &format!("{first}^")).is_err() {
+        return false;
+    }
+    for pair in oldest_first.windows(2) {
+        let (prev, next) = (pair[0], pair[1]);
+        let Ok(prev_full) = rev_parse(repo, prev) else {
+            return false;
+        };
+        let Ok(parent_full) = rev_parse(repo, &format!("{next}^")) else {
+            return false;
+        };
+        if parent_full != prev_full {
+            return false;
+        }
+        // 合并提交能解析出第二个父 → 不是单亲线性
+        if rev_parse(repo, &format!("{next}^2")).is_ok() {
+            return false;
+        }
+    }
+    true
+}
+
+/// 连续线性区间一次导出：`git format-patch <oldest>^..<newest> -o <dir>`。
+///
+/// 任何一条不满足（不是线性连续 / 产生数量与选中数对不上）就返回 Err，由调用方退回逐条导出。
+fn export_range_patch(
+    repo: &Path,
+    oldest_first: &[&str],
+    out_dir: &str,
+    expected: usize,
+) -> Result<Vec<String>, AppError> {
+    if !is_linear_chain(repo, oldest_first) {
+        return Err(AppError::new(ErrCode::GitFailed, "选中的提交不是连续线性区间"));
+    }
+    let first = oldest_first.first().copied().unwrap_or("");
+    let last = oldest_first.last().copied().unwrap_or("");
+    if first.is_empty() || last.is_empty() {
+        return Err(AppError::new(ErrCode::GitFailed, "没有选中要导出的提交"));
+    }
+    let range = format!("{first}^..{last}");
+    let out = GitRunner::run_write(
+        repo,
+        &["format-patch", range.as_str(), "-o", out_dir],
+        None,
+        LOCAL_TIMEOUT,
+    )?;
+    if !out.ok() {
+        return Err(write_failure(&out, "生成补丁失败"));
+    }
+    let names: Vec<String> = out
+        .stdout
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(|line| {
+            line.rsplit(['/', '\\'])
+                .next()
+                .unwrap_or(line)
+                .trim()
+                .to_string()
+        })
+        .collect();
+    if names.is_empty() {
+        return Err(AppError::new(ErrCode::GitFailed, "补丁没有生成成功"));
+    }
+    if names.len() != expected {
+        // 区间多带或少带了提交（例如中间夹了没选中的提交）→ 退回逐条导出，宁可慢也不能错
+        return Err(AppError::new(ErrCode::GitFailed, "补丁数量与选中提交不一致"));
+    }
+    Ok(names)
+}
+
+/// 把一条或多条提交导出成补丁。
+///
+/// `revs` 是提交 hash 列表（前端按**列表行序：新 → 旧**传），文件按时间旧 → 新输出：
+/// - 连续线性区间 → 一次 `format-patch <oldest>^..<newest>`（编号自然连续）；
+/// - 否则 → 逐条 `format-patch -1`（编号用 `--start-number` 顺延，避免互相覆盖）。
+///
+/// 返回**文件名**列表（不含目录）：前端拼「已导出 N 个补丁」提示，完整路径用 toast 副文案的目录。
+pub fn create_patch(repo: &str, revs: &[String], dir: &str) -> Result<Vec<String>, AppError> {
+    let repo = repo_dir(repo)?;
+    let out_dir = dir.trim();
+    if out_dir.is_empty() {
+        return Err(AppError::new(ErrCode::GitFailed, "没有选择保存目录"));
+    }
+    if revs.is_empty() {
+        return Err(AppError::new(ErrCode::GitFailed, "没有选中要导出的提交"));
+    }
+    let targets = revs
+        .iter()
+        .map(|rev| require_rev(rev, "提交哈希").map(str::to_string))
+        .collect::<Result<Vec<String>, AppError>>()?;
+    // 目录可能是用户新建的（对话框允许），先确保它存在
+    std::fs::create_dir_all(out_dir).map_err(|e| {
+        AppError::new(ErrCode::PathMissing, "这个目录写不进去，换一个试试").with_detail(e.to_string())
+    })?;
+
+    if targets.len() == 1 {
+        let name = export_one_patch(&repo, &targets[0], out_dir, None)?;
+        return Ok(vec![name]);
+    }
+
+    // 前端是「新 → 旧」，补丁按「旧 → 新」输出
+    let oldest_first: Vec<&str> = targets.iter().rev().map(String::as_str).collect();
+    if let Ok(names) = export_range_patch(&repo, &oldest_first, out_dir, oldest_first.len()) {
+        return Ok(names);
+    }
+    let mut names = Vec::with_capacity(oldest_first.len());
+    for (index, target) in oldest_first.iter().enumerate() {
+        let name = export_one_patch(&repo, target, out_dir, Some(index + 1))?;
+        names.push(name);
+    }
+    Ok(names)
 }
 
 /* ============================== 3) 修改提交信息 ============================== */
@@ -377,18 +504,33 @@ fn has_merges_after(dir: &Path, target: &str) -> Result<bool, AppError> {
 
 /* ==================== 4~9) 会动工作区 / 可能冲突的动作 ==================== */
 
-/// 回滚某个提交：`git revert --no-edit <hash>`。
+/// 回滚一个或多个提交：`git revert --no-edit <hash>...`。
 ///
 /// `--no-edit` 用默认的 revert 信息，不弹编辑器（编辑器在 Tauri 里会卡住进程）。
-pub fn revert_commit(repo: &str, hash: &str) -> Result<(), AppError> {
+/// 多条时按传入顺序依次回滚；中途冲突 git 会停在 sequencer 半路状态，
+/// `write_failure` 把冲突翻成 `OPERATION_CONFLICT`，由用户决定继续或放弃。
+pub fn revert_commit(repo: &str, hashes: &[String]) -> Result<(), AppError> {
     let dir = repo_dir(repo)?;
-    let target = require_rev(hash, "提交哈希")?;
+    if hashes.is_empty() {
+        return Err(AppError::new(ErrCode::GitFailed, "没有选中要回滚的提交"));
+    }
+    let targets = hashes
+        .iter()
+        .map(|hash| require_rev(hash, "提交哈希").map(str::to_string))
+        .collect::<Result<Vec<String>, AppError>>()?;
     ensure_clean(&dir)?;
-    let out = GitRunner::run_write(&dir, &["revert", "--no-edit", target], None, LOCAL_TIMEOUT)?;
+    let mut args: Vec<&str> = vec!["revert", "--no-edit"];
+    args.extend(targets.iter().map(String::as_str));
+    let out = GitRunner::run_write(&dir, &args, None, LOCAL_TIMEOUT)?;
     if out.ok() {
         return Ok(());
     }
-    Err(write_failure(&out, "回滚这个提交失败"))
+    let fallback = if targets.len() == 1 {
+        "回滚这个提交失败"
+    } else {
+        "回滚这些提交失败"
+    };
+    Err(write_failure(&out, fallback))
 }
 
 /// 把当前分支重置到某个提交：`git reset --mixed|--hard <hash>`。
@@ -480,16 +622,32 @@ pub fn checkout_commit(repo: &str, hash: &str) -> Result<(), AppError> {
     Err(write_failure(&out, "检出这个提交失败"))
 }
 
-/// 拣选到当前分支：`git cherry-pick <hash>`。
-pub fn cherry_pick(repo: &str, hash: &str) -> Result<(), AppError> {
+/// 拣选到当前分支：`git cherry-pick <hash>...`（多提交按传入顺序依次拣选）。
+///
+/// 中途冲突 git 会停在 sequencer 半路状态，`write_failure` 翻成 `OPERATION_CONFLICT`，
+/// 用户可继续解决后 `cherry-pick --continue` 或 `--abort` 放弃。
+pub fn cherry_pick(repo: &str, hashes: &[String]) -> Result<(), AppError> {
     let dir = repo_dir(repo)?;
-    let target = require_rev(hash, "提交哈希")?;
+    if hashes.is_empty() {
+        return Err(AppError::new(ErrCode::GitFailed, "没有选中要拣选的提交"));
+    }
+    let targets = hashes
+        .iter()
+        .map(|hash| require_rev(hash, "提交哈希").map(str::to_string))
+        .collect::<Result<Vec<String>, AppError>>()?;
     ensure_clean(&dir)?;
-    let out = GitRunner::run_write(&dir, &["cherry-pick", target], None, LOCAL_TIMEOUT)?;
+    let mut args: Vec<&str> = vec!["cherry-pick"];
+    args.extend(targets.iter().map(String::as_str));
+    let out = GitRunner::run_write(&dir, &args, None, LOCAL_TIMEOUT)?;
     if out.ok() {
         return Ok(());
     }
-    Err(write_failure(&out, "拣选这个提交失败"))
+    let fallback = if targets.len() == 1 {
+        "拣选这个提交失败"
+    } else {
+        "拣选这些提交失败"
+    };
+    Err(write_failure(&out, fallback))
 }
 
 /// 把某个提交合并进当前分支：`git merge <hash>`。
@@ -768,6 +926,11 @@ mod tests {
         String::from_utf8_lossy(&output.stdout).trim().to_string()
     }
 
+    /// 单提交列表的简写（批量接口的旧单条用例走它）。
+    fn one(hash: &str) -> Vec<String> {
+        vec![hash.to_string()]
+    }
+
     /// 造两条提交的临时仓库：c1（a.txt）→ c2（b.txt）。
     ///
     /// 返回 (TempDir, path, c1, c2)。`TempDir` 必须被调用方持有，否则仓库当场被删。
@@ -934,11 +1097,13 @@ mod tests {
     fn create_patch_writes_a_patch_file() {
         let (_dir, repo, _c1, c2) = fixture();
         let out_dir = tempfile::tempdir().expect("tempdir");
-        let name = create_patch(&repo, &c2, &out_dir.path().to_string_lossy()).expect("导出补丁应成功");
+        let names = create_patch(&repo, &one(&c2), &out_dir.path().to_string_lossy()).expect("导出补丁应成功");
+        assert_eq!(names.len(), 1);
+        let name = &names[0];
         assert!(name.ends_with(".patch"), "返回的应是补丁文件名：{name}");
-        assert!(out_dir.path().join(&name).is_file(), "补丁文件应真的落盘");
+        assert!(out_dir.path().join(name).is_file(), "补丁文件应真的落盘");
 
-        let err = create_patch(&repo, &c2, "  ").expect_err("没选目录应失败");
+        let err = create_patch(&repo, &one(&c2), "  ").expect_err("没选目录应失败");
         assert_eq!(err.code, ErrCode::GitFailed);
     }
 
@@ -1074,7 +1239,7 @@ mod tests {
     fn revert_commit_adds_an_inverse_commit() {
         let (_dir, repo, _c1, c2) = fixture();
         let before = git(Path::new(&repo), &["rev-list", "--count", "HEAD"]);
-        revert_commit(&repo, &c2).expect("回滚应成功");
+        revert_commit(&repo, &one(&c2)).expect("回滚应成功");
         let after = git(Path::new(&repo), &["rev-list", "--count", "HEAD"]);
         assert_eq!(
             before.parse::<u32>().expect("count") + 1,
@@ -1210,9 +1375,9 @@ mod tests {
         // 注意：`reset_to` 从 v0.3.1 起不再被脏工作区拦住（模式由用户在弹窗里选定），
         // 因此不在这张表里。
         for code in [
-            revert_commit(&repo, &c2).unwrap_err().code,
+            revert_commit(&repo, &one(&c2)).unwrap_err().code,
             checkout_commit(&repo, &c1).unwrap_err().code,
-            cherry_pick(&repo, &c2).unwrap_err().code,
+            cherry_pick(&repo, &one(&c2)).unwrap_err().code,
             merge_commit(&repo, &c2).unwrap_err().code,
             rebase_onto(&repo, &c1).unwrap_err().code,
         ] {
@@ -1232,7 +1397,7 @@ mod tests {
         let c3 = head(path);
         git(path, &["checkout", "-q", "main"]);
 
-        cherry_pick(&repo, &c3).expect("拣选应成功");
+        cherry_pick(&repo, &one(&c3)).expect("拣选应成功");
         assert!(path.join("c.txt").is_file(), "拣选后 c.txt 应出现在 main 上");
         let subject = git(path, &["log", "-1", "--pretty=%s"]);
         assert_eq!(subject, "c3");
@@ -1253,7 +1418,7 @@ mod tests {
         git(path, &["add", "-A"]);
         git(path, &["commit", "-qm", "main: a.txt"]);
 
-        let err = cherry_pick(&repo, &side).expect_err("冲突应失败");
+        let err = cherry_pick(&repo, &one(&side)).expect_err("冲突应失败");
         assert_eq!(err.code, ErrCode::OperationConflict);
         assert!(err.message.contains("有冲突需要手动解决"), "{}", err.message);
         // 冲突现场必须留着（不自动 abort）
@@ -1566,4 +1731,97 @@ mod tests {
         assert!(err.message.contains("还有文件没有解决"), "{}", err.message);
         assert!(path.join(".git").join("MERGE_HEAD").is_file(), "失败不得结束合并");
     }
+
+    /* ============== 多选历史右键：批量补丁 / 回滚 / 拣选 ============== */
+
+    /// 多条**连续线性**提交：走一次 `format-patch oldest^..newest`，按旧→新产出，
+    /// 文件名编号连续且每个文件都在盘上。
+    #[test]
+    fn create_patch_exports_a_contiguous_range_in_one_run() {
+        let (_dir, repo, _c1, c2) = fixture();
+        let path = Path::new(&repo);
+        commit_file(path, "c.txt", "c\n", "c3");
+        let c3 = head(path);
+        commit_file(path, "d.txt", "d\n", "c4");
+        let c4 = head(path);
+        let out_dir = tempfile::tempdir().expect("tempdir");
+        // 前端按「新 → 旧」传（c2 不是根提交，`c2^` 可解析 → 走区间）
+        let revs = vec![c4.clone(), c3.clone(), c2.clone()];
+        let names = create_patch(&repo, &revs, &out_dir.path().to_string_lossy()).expect("批量导出应成功");
+        assert_eq!(names.len(), 3, "应导出 3 个补丁：{names:?}");
+        assert!(names[0].starts_with("0001-"), "{}", names[0]);
+        assert!(names[1].starts_with("0002-"), "{}", names[1]);
+        assert!(names[2].starts_with("0003-"), "{}", names[2]);
+        for name in &names {
+            assert!(out_dir.path().join(name).is_file(), "补丁文件应落盘：{name}");
+        }
+        // 第一封补丁应是最旧的 c2，不是最新的 c4；区间一次生成会带 1/3 编号
+        let first = std::fs::read_to_string(out_dir.path().join(&names[0])).expect("read");
+        assert!(first.contains("Subject: [PATCH 1/3] c2"), "{first}");
+    }
+
+    /// 不连续的提交（跨分支 / 中间漏一条）：逐条 `-1` 导出，只导出选中的那些，
+    /// 不会把没选中的提交夹带出来。
+    #[test]
+    fn create_patch_exports_non_contiguous_commits_one_by_one() {
+        let (_dir, repo, c1, _c2) = fixture();
+        let path = Path::new(&repo);
+        commit_file(path, "c.txt", "c\n", "c3");
+        let c3 = head(path);
+        // 只选 c3 与 c1（跳过 c2）
+        let revs = vec![c3.clone(), c1.clone()];
+        let out_dir = tempfile::tempdir().expect("tempdir");
+        let names = create_patch(&repo, &revs, &out_dir.path().to_string_lossy()).expect("非连续导出应成功");
+        assert_eq!(names.len(), 2, "只应导出选中的两条：{names:?}");
+        let all: String = names
+            .iter()
+            .map(|name| std::fs::read_to_string(out_dir.path().join(name)).expect("read"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(names[0].starts_with("0001-"), "{}", names[0]);
+        assert!(names[1].starts_with("0002-"), "{}", names[1]);
+        assert!(all.contains("Subject: [PATCH] c1"), "{all}");
+        assert!(all.contains("Subject: [PATCH] c3"), "{all}");
+        assert!(!all.contains("Subject: [PATCH] c2"), "没选中的 c2 不能被带出来：{all}");
+    }
+
+    /// 多条回滚：按「新 → 旧」顺序传，生成两条反向提交，工作区退回 c0 的状态。
+    #[test]
+    fn revert_commit_reverts_multiple_commits() {
+        let (_dir, repo, c1, c2) = fixture();
+        let path = Path::new(&repo);
+        let before = git(path, &["rev-list", "--count", "HEAD"]);
+        revert_commit(&repo, &vec![c2.clone(), c1.clone()]).expect("批量回滚应成功");
+        let after = git(path, &["rev-list", "--count", "HEAD"]);
+        assert_eq!(
+            before.parse::<u32>().expect("count") + 2,
+            after.parse::<u32>().expect("count"),
+            "两条提交应生成两条反向提交"
+        );
+        assert!(!path.join("a.txt").exists(), "c1 加的文件应被回滚掉");
+        assert!(!path.join("b.txt").exists(), "c2 加的文件应被回滚掉");
+    }
+
+    /// 多条拣选：按「旧 → 新」顺序传，两条提交依次落到当前分支上。
+    #[test]
+    fn cherry_pick_replays_multiple_commits_in_order() {
+        let (_dir, repo, c1, _c2) = fixture();
+        let path = Path::new(&repo);
+        // side 从 c1 起两条提交 c3 → c4；main 停在 c1
+        git(path, &["checkout", "-q", "-b", "side", &c1]);
+        commit_file(path, "c.txt", "c\n", "c3");
+        let c3 = head(path);
+        commit_file(path, "d.txt", "d\n", "c4");
+        let c4 = head(path);
+        git(path, &["checkout", "-q", "main"]);
+        git(path, &["reset", "-q", "--hard", &c1]);
+
+        cherry_pick(&repo, &vec![c3.clone(), c4.clone()]).expect("批量拣选应成功");
+        assert!(path.join("c.txt").is_file(), "c3 的文件应落盘");
+        assert!(path.join("d.txt").is_file(), "c4 的文件应落盘");
+        let subjects = git(path, &["log", "--pretty=%s", "-2"]);
+        // log 默认新→旧：后拣选的 c4 在上面
+        assert_eq!(subjects.lines().collect::<Vec<_>>(), vec!["c4", "c3"]);
+    }
+
 }

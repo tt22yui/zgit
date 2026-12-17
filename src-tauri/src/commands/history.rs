@@ -35,25 +35,28 @@ pub async fn create_tag(
     off_thread(move || crate::history::create_tag(&path, &tag, &rev, message.as_deref())).await
 }
 
-/// #52 `create_patch` —— 导出单个提交的补丁（`git format-patch -1 <rev> -o <dir>`）。
+/// #52 `create_patch` —— 导出一条或多条提交的补丁到 `dir`。
+///
+/// `revs` 是提交 hash 列表（前端按列表行序：新 → 旧传）；连续线性区间走一次
+/// `format-patch <oldest>^..<newest>`，否则逐条 `-1` 导出。返回生成的文件名列表。
 #[tauri::command]
 pub async fn create_patch(
     path: String,
-    rev: String,
+    revs: Vec<String>,
     dir: String,
     state: State<'_, AppState>,
-) -> Result<String, AppError> {
+) -> Result<Vec<String>, AppError> {
     require_dir(&path)?;
     let _token = state.try_begin_write(BusyKind::HistoryOp)?;
-    off_thread(move || crate::history::create_patch(&path, &rev, &dir)).await
+    off_thread(move || crate::history::create_patch(&path, &revs, &dir)).await
 }
 
-/// #53 `revert_commit` —— `git revert --no-edit <hash>`。
+/// #53 `revert_commit` —— `git revert --no-edit <hash>...`（顺序由调用方决定）。
 #[tauri::command]
-pub async fn revert_commit(path: String, hash: String, state: State<'_, AppState>) -> Result<(), AppError> {
+pub async fn revert_commit(path: String, hashes: Vec<String>, state: State<'_, AppState>) -> Result<(), AppError> {
     require_dir(&path)?;
     let _token = state.try_begin_write(BusyKind::HistoryOp)?;
-    off_thread(move || crate::history::revert_commit(&path, &hash)).await
+    off_thread(move || crate::history::revert_commit(&path, &hashes)).await
 }
 
 /// #54 `reset_to` —— `git reset --mixed|--hard <hash>`（v0.3.1：模式由弹窗里选）。
@@ -116,12 +119,12 @@ pub async fn commit_message(path: String, rev: String) -> Result<String, AppErro
     off_thread(move || crate::history::commit_message(&path, &rev)).await
 }
 
-/// #57 `cherry_pick` —— `git cherry-pick <hash>`。
+/// #57 `cherry_pick` —— `git cherry-pick <hash>...`（多提交按传入顺序依次拣选）。
 #[tauri::command]
-pub async fn cherry_pick(path: String, hash: String, state: State<'_, AppState>) -> Result<(), AppError> {
+pub async fn cherry_pick(path: String, hashes: Vec<String>, state: State<'_, AppState>) -> Result<(), AppError> {
     require_dir(&path)?;
     let _token = state.try_begin_write(BusyKind::HistoryOp)?;
-    off_thread(move || crate::history::cherry_pick(&path, &hash)).await
+    off_thread(move || crate::history::cherry_pick(&path, &hashes)).await
 }
 
 /// #58 `merge_commit` —— `git merge --no-edit <hash>`。

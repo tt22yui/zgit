@@ -35,10 +35,17 @@ export interface CommitContextMenuProps {
   y: number;
   /** 右键命中的提交（完整 hash） */
   hash: string;
+  /**
+   * 多选提交列表（**列表行序：新 → 旧**）。
+   *
+   * 缺失或只有一条时走原来的单提交菜单（项、文案、overlay 形状都保持不变）；
+   * 多于一条时切多选菜单：只保留支持批量的项，单提交语义的项直接隐藏。
+   */
+  hashes?: string[];
   onClose: () => void;
 }
 
-export function CommitContextMenu({ x, y, hash, onClose }: CommitContextMenuProps): ReactElement {
+export function CommitContextMenu({ x, y, hash, hashes, onClose }: CommitContextMenuProps): ReactElement {
   const log = useAppStore((state) => state.log);
   const repo = useAppStore((state) => state.repo);
   const branches = useAppStore((state) => state.branches);
@@ -57,9 +64,12 @@ export function CommitContextMenu({ x, y, hash, onClose }: CommitContextMenuProp
    * 用 `Array.from` 按码点切而不是 `String.prototype.slice`：后者按 UTF-16 code unit 切，
    * 第 20 位正好落在 emoji 上时会把代理对切成半个字符，界面上变成一个方块。
    */
+  const targetList = hashes !== undefined && hashes.length > 1 ? hashes : [hash];
+  const multi = targetList.length > 1;
+  const count = targetList.length;
   const chars = Array.from(message);
   const preview = chars.length > 20 ? `${chars.slice(0, 20).join('')}…` : message;
-  const header = preview === '' ? `提交 ${short}` : `提交 ${short} · ${preview}`;
+  const header = multi ? `已选 ${count} 条提交` : preview === '' ? `提交 ${short}` : `提交 ${short} · ${preview}`;
 
   // HEAD 判定见 `isHeadCommit`：`repo.headHash` 是短 hash，不能和完整 hash 直接比
   const isHead = isHeadCommit(repo, branches, hash);
@@ -84,81 +94,122 @@ export function CommitContextMenu({ x, y, hash, onClose }: CommitContextMenuProp
    * 它只是把工作区挪过去 —— 和拣选 / 合并 / 变基一样是「搬动」，不是「改写」。
    * 组内的相对顺序没动，所以两组各自仍然读得通。
    */
-  const items: MenuItem[] = [
-    { key: 'head', label: header, group: true },
-    ...withGroups([
-      /* 组〇：只读的「拿走一份」（v0.4.0）—— 不改任何东西，所以**不随 busy 禁用** */
-      [
-        {
-          key: 'copy-log',
-          label: '复制提交日志',
-          title: '复制 hash / 作者 / 时间 / 说明，格式同 git show -s',
-        },
-      ],
-      /* 组一：在这个提交上「新建东西」（不改历史） */
-      [
-        { key: 'new-branch', label: '创建分支…', disabled: busyHere, title: '以这个提交为基点建一个分支，并立即切过去' },
-        { key: 'new-tag', label: '创建标签…', disabled: busyHere, title: '打一个标签，只指向这个提交' },
-        { key: 'patch', label: '创建补丁…', disabled: busyHere, title: '选一个目录，把这条提交导出成 .patch' },
-      ],
-      /* 组二：改写当前分支（会动历史 / 工作区） */
-      [
-        {
-          key: 'revert',
-          label: '回滚此提交…',
-          disabled: busyHere,
-          title: '生成一条反向提交来抵消它（不改写历史）',
-        },
-        {
-          key: 'reset',
-          label: `重置 ${currentBranch} 到此版本…`,
-          danger: true,
-          disabled: busyHere,
-          // v0.3.1：不再是「硬重置」—— 弹窗里可选 Mixed（保留改动）/ Hard（放弃改动）
-          title: '把当前分支的 HEAD 指到这个提交，可选择是否保留本地改动',
-        },
-        {
-          key: 'amend',
-          label: '修改提交信息…',
-          disabled: busyHere || !(isHead || unpushed),
-          title: isHead
-            ? '改写这条提交的说明文字'
-            : unpushed
-              ? '改写这条提交的说明文字（会重写它之后的所有提交）'
-              : '只能改最新提交，或还没推送到上游的提交',
-        },
-        {
-          key: 'squash',
-          label: '压缩提交',
-          disabled: true,
-          title: '需要交互式 rebase，暂不支持',
-        },
-      ],
-      /* 组三：把这条提交「搬到」别处去（不改写它自己） */
-      [
-        {
-          key: 'checkout',
-          label: '检出提交…',
-          disabled: busyHere,
-          title: '会进入游离 HEAD（提交不会属于任何分支）',
-        },
-        {
-          key: 'cherry-pick',
-          label: '拣选到当前分支…',
-          disabled: busyHere,
-          title: '把这个提交的改动复制成当前分支上的一条新提交',
-        },
-        { key: 'merge', label: '合并…', disabled: busyHere, title: '把这个提交合并进当前分支' },
-        {
-          key: 'rebase',
-          label: '变基…',
-          danger: true,
-          disabled: busyHere,
-          title: '把当前分支的本地提交挪到这个提交之上（hash 会变）',
-        },
-      ],
-    ]),
-  ];
+  const items: MenuItem[] = multi
+    ? [
+        { key: 'head', label: header, group: true },
+        ...withGroups([
+          /* 组〇：只读的「拿走一份」—— 不随 busy 禁用 */
+          [
+            {
+              key: 'copy-log',
+              label: `复制 ${count} 条提交日志`,
+              title: '按列表顺序复制每条提交的 hash / 作者 / 时间 / 说明',
+            },
+          ],
+          /* 组一：导出补丁（只往磁盘写文件，不改仓库） */
+          [
+            {
+              key: 'patch',
+              label: '创建补丁…',
+              disabled: busyHere,
+              title: `选一个目录，把选中的 ${count} 条提交导出成补丁`,
+            },
+          ],
+          /* 组二：改写当前分支 —— 批量回滚按行序（新 → 旧）生成反向提交 */
+          [
+            {
+              key: 'revert',
+              label: `回滚这 ${count} 条提交…`,
+              disabled: busyHere,
+              title: '按从新到旧的顺序为每条提交生成反向提交（不改写历史）',
+            },
+          ],
+          /* 组三：把选中的提交搬到当前分支 —— 按行序倒序（旧 → 新）依次拣选 */
+          [
+            {
+              key: 'cherry-pick',
+              label: `拣选 ${count} 条提交到当前分支…`,
+              disabled: busyHere,
+              title: '按从旧到新的顺序把每条提交的改动复制成当前分支上的新提交',
+            },
+          ],
+        ]),
+      ]
+    : [
+        { key: 'head', label: header, group: true },
+        ...withGroups([
+          /* 组〇：只读的「拿走一份」（v0.4.0）—— 不改任何东西，所以**不随 busy 禁用** */
+          [
+            {
+              key: 'copy-log',
+              label: '复制提交日志',
+              title: '复制 hash / 作者 / 时间 / 说明，格式同 git show -s',
+            },
+          ],
+          /* 组一：在这个提交上「新建东西」（不改历史） */
+          [
+            { key: 'new-branch', label: '创建分支…', disabled: busyHere, title: '以这个提交为基点建一个分支，并立即切过去' },
+            { key: 'new-tag', label: '创建标签…', disabled: busyHere, title: '打一个标签，只指向这个提交' },
+            { key: 'patch', label: '创建补丁…', disabled: busyHere, title: '选一个目录，把这条提交导出成 .patch' },
+          ],
+          /* 组二：改写当前分支（会动历史 / 工作区） */
+          [
+            {
+              key: 'revert',
+              label: '回滚此提交…',
+              disabled: busyHere,
+              title: '生成一条反向提交来抵消它（不改写历史）',
+            },
+            {
+              key: 'reset',
+              label: `重置 ${currentBranch} 到此版本…`,
+              danger: true,
+              disabled: busyHere,
+              // v0.3.1：不再是「硬重置」—— 弹窗里可选 Mixed（保留改动）/ Hard（放弃改动）
+              title: '把当前分支的 HEAD 指到这个提交，可选择是否保留本地改动',
+            },
+            {
+              key: 'amend',
+              label: '修改提交信息…',
+              disabled: busyHere || !(isHead || unpushed),
+              title: isHead
+                ? '改写这条提交的说明文字'
+                : unpushed
+                  ? '改写这条提交的说明文字（会重写它之后的所有提交）'
+                  : '只能改最新提交，或还没推送到上游的提交',
+            },
+            {
+              key: 'squash',
+              label: '压缩提交',
+              disabled: true,
+              title: '需要交互式 rebase，暂不支持',
+            },
+          ],
+          /* 组三：把这条提交「搬到」别处去（不改写它自己） */
+          [
+            {
+              key: 'checkout',
+              label: '检出提交…',
+              disabled: busyHere,
+              title: '会进入游离 HEAD（提交不会属于任何分支）',
+            },
+            {
+              key: 'cherry-pick',
+              label: '拣选到当前分支…',
+              disabled: busyHere,
+              title: '把这个提交的改动复制成当前分支上的一条新提交',
+            },
+            { key: 'merge', label: '合并…', disabled: busyHere, title: '把这个提交合并进当前分支' },
+            {
+              key: 'rebase',
+              label: '变基…',
+              danger: true,
+              disabled: busyHere,
+              title: '把当前分支的本地提交挪到这个提交之上（hash 会变）',
+            },
+          ],
+        ]),
+      ];
 
   return (
     <FloatingMenu
@@ -176,9 +227,42 @@ export function CommitContextMenu({ x, y, hash, onClose }: CommitContextMenuProp
              * 用户是**显式点了菜单**才发起的，不是后台轮询 —— 一次 `git show` 完全可以接受。
              * 拿不到详情（刚被 gc / 网络盘掉线）时退回列表里的首行：能复制一条消息，
              * 比让菜单项无声失败强。
+             *
+             * 多选：按列表行序逐条取正文，条目之间空一行拼接；列表里找不到的提交跳过。
              */
             void (async () => {
               const path = repo?.path ?? '';
+              if (multi) {
+                const parts = await Promise.all(
+                  targetList.map(async (targetHash) => {
+                    const item = log.find((entry) => entry.hash === targetHash) ?? null;
+                    if (item === null) {
+                      return null;
+                    }
+                    let body = '';
+                    if (path !== '') {
+                      try {
+                        body = (await getCommitDetail(path, targetHash)).body;
+                      } catch {
+                        body = '';
+                      }
+                    }
+                    return formatCommitLog(item, body);
+                  }),
+                );
+                const texts = parts.filter((part): part is string => part !== null);
+                if (texts.length === 0) {
+                  useAppStore.getState().pushToast('warn', '复制失败', '选中的提交不在当前列表里');
+                  return;
+                }
+                const ok = await copyText(texts.join('\n\n'));
+                if (ok) {
+                  useAppStore.getState().pushToast('info', `已复制 ${texts.length} 条提交日志`, `已选 ${texts.length} 条提交`);
+                } else {
+                  useAppStore.getState().pushToast('warn', '复制失败', '剪贴板被占用，选中文字手动复制吧');
+                }
+                return;
+              }
               let body = '';
               if (path !== '') {
                 try {
@@ -211,14 +295,19 @@ export function CommitContextMenu({ x, y, hash, onClose }: CommitContextMenuProp
               if (dir === null) {
                 return;
               }
-              void createPatchAt(hash, dir);
+              void createPatchAt(multi ? targetList : [hash], dir);
             });
             return;
           case 'amend':
             setOverlay({ kind: 'amendMessage', hash, message });
             return;
           case 'revert':
-            setOverlay({ kind: 'confirmHistory', action: 'revert', hash });
+            if (multi) {
+              // 行序就是「新 → 旧」，回滚必须从最新那条开始减，否则后面的反向提交会冲突
+              setOverlay({ kind: 'confirmHistory', action: 'revert', hash: targetList[0] ?? hash, hashes: targetList });
+            } else {
+              setOverlay({ kind: 'confirmHistory', action: 'revert', hash });
+            }
             return;
           case 'reset':
             // v0.3.1：重置有自己的弹窗（要选 Mixed / Hard），`msg` 让弹窗能写清「移动到哪儿」
@@ -228,7 +317,17 @@ export function CommitContextMenu({ x, y, hash, onClose }: CommitContextMenuProp
             setOverlay({ kind: 'confirmHistory', action: 'checkout', hash });
             return;
           case 'cherry-pick':
-            setOverlay({ kind: 'confirmHistory', action: 'cherryPick', hash });
+            if (multi) {
+              // 拣选按「旧 → 新」依次放上去（行序倒过来），否则后面的提交会缺前置改动
+              setOverlay({
+                kind: 'confirmHistory',
+                action: 'cherryPick',
+                hash,
+                hashes: [...targetList].reverse(),
+              });
+            } else {
+              setOverlay({ kind: 'confirmHistory', action: 'cherryPick', hash });
+            }
             return;
           case 'merge':
             setOverlay({ kind: 'confirmHistory', action: 'merge', hash });

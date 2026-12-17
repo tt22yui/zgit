@@ -97,7 +97,7 @@ export function ModalHost(): ReactElement | null {
   } else if (typeof overlay === 'object' && overlay.kind === 'amendMessage') {
     content = <AmendMessageModal hash={overlay.hash} message={overlay.message} />;
   } else if (typeof overlay === 'object' && overlay.kind === 'confirmHistory') {
-    content = <ConfirmHistoryModal action={overlay.action} hash={overlay.hash} />;
+    content = <ConfirmHistoryModal action={overlay.action} hash={overlay.hash} hashes={overlay.hashes} />;
   } else if (typeof overlay === 'object' && overlay.kind === 'settings') {
     // v0.3.9：入口可以指定分组（「未找到 Git」页要求直接落到 Git）
     content = <SettingsModal initialSection={overlay.section} />;
