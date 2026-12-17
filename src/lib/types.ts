@@ -1054,10 +1054,20 @@ export interface ConflictVersions {
  *
  * `reason` 只有四种：`--ff-only` 走不通、且**存在两条以上不同出路**的那四种。
  * 认证失败 / 纯网络错误不在这里 —— 它们没有「路」可选，仍走普通错误弹窗。
+ *
+ * 有一条例外要记住：`upstreamGone`（配置还在、远端那条分支没了）**没有可信的数字**。
+ * 上游 `gone` 时 git 的 track 一律报 `0 / 0`，那不是「本地没有未推送的提交」，
+ * 只是查不到 —— 所以这一态只带名字（`upstream` / `branch`），不带计数。
  */
 export interface PullBlockedInfo {
   reason: 'diverged' | 'dirty' | 'midOp' | 'upstreamGone';
-  /** 本地未推送的提交数（diverged / upstreamGone） */
+  /**
+   * 本地未推送的提交数（**只有 `diverged`**）。
+   *
+   * `upstreamGone` 故意不带它：那个数来自 `%(upstream:track)`，上游 `gone` 时 git
+   * 一律输出 `(0, 0)`（见 `parse/refs_fmt.rs::parse_track`），拿它当「本地未推送 0 个
+   * 提交」展示就是把占位值当事实。该态一律不报数，见 `PullBlockedModal`。
+   */
   ahead?: number;
   /** 远端比本地多的提交数（diverged；拿不到时为 null） */
   behind?: number | null;
@@ -1079,4 +1089,12 @@ export interface PullBlockedInfo {
   unresolved?: number;
   /** 失效的上游名（upstreamGone），如 `origin/feat` */
   upstream?: string;
+  /**
+   * 本地分支名（upstreamGone）。
+   *
+   * 事实区与两条出路都要说得出「哪条分支的 upstream 没了」：上游名（`origin/master`）
+   * 推不出本地分支名 —— 两者可以异名（本地 `main` 关联 `origin/dev`）。同时也是
+   * `--set-upstream-to` / `push -u` 的 `<branch>` 参数。
+   */
+  branch?: string;
 }

@@ -164,6 +164,15 @@ export interface MockGitOptions {
    * 都用同一个答案时，不刷新和刷新了长得一模一样。
    */
   pushCtxByPath?: Record<string, Partial<PushContext>>;
+  /**
+   * `set_upstream` 回包的覆盖（默认按「远端已有这条分支」作答：0 提交 / 0 更新）。
+   *
+   * 后端两条路径的回包数量不一样：`branch --set-upstream-to` 是 `0 / 0`，
+   * `push -u` 是 `updatedCount=1` + 推上去的提交数。前端 `setUpstream` 的**成功副文案**
+   * 就按这个数量分档（「只改了跟踪关系，去点获取更新」vs「分支已在远端建立」），
+   * 所以这条要可注入才测得出来。
+   */
+  setUpstreamReply?: Partial<SyncOutcome>;
   /** v0.3.18：`prepare_force_push` 的返回（默认「远端会丢 1 条、本地领先 2 条」） */
   forcePushPlan?: ForcePushPlan;
   /** `undo_last_commit` 的返回（默认撤销 HEAD，2 个文件退回暂存区） */
@@ -225,6 +234,49 @@ export interface MockGitOptions {
    * 只列出想让它「装了」的那几项。
    */
   toolProbes?: { kind: string; key: string; path: string }[];
+  /**
+   * `get_refs` 的覆盖（本地 / 远端分支）。
+   *
+   * 「上游已经失效」这一现场的形状在这里是注定的：本地分支的 `upstream` 还指着
+   * `origin/master`，而 `remote` 里只剩 `origin/main`（`master` 已被改名 / 删除，
+   * `git for-each-ref` 输出 `...|origin/master|gone|...`）。默认那份「本地 main 关联
+   * origin/main」构造不出这个局面，所以整份覆盖，不做合并。
+   */
+  branches?: { local?: Branch[]; remote?: Branch[] };
+  /**
+   * 「fetch 之后远端引用变了」：`update_all_branches` 一旦被调用，`get_refs` 就改答这一份。
+   *
+   * `branches` 是**安装时**捕获的常量，用例根本观测不到「fetch 回来的新引用有没有落进
+   * 界面数据片」——「获取更新只 fetch 了、但 refs / log / status 一样没刷新」这种回归
+   * 因此会假绿（QA 的变异测试正是这么把 `applyRepo` + `reload*` 删掉还全绿的）。
+   *
+   * 传一份「快进之后」的整份覆盖即可，字段语义与 `branches` 完全相同（没传的那半仍走
+   * `branches` / 默认）。触发点只挂在 `update_all_branches` 上：它内部第一步就是
+   * `git fetch --all --prune`，契约上「拉完多出一条远端分支」正是这次 fetch 的结果。
+   */
+  branchesAfterFetch?: { local?: Branch[]; remote?: Branch[] };
+  /**
+   * 「fetch 之后仓库概览变了」：`update_all_branches` 跑过之后，`refresh_repo` 的返回多出这些字段。
+   *
+   * 与 `branchesAfterFetch` 配套，用来观测 `applyRepo`：`applyRepo` 只往 `repo` 这个数据片
+   * 写真值，而 `snapshot()` 默认每次都返回同一份，所以「refresh_repo 调了、但结果没落进
+   * store」这种回归**在旧 mock 里根本看不出来**（QA 变异 M8 把 `applyRepo` 删掉仍全绿）。
+   *
+   * 最自然的一个字段是 `lastFetchAt`（状态栏「上次获取」）：「获取更新」跑完之后它必须变 ——
+   * 这是用户点这颗按钮最直接该看到的东西。
+   */
+  repoAfterFetch?: Partial<RepoSnapshot>;
+  /**
+   * 每条命令的**副作用钩子**：在 handler 算出结果之后、`invoke` 返回之前同步调用。
+   *
+   * 用来观测「这条 IPC 还挂在半路」那一瞬的 store 状态。典型是 `update_all_branches`
+   * 里采样 `busy`：v1.2.11 的「降级路径期间仍占着 busy」只有在**这次 IPC 尚未 resolve**
+   * 时才测得准 —— 等 `await syncPull()` 回来再看，`busy` 早被收干净了，断言等于空转
+   * （QA 的变异 M5 提前清掉 busy，那种写法一条都不会红）。
+   *
+   * 钩子不返回值（`invoke` 仍返回 handler 的结果）、不吞异常（抛出来就是这次 IPC 失败）。
+   */
+  hooks?: Partial<Record<string, (args?: Record<string, unknown>) => void>>;
 }
 
 export interface MockGit {
@@ -430,6 +482,13 @@ export function installMockGit(options: MockGitOptions = {}): MockGit {
    * 又被打回冲突视图）。真实后端的 `--abort` 就是把 `.git/MERGE_HEAD` 删掉。
    */
   let aborted = false;
+  /**
+   * `update_all_branches`（内部第一步就是 `git fetch --all --prune`）是否已经跑过。
+   *
+   * 只用作 `options.branchesAfterFetch` 的开关：没传那份覆盖时这个标记不起任何作用，
+   * 既有用例的默认行为一字不变。
+   */
+  let fetched = false;
 
   const currentBranch = (): Branch => ({
     name: 'main',
@@ -442,9 +501,20 @@ export function installMockGit(options: MockGitOptions = {}): MockGit {
   });
 
   const branches = (): BranchSet => ({
-    local: [currentBranch()],
+    /**
+     * `options.branches` 给的是**整份**覆盖（不是合并）：
+     * 「上游失效」那组用例要的正是「本地 master 关联 origin/master，远端只剩 origin/main」
+     * 这种形状，默认那份本地 main + origin/main 拼不出来。
+     *
+     * `branchesAfterFetch` 同理，只是它**要等 `update_all_branches` 跑过**才生效 ——
+     * 那是「fetch 前 / fetch 后」两个时刻的差别，不是另一份配置。
+     */
+    local: (fetched ? options.branchesAfterFetch?.local : undefined) ??
+      options.branches?.local ?? [currentBranch()],
     remote:
-      options.hasRemote === false
+      (fetched ? options.branchesAfterFetch?.remote : undefined) ??
+      options.branches?.remote ??
+      (options.hasRemote === false
         ? []
         : [
             {
@@ -456,7 +526,7 @@ export function installMockGit(options: MockGitOptions = {}): MockGit {
               behind: 0,
               isCurrent: false,
             },
-          ],
+          ]),
     tags: (options.tags ?? []).map((name, index) => ({
       name,
       commitHash: log[0]?.hash ?? '9b43b16aa',
@@ -518,6 +588,8 @@ export function installMockGit(options: MockGitOptions = {}): MockGit {
     userConfigured: options.userConfigured ?? true,
     worktreeClean: files.length === 0,
     changeCount: files.length,
+    // 「fetch 之后」那份概览（不传 = 与 fetch 前完全一样，既有用例不受影响）
+    ...(fetched ? options.repoAfterFetch : undefined),
   });
 
   const outcome = (kind: string, extra: Partial<SyncOutcome> = {}): SyncOutcome => ({
@@ -727,13 +799,18 @@ export function installMockGit(options: MockGitOptions = {}): MockGit {
       }),
     fetch: () => outcome('fetch'),
     update_branch: () => outcome('updateBranch', { commitCount: 2, message: 'main 已快进 2 个提交' }),
-    update_all_branches: (): UpdateAllReport =>
-      options.updateAll ?? {
-        branches: [{ name: 'main', kind: 'updated', commitCount: 2, detail: null }],
-        updatedCount: 1,
-        commitCount: 2,
-        skipped: 0,
-      },
+    update_all_branches: (): UpdateAllReport => {
+      // 它内部第一步就是 `git fetch --all --prune` → 之后的 `get_refs` 改答「fetch 之后」那份
+      fetched = true;
+      return (
+        options.updateAll ?? {
+          branches: [{ name: 'main', kind: 'updated', commitCount: 2, detail: null }],
+          updatedCount: 1,
+          commitCount: 2,
+          skipped: 0,
+        }
+      );
+    },
     checkout_branch: () => undefined,
     create_branch: () => undefined,
     stash_push: () => {
@@ -1042,12 +1119,28 @@ export function installMockGit(options: MockGitOptions = {}): MockGit {
         ...(options.pushCtxByPath?.[asked] ?? {}),
       };
     },
-    set_upstream: () =>
-      outcome('setUpstream', {
+    /**
+     * 关联上游（`set_upstream`）。
+     *
+     * 真实后端按「远端那条 ref 在不在」决定跑 `branch --set-upstream-to` 还是 `push -u`，
+     * 回包里的数量也随之不同（前者 0/0，后者 updatedCount=1 + 提交数）。假后端没有 ref，
+     * 默认按「远端已有 → 纯改配置」（0/0）；要看「走了 push -u」那一档时用
+     * `options.setUpstreamReply` 覆盖。
+     *
+     * 上游名回显进 message：用例因此既能断言 `lastArgs('set_upstream')` 的
+     * `branch` / `upstream`（`PullBlockedModal` 走通的凭据：不传 upstream 等于
+     * 「在远端补一条同名分支」），也能断言 toast。
+     */
+    set_upstream: (args) => {
+      const upstream = typeof args?.['upstream'] === 'string' ? (args['upstream'] as string) : '';
+      const base = {
         updatedCount: 0,
+        commitCount: 0,
         upstreamCreated: true,
-        message: '已关联到 origin/main',
-      }),
+        message: upstream === '' ? '已关联到 origin/main' : `已关联到 ${upstream}`,
+      };
+      return outcome('setUpstream', { ...base, ...options.setUpstreamReply });
+    },
     prepare_force_push: (): ForcePushPlan =>
       options.forcePushPlan ?? {
         branch: 'main',
@@ -1219,7 +1312,16 @@ export function installMockGit(options: MockGitOptions = {}): MockGit {
     if (handler === undefined) {
       throw { code: 'GIT_FAILED', message: `未 mock 的命令：${cmd}`, detail: null };
     }
-    return handler(record);
+    const result = handler(record);
+    /*
+     * 钩子挂在 handler **之后**、`invoke` 返回**之前**：此刻这次 IPC 对调用方来说还没
+     * resolve（`await` 尚未恢复），所以钩子看到的是「这条命令挂在半路」那一瞬的 store ——
+     * 这正是「降级期间是否仍占着 busy」唯一测得准的窗口。
+     * 放在 handler 之后是因为有的 handler 自己会改状态（如 `update_all_branches` 的
+     * `fetched` 标记），钩子应该看到变更之后的现场。
+     */
+    options.hooks?.[cmd]?.(record);
+    return result;
   });
 
   return {

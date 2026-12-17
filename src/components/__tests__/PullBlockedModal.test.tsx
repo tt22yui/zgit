@@ -11,7 +11,7 @@
  * 认证失败、纯网络错误故意**不在**这张表里：它们没有可选的「路」，仍走普通错误弹窗。
  */
 import { describe, expect, it, beforeEach, vi } from 'vitest';
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
@@ -20,6 +20,7 @@ import { ModalHost } from '../Modal';
 import { Toolbar } from '../Toolbar';
 import { change, installMockGit, unmergedOpState, type MockGit } from '../../test/gitMock';
 import { useAppStore } from '../../store';
+import type { Branch } from '../../lib/types';
 
 function resetStore(): void {
   useAppStore.setState({
@@ -62,6 +63,14 @@ function resetStore(): void {
     previewTarget: null,
     previewRev: 0,
     chgCollapsed: { unstaged: [], staged: [] },
+    /*
+     * 推送上下文也是状态的一部分：`syncPush` 在「上游已失效」时会读它
+     * （`pushCtx.state === 'upstreamDeleted'` 且 `pushCtxPath` 是本仓库才放行）。
+     * 不重置的话，上一条用例留下的上下文会决定这一条发不发 `push` —— 靠声明顺序
+     * 才对，早晚会踩。
+     */
+    pushCtx: null,
+    pushCtxPath: '',
   });
 }
 
@@ -217,5 +226,201 @@ describe('拉取受阻 · 索引里有未合并项', () => {
     await waitFor(() => {
       expect(useAppStore.getState().view).toBe('conflict');
     });
+  });
+});
+
+/**
+ * 上游已经失效（`NO_UPSTREAM`）：`branch.master.remote = origin` 还配着，但远处那条
+ * `origin/master` 已经没了（被改名成 `main` / 被删）。
+ *
+ * 这一组的四条契约，正是原来那版错的地方：
+ * 1. **不报假数字**：`%(upstream:track)` 在上游 `gone` 时恒为 `0/0`，那不是「本地没有
+ *    未推送的提交」，只是查不到 —— 所以既没有「本地未推送 0 个提交」，也没有
+ *    「把本地 0 个提交推上去」这种自相矛盾的话；
+ * 2. **「关联到远端现有分支」真的能用**：选中的候选要一路透传到 `set_upstream` 的
+ *    `upstream` 参数（`git branch --set-upstream-to`，不动提交、不推送）；
+ * 3. **「重新建立」不再空转**：原先走 `syncPush`，而 `syncPush` 在
+ *    `!noUpstream && ahead === 0` 时直接 return（gone 的 ahead 恒为 0、upstream 又非
+ *    null）—— 按钮 100% 空转。现在走 `set_upstream`，本态永远不会被那个 0 拦下；
+ * 4. 远端一条分支都不剩时，只剩「重新建立」这一条路（且是推荐项）。
+ */
+describe('拉取受阻 · 上游已失效（upstreamGone）', () => {
+  /** 本地 master：upstream 还指着 origin/master，但远端已经没有它了（ahead 被归零） */
+  const goneLocal = (): Branch => ({
+    name: 'master',
+    isRemote: false,
+    commitHash: '9b43b16aa',
+    upstream: 'origin/master',
+    ahead: 0,
+    behind: 0,
+    isCurrent: true,
+  });
+
+  const originBranch = (name: string): Branch => ({
+    name,
+    isRemote: true,
+    commitHash: '21f0e08aa',
+    upstream: null,
+    ahead: 0,
+    behind: 0,
+    isCurrent: false,
+  });
+
+  /** 打开仓库 → 让 pull 报 NO_UPSTREAM → 点拉取 → 等决策框出现 */
+  async function openGone(remote: Branch[]): Promise<void> {
+    mock = installMockGit({ branches: { local: [goneLocal()], remote } });
+    await openRepo();
+    mock.failOnce('pull', 'NO_UPSTREAM', 'fatal: no upstream configured for branch master');
+    renderSync();
+    await userEvent.click(pullButton());
+    await waitFor(() => {
+      expect(screen.getByText('远端分支已经不在了')).toBeInTheDocument();
+    });
+  }
+
+  /** 决策框内部（Toolbar 也在同一棵树上，断言一律限定在框里，免得撞上工具栏文案） */
+  function dialog(): ReturnType<typeof within> {
+    return within(screen.getByRole('dialog'));
+  }
+
+  it('事实区只说名字：不报「本地未推送 0 个提交」，也不说「把本地 0 个提交推上去」', async () => {
+    await openGone([originBranch('origin/main')]);
+
+    // 名字说得清楚
+    expect(dialog().getByText('origin/master（已失效）')).toBeInTheDocument();
+    expect(dialog().getByText('本地分支')).toBeInTheDocument();
+    // 假数字与自相矛盾的文案一颗都不出现
+    expect(dialog().queryByText('本地未推送')).toBeNull();
+    expect(dialog().queryByText(/个提交/)).toBeNull();
+    expect(screen.queryByText(/把本地 0 个提交推上去/)).toBeNull();
+  });
+
+  it('远端还有 origin/main：默认选中它，并给出「关联到 origin/main」这条推荐出路', async () => {
+    await openGone([originBranch('origin/main')]);
+
+    const radio = dialog().getByRole('radio', { name: 'origin/main' });
+    expect(radio).toHaveAttribute('aria-checked', 'true');
+    expect(dialog().getByRole('button', { name: /关联到 origin\/main/ })).toBeInTheDocument();
+    expect(dialog().getByRole('button', { name: /重新建立 master/ })).toBeInTheDocument();
+    expect(dialog().getByText('推荐')).toBeInTheDocument();
+  });
+
+  it('点「关联到 origin/main」→ 调 set_upstream(master, origin/main)，不推送', async () => {
+    await openGone([originBranch('origin/main')]);
+
+    await userEvent.click(dialog().getByRole('button', { name: /关联到 origin\/main/ }));
+
+    await waitFor(() => {
+      expect(mock.count('set_upstream')).toBe(1);
+    });
+    expect(mock.lastArgs('set_upstream')).toEqual({
+      path: 'D:/tmp/fake-repo',
+      branch: 'master',
+      upstream: 'origin/main',
+    });
+    // 关联是「纯改 config」：既没 push，也没把这条已经没了的 origin/master 设回去
+    expect(mock.count('push')).toBe(0);
+    // 完事关掉决策框（结果由 toast 说）
+    await waitFor(() => {
+      expect(useAppStore.getState().overlay).toBeNull();
+    });
+  });
+
+  it('点「重新建立 master」→ 调 set_upstream(master, origin/master)，不再被 ahead=0 拦下', async () => {
+    await openGone([originBranch('origin/main')]);
+
+    await userEvent.click(dialog().getByRole('button', { name: /重新建立 master/ }));
+
+    await waitFor(() => {
+      expect(mock.count('set_upstream')).toBe(1);
+    });
+    expect(mock.lastArgs('set_upstream')).toEqual({
+      path: 'D:/tmp/fake-repo',
+      branch: 'master',
+      upstream: 'origin/master',
+    });
+    /*
+     * 原来走 syncPush：本态 ahead 恒为 0 → 只弹一句「没有需要推送的提交」就 return，
+     * 一次 push / set_upstream 都不会发。这两条断言就是那件事的回归锁。
+     */
+    expect(mock.count('push')).toBe(0);
+    expect(useAppStore.getState().toasts.some((item) => item.title === '没有需要推送的提交')).toBe(
+      false,
+    );
+    await waitFor(() => {
+      expect(useAppStore.getState().overlay).toBeNull();
+    });
+  });
+
+  it('远端有多条候选时可以改投：选中的那条决定 set_upstream 的 upstream 参数', async () => {
+    await openGone([originBranch('origin/main'), originBranch('origin/dev')]);
+
+    // 默认是排序后的第一条，选项卡片标题写的就是它 —— 用户看得见「会关联到哪」
+    expect(dialog().getByRole('radio', { name: 'origin/dev' })).toHaveAttribute('aria-checked', 'true');
+    expect(dialog().getByRole('button', { name: /关联到 origin\/dev/ })).toBeInTheDocument();
+
+    await userEvent.click(dialog().getByRole('radio', { name: 'origin/main' }));
+
+    expect(dialog().getByRole('radio', { name: 'origin/main' })).toHaveAttribute('aria-checked', 'true');
+    expect(dialog().getByRole('radio', { name: 'origin/dev' })).toHaveAttribute(
+      'aria-checked',
+      'false',
+    );
+
+    await userEvent.click(dialog().getByRole('button', { name: /关联到 origin\/main/ }));
+
+    await waitFor(() => {
+      expect(mock.count('set_upstream')).toBe(1);
+    });
+    expect(mock.lastArgs('set_upstream')?.['upstream']).toBe('origin/main');
+  });
+
+  /*
+   * 候选清单的两条防御规则，选错就是「点了必然失败」：
+   * - 失效的 upstream **自己**不能进候选 —— 那等于让用户把它原样设回去，
+   *   `--set-upstream-to` 指着一个不存在的 ref 必报错；
+   * - 以 `HEAD` 结尾的符号引用（`origin/HEAD`）也不能进（后端 `for-each-ref` 已经滤过
+   *   一遍，这里防别的来源）。
+   *
+   * `origin/master` 不是假想输入：分支被改名之后，本地那条 `refs/remotes/origin/master`
+   * 有可能还留着（没 prune 过），而 track 已经报 `gone` —— 鬼影正好长得像候选。
+   */
+  it('候选过滤：失效的 upstream 自己与 */HEAD 符号引用都不进候选', async () => {
+    await openGone([
+      originBranch('origin/master'), // 就是那个已经失效的 upstream
+      originBranch('origin/HEAD'), // 符号引用
+      originBranch('origin/main'),
+    ]);
+
+    expect(
+      dialog()
+        .getAllByRole('radio')
+        .map((node: HTMLElement) => node.textContent),
+    ).toEqual(['origin/main']);
+    // 默认选中项只能是真正可用的那条，不能是把用户送进死路的 origin/master
+    expect(dialog().getByRole('radio', { name: 'origin/main' })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    );
+    expect(dialog().queryByRole('radio', { name: 'origin/master' })).toBeNull();
+    expect(dialog().queryByRole('button', { name: /关联到 origin\/master/ })).toBeNull();
+  });
+
+  it('远端一条分支都不剩：只剩「重新建立」这一条路（且是推荐项）', async () => {
+    await openGone([]);
+
+    // 没有候选 → 没有可点的胶囊，也不该摆出一条「关联到 ∅」的空选项
+    expect(dialog().queryAllByRole('radio')).toHaveLength(0);
+    expect(dialog().queryByRole('button', { name: /关联到/ })).toBeNull();
+
+    const recreate = dialog().getByRole('button', { name: /重新建立 master/ });
+    expect(recreate).toBeInTheDocument();
+    expect(dialog().getByText('推荐')).toBeInTheDocument();
+
+    await userEvent.click(recreate);
+    await waitFor(() => {
+      expect(mock.count('set_upstream')).toBe(1);
+    });
+    expect(mock.lastArgs('set_upstream')?.['upstream']).toBe('origin/master');
   });
 });

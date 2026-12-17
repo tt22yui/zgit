@@ -11,12 +11,17 @@
  * 那段注释（父级 flex 行看不到宽度变化，所以不会推挤邻居）。
  * 状态用 React 类而不是纯 `:focus-within`：过渡要在「有内容时失焦也回弹」这条上
  * 可断言，而 jsdom 不跑 `:focus-within`。
+ *
+ * v1.4：搜索框里多了「清空」小按钮（`q !== ''` 才渲染，见下面的注释块）。
+ * 它挂在 `input` 与 `.search-slot` 之间，不改外层的 `.search-grow` 机制 ——
+ * 那个预留槽仍然是头部最后一个子节点，宽度仍然只由 `--search-w*` 决定。
  */
-import { useState, type ReactElement } from 'react';
+import { useRef, useState, type ReactElement } from 'react';
 
 import { useAppStore } from '../store';
 import { BranchFilter } from './BranchFilter';
-import { IconSearch } from './Icons';
+import { IconClose, IconSearch } from './Icons';
+import { tipIcon } from './Tooltip';
 
 export function PanelHead(): ReactElement {
   const view = useAppStore((state) => state.view);
@@ -28,6 +33,8 @@ export function PanelHead(): ReactElement {
   const statusLoading = useAppStore((state) => state.statusLoading);
   /** 搜索框是否处于「放宽」态（persistent 到失焦为止，与输入内容无关） */
   const [searchGrowing, setSearchGrowing] = useState(false);
+  /** 输入框本体：清空之后要把焦点交回这里（用户接着打字不用再点一次） */
+  const inputRef = useRef<HTMLInputElement | null>(null);
 
   const changeCount = status?.changes.length ?? 0;
   /*
@@ -64,6 +71,7 @@ export function PanelHead(): ReactElement {
           <IconSearch />
           <input
             id="searchInput"
+            ref={inputRef}
             type="text"
             value={q}
             placeholder="搜索提交信息 / 作者"
@@ -83,6 +91,39 @@ export function PanelHead(): ReactElement {
               setSearchGrowing(false);
             }}
           />
+          {/*
+           * 清空按钮（v1.4）。**输入为空时完全不渲染**，不是「渲染了再藏起来」：
+           * 一个空串时永远点不出效果、却还能被 Tab 聚焦的按钮，既在 Tab 序列上白占
+           * 一站，也会让读屏软件念一句此刻什么都不会发生的「清空搜索」。
+           *
+           * 位置在 `input` 与 `.search-slot` 之间：右边缘那颗 `/` / 转圈的槽位是「状态
+           * 提示」，清空是「对输入的动作」，动作贴近它作用的对象。
+           *
+           * `onMouseDown` 里 `preventDefault()` 是**必须的**，不是顺手：
+           * 按下立刻移走焦点 → 输入框 `onBlur` → `.search` 从 223 回弹到 210，
+           * 紧接着 `focus()` 又把它长回去，用户看到搜索框抖一下。拦掉「按下即移焦点」，
+           * 整个点击过程中焦点一直在输入框里，宽度一次都不动。键盘 Tab 过来照样能聚焦
+           * （这只挡鼠标按下的默认行为）、Enter / 空格照样触发。
+           *
+           * `onClick` 里那次 `focus()` 是给键盘路径补的：按钮随后就随 `q === ''` 卸载，
+           * 不主动交还焦点的话，焦点会掉到 `body` 上（Tab 序列从头开始）。
+           */}
+          {q === '' ? null : (
+            <button
+              className="search-clear"
+              type="button"
+              {...tipIcon('清空搜索')}
+              onMouseDown={(event) => {
+                event.preventDefault();
+              }}
+              onClick={() => {
+                setQuery('');
+                inputRef.current?.focus();
+              }}
+            >
+              <IconClose />
+            </button>
+          )}
           {/*
            * 加载指示放在搜索框**里面**，并且占的是一个**定宽槽**。
            *

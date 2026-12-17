@@ -79,6 +79,7 @@ import {
 // 程序名要按**当前平台**取：mac 上还印着「Windows 资源管理器」会让人以为按钮坏了
 import { isCustomKey, toolName } from './lib/tools';
 import type {
+  Branch,
   BranchDeletePreview,
   BranchSet,
   Commit,
@@ -105,6 +106,7 @@ import type {
   StatusSnapshot,
   Theme,
   UpdateInfo,
+  UpdateAllReport,
   UpdateProgress,
 } from './lib/types';
 
@@ -1356,12 +1358,20 @@ export interface AppStore {
    */
   loadPushCtx: () => Promise<void>;
   /**
-   * 建立本地分支与远端分支的关联（工具栏「关联远端」/ `needsLink` 态的主按钮）。
+   * 建立本地分支与远端分支的关联（工具栏「关联远端」/ `needsLink` 态的主按钮 /
+   * `PullBlockedModal` 的「上游已失效」两条出路）。
    *
    * 命令行是 `git branch --set-upstream-to=origin/main main`；远端还没有这条分支时
    * 后端会自动改成 `push -u`（那是「发布」而不是「关联」，文案由后端回）。
+   *
+   * @param branch 本地分支名；省略 = 当前分支（工具栏那条入口就一直省略）。
+   * @param upstream 目标上游全名（`origin/main`）；省略 = 由后端按 `<remote>/<branch>` 补全。
+   *
+   * 两个参数都是可选的，且**必须一路透传到 IPC**：上游失效的现场里，用户要关联的
+   * 往往不是 `<remote>/<branch>`，而是远端的**另一条**分支（本地 `master` 关联
+   * `origin/main`）。不给参数就退回「补一条同名分支」，那是另一件事。
    */
-  setUpstream: () => Promise<PushOutcome>;
+  setUpstream: (branch?: string, upstream?: string) => Promise<PushOutcome>;
   /**
    * 强制推送（`--force-with-lease`）：用本地覆盖远端。
    *
@@ -1784,14 +1794,124 @@ async function pullBlockedOf(err: AppError): Promise<PullBlockedInfo | null> {
       }
     }
     case 'NO_UPSTREAM':
-      // `upstream` 为空是「从来没建立过」—— 那是首次使用，不是坏了，不该弹框吓人；
-      // 配置还在、远端却没了，才是这里要处理的局面（下一步是重建或换分支）。
+      /*
+       * `upstream` 为空是「从来没建立过」—— 那是首次使用，不是坏了，不该弹框吓人；
+       * 配置还在、远端却没了，才是这里要处理的局面（下一步是重建或换分支）。
+       *
+       * **不带 `ahead`**：上游 `gone` 时 `%(upstream:track)` 一律是 `(0, 0)`，
+       * 那个 0 是「查不到」不是「没有未推送的提交」。弹窗那一侧据此不报数字。
+       * 只带名字：`upstream`（没了的那个）+ `branch`（要改关联的本地分支）。
+       */
       return current?.upstream
-        ? { reason: 'upstreamGone', upstream: current.upstream, ahead: current.ahead }
+        ? { reason: 'upstreamGone', upstream: current.upstream, branch: current.name }
         : null;
     default:
       return null;
   }
+}
+
+/**
+ * `origin/master` → `origin`。
+ *
+ * remote 名自己可能带斜杠（`my/mirror`），所以按**已知 remote 列表**比最长前缀，
+ * 拿不到列表时才退回按第一个斜杠切。与 `PullBlockedModal` 里那份同口径 ——
+ * 两边判的是同一件事（「这条上游属于哪个 remote」），改一处要想着另一处。
+ */
+function remotePrefixOf(remotes: readonly string[], upstream: string): string {
+  let best = '';
+  for (const remote of remotes) {
+    if (remote !== '' && upstream.startsWith(`${remote}/`) && remote.length > best.length) {
+      best = remote;
+    }
+  }
+  if (best !== '') {
+    return best;
+  }
+  const slash = upstream.indexOf('/');
+  return slash <= 0 ? '' : upstream.slice(0, slash);
+}
+
+/**
+ * 上游失效之后**还能把本地分支挂过去的**远端分支（toast 副文案里那句「远端现有 origin/main」）。
+ *
+ * 三条过滤与决策框的候选完全一致，理由也一样：
+ * 1. 只留**同一个 remote** 下的 —— 跨 remote 改关联基本不是用户想要的；
+ * 2. 剔掉 `origin/HEAD` 这类符号引用；
+ * 3. 剔掉那个**已经失效**的名字 —— 把它设回去必然失败。
+ *
+ * 这里只排序取前两条写进 toast，不承担「让用户选」的职责（那是决策框的事）。
+ */
+function upstreamCandidatesOf(
+  remotes: readonly string[],
+  remoteBranches: readonly Branch[],
+  gone: string,
+): string[] {
+  const remote = remotePrefixOf(remotes, gone);
+  return remoteBranches
+    .map((branch) => branch.name)
+    .filter(
+      (name) =>
+        name.includes('/') &&
+        !name.endsWith('/HEAD') &&
+        name !== gone &&
+        (remote === '' || name.startsWith(`${remote}/`)),
+    )
+    .sort((left, right) => left.localeCompare(right));
+}
+
+/**
+ * 「已顺带更新 N 个其他分支」那条 toast 的文案（主干更新之后顺带快进旁支用）。
+ *
+ * 抽成一处是因为现在有**两条路径**都要说同一件事：「获取更新」正常拉完当前分支之后
+ * （`runBackgroundUpdateAll`），以及当前分支没有有效上游、只剩 fetch 可做时
+ * （`runFetchOnlyUpdate`）。两处各写一遍，早晚会出现「已顺带更新」/「其他分支也更新了」
+ * 这种同一个动作两种说法。副文案只列前两个分支名，多出来的折成「等」。
+ */
+function updatedOthersToast(report: UpdateAllReport): { title: string; sub: string } {
+  const names = report.branches
+    .filter((branch) => branch.kind === 'updated')
+    .map((branch) => branch.name);
+  return {
+    title: `已顺带更新 ${report.updatedCount} 个其他分支`,
+    sub: names.length > 2 ? `${names.slice(0, 2).join('、')} 等` : names.join('、'),
+  };
+}
+
+/**
+ * 「获取更新」只获取、没拉当前分支时那句 toast（级别 + title + sub）。
+ *
+ * 三件事必须同时说到，缺一条就是骗人：
+ * 1. **这次做成了什么**（已获取远端最新）—— 用户点的是「获取更新」，不能让人读成整件事失败；
+ * 2. **这次没做成什么**（没有拉取当前分支、本地提交没动）—— 尤其不能读成「分支更新好了」；
+ * 3. **下一步在哪**（推送按钮）—— 上游失效 / 从没建立都得由用户自己决定怎么处理。
+ *
+ * 两档按 `gone` 区分，语气也不同：
+ * - 上游**已失效**（配置还在、远端那条没了）→ `warn`：这是坏消息，要让人看见；
+ * - **从来没建立**上游 → `info`：首次使用，不是坏了（与 `updateBranch` 那句
+ *   「这个分支没有远程跟踪」同一档）。
+ */
+function fetchOnlyToast(
+  gone: string | null,
+  branchName: string,
+  candidates: readonly string[],
+): { kind: ToastKind; title: string; sub: string } {
+  const notPulled = branchName === '' ? '没有拉取当前分支' : `没有拉取 ${branchName}`;
+  if (gone !== null) {
+    const owner = branchName === '' ? '当前分支' : `当前分支 ${branchName}`;
+    const names = candidates.slice(0, 2).join('、');
+    const hint = names === '' ? '' : `远端现有 ${names}，`;
+    return {
+      kind: 'warn',
+      title: `${owner} 的上游 ${gone} 已失效，这次已获取远端最新`,
+      sub: `${notPulled}、本地提交没动；${hint}恢复跟踪可点推送按钮`,
+    };
+  }
+  const owner = branchName === '' ? '当前分支' : `当前分支 ${branchName}`;
+  return {
+    kind: 'info',
+    title: `${owner} 还没有上游分支，这次已获取远端最新`,
+    sub: `${notPulled}、本地提交没动；建立跟踪可点推送按钮`,
+  };
 }
 
 /**
@@ -2840,12 +2960,9 @@ export const useAppStore = create<AppStore>()((set, get) => {
     set({ bgSync: { kind: 'updateAll', path: target, startedAt: Date.now() } });
     try {
       const report = await ipc.updateAllBranches(target);
-      const names = report.branches
-        .filter((branch) => branch.kind === 'updated')
-        .map((branch) => branch.name);
       if (report.updatedCount > 0) {
-        const sub = names.length > 2 ? `${names.slice(0, 2).join('、')} 等` : names.join('、');
-        get().pushToast('ok', `已顺带更新 ${report.updatedCount} 个其他分支`, sub);
+        const { title, sub } = updatedOthersToast(report);
+        get().pushToast('ok', title, sub);
         if (sameRepo(get().activeTab, target)) {
           // 数据片只在「还是当前仓库」时才动；refs 变了 → log 的 unpushed 标记也要重算
           await Promise.all([get().reloadRefs(), get().reloadLog()]);
@@ -2861,6 +2978,89 @@ export const useAppStore = create<AppStore>()((set, get) => {
       if (sameRepo(get().bgSync?.path ?? null, target)) {
         set({ bgSync: null });
       }
+    }
+  };
+
+  /**
+   * 「获取更新」遇到 `NO_UPSTREAM` 时的**安全降级**：只获取，不拉当前分支（v1.2.11）。
+   *
+   * 用户点的是「获取更新」—— 在语义里那是**取回远端最新**，只读、不丢提交、不改写历史、
+   * 不推远端。它不该被「当前分支没有有效上游」挡死：那个前提只属于**拉当前分支**这件事。
+   * 原先把 `NO_UPSTREAM` 一律交给 `pullBlockedOf`，于是在这一步弹出一个要求用户做
+   * 写操作决策的框，连 `fetch --all --prune` 和旁支快进都没跑 —— 用户原话是
+   * 「理论上获取更新是安全的啊」。
+   *
+   * 所以这条路只做三件安全的事：`git fetch --all --prune`（= `update_all_branches` 的
+   * 第一步）+ 快进落后于各自上游的其他分支 + 把刷新口径落全；**不碰当前分支、不建/改
+   * 跟踪关系、不推送**，一个决策框都不弹。那三条出路（关联 / 重建 / 换分支）留给主按钮
+   * 「拉取 / 合并更新 / 变基更新」——它们是**写**语义，该由用户自己选。
+   *
+   * 与 `runBackgroundUpdateAll` 有意不同的两处，都由「主干这次没跑成」决定：
+   * 1. 这里 `await` 且**仍然占着 `busy`**。那条是主干成功之后的收尾（fire-and-forget、
+   *    只写 `bgSync`）；这条的 `busy` 从头到尾没清过 —— 清早了按钮会在这几百毫秒里变回
+   *    可点，连点两次就是两条并发 fetch；
+   * 2. 刷新口径回到**全量**（`updatedCount === 0` 时也必须落 refs）。`runBackgroundUpdateAll`
+   *    在不更新旁支时是静默的，但这里远端那条新分支（`origin/main`）正是靠这次 fetch
+   *    才出现在界面上的 —— 不落就是「fetch 了但界面看不见」。
+   *
+   * 返回 `'skip'`：当前分支**没有**被拉取。`useAllStuff` 那套「一枚胶囊 = 一支被更新的
+   * 分支」的动效若照常播，就是在谎报一次没发生的快进（收尾那句「已获取 N 个分支的更新」
+   * 还会跟这里的 toast 打架）；`'fail'` 又会让按钮泛红，把一次成功的 fetch 说成失败。
+   */
+  const runFetchOnlyUpdate = async (target: string): Promise<PullOutcome> => {
+    const current = get().branches.local.find((branch) => branch.isCurrent) ?? null;
+    const gone = current?.upstream ?? null;
+    const branchName = current?.name ?? '';
+    // 上一轮的后端进度（可能已经 tick 到一半）先清掉，别留在降级路径的整段里
+    get().setProgress(null);
+    try {
+      /*
+       * `update_all_branches` 里的两步就是这里要的全部安全动作：`git fetch --all --prune`
+       * + 把落后于各自上游的其他分支快进。它自己会跳过当前分支与没有上游的分支，
+       * 所以「当前分支没有有效上游」这一态**不会**让它失败。
+       */
+      const report = await ipc.updateAllBranches(target);
+      const snapshot = await ipc.refreshRepo(target);
+      const here = sameRepo(get().activeTab, target);
+      if (here) {
+        get().applyRepo(snapshot);
+        // 与「拉取成功」同一套刷新口径：refs（那条新出现的远端分支）→ log → status
+        await Promise.all([get().reloadRefs(), get().reloadLog(), get().refreshStatus()]);
+      } else {
+        get().markStale(target);
+      }
+      set({ busy: null });
+      get().setProgress(null);
+      /*
+       * 候选远端分支只在「还是当前仓库」时取：用户已经切走的话 `branches` 是**别的**仓库的
+       * 数据片，拿它写「远端现有 …」就是一句假话。
+       */
+      const candidates =
+        here && gone !== null
+          ? upstreamCandidatesOf(get().repo?.remotes ?? [], get().branches.remote, gone)
+          : [];
+      const message = fetchOnlyToast(gone, branchName, candidates);
+      if (here) {
+        get().pushToast(message.kind, message.title, message.sub);
+      } else {
+        finishAwayFrom(target, message.kind, message.title, message.sub);
+      }
+      // fetch 带回新 tag / 落后数变了 → 这两片照旧要重算（与成功路径同一口径）
+      void get().refreshRemoteTags();
+      void get().loadPushCtx();
+      // 旁支真的被快进了才补第二条：一次动作两条消息里，第二条必须是「多做的事」
+      if (report.updatedCount > 0) {
+        const others = updatedOthersToast(report);
+        get().pushToast('ok', others.title, others.sub);
+      }
+      return 'skip' as const;
+    } catch (e) {
+      set({ busy: null });
+      get().setProgress(null);
+      // fetch 自己失败（网络 / 认证 / 权限）是真失败：照既有错误路径说清楚，别吞掉
+      failWith(asAppError(e), '更新失败');
+      await get().refreshStatus();
+      return 'fail' as const;
     }
   };
 
@@ -5519,6 +5719,9 @@ export const useAppStore = create<AppStore>()((set, get) => {
      * - 只有 `allBranches` 才在**后台**顺带更新其他分支（v0.3.1 的「获取更新」语义）。
      *
      * pull 失败时**不进入后台**：主干都没更新成功，再去动旁支只会让失败信息更难解释。
+     * 唯一例外是 v1.2.11 的 `NO_UPSTREAM` + `allBranches`：那时「获取更新」里真正安全的
+     * 那一半（fetch + 快进旁支）跟当前分支的上游毫无关系，所以改走 `runFetchOnlyUpdate`
+     * 把它做完 —— 既不加后台那一层，也不弹决策框。
      */
     syncPull: async (options) => {
       const allBranches = options?.allBranches === true;
@@ -5609,9 +5812,25 @@ export const useAppStore = create<AppStore>()((set, get) => {
         }
         return pulled ? ('ok' as const) : ('skip' as const);
       } catch (e) {
+        const err = asAppError(e);
+        /*
+         * v1.2.11：「获取更新」（`allBranches`）遇 `NO_UPSTREAM` → **不弹决策框**，降级成
+         * 「只获取」。当前分支没有有效上游时，`git pull --ff-only` 必然拒绝，但那条
+         * 「获取更新」里**真正安全**的部分（`fetch --all --prune` + 快进旁支）一点都不受影响 ——
+         * 拿它去拦用户、还要求他当场做写操作决策，是这一轮要修的 bug。
+         * 详见 `runFetchOnlyUpdate`。
+         *
+         * 注意这里**故意不清 `busy`**：降级路径还要再发一次 IPC，清早了按钮就变回可点、
+         * 连点两次会并发两条 fetch。`busy` 由降级路径自己收尾。
+         *
+         * 主按钮「拉取」/ 合并更新 / 变基更新**不走这条**：它们是写语义（会改当前分支），
+         * 遇 `NO_UPSTREAM` 仍由决策框把「关联 / 重建」摆给用户选。
+         */
+        if (allBranches && err.code === 'NO_UPSTREAM') {
+          return runFetchOnlyUpdate(target);
+        }
         set({ busy: null });
         get().setProgress(null);
-        const err = asAppError(e);
         /*
          * 先问一句「有没有路可选」：
          * - 有（分叉 / 工作区挡住 / 停在中间态 / 上游失效）→ 打开决策框，把路摆在用户面前；
@@ -5853,8 +6072,23 @@ export const useAppStore = create<AppStore>()((set, get) => {
       const current = state.branches.local.find((branch) => branch.isCurrent) ?? null;
       const ahead = current?.ahead ?? 0;
       const noUpstream = current !== null && current.upstream === null;
+      /*
+       * 上游已失效（配置还在、远端那条分支被删 / 改名）时 `%(upstream:track)` 一律报
+       * `0/0` —— 那个 0 是「查不到」，不是「没有需要推送的提交」。判据必须取后端的
+       * `push_context`（它的 `upstreamDeleted` 是按「本地有没有 refs/remotes/<upstream>」
+       * 定的），并且核对这份上下文确实是这个仓库的：拿 A 仓库的上下文放行 B 仓库的推送
+       * 是另一场事故。
+       *
+       * 少了这一条，工具栏在 `upstreamDeleted` 态写着「发布分支」，点下去却只弹一句
+       * 「没有需要推送的提交」—— `ahead` 恒为 0、`upstream` 又非 null，
+       * 两道判据（`!noUpstream && ahead === 0`）全都落在「不用推」那一侧。
+       */
+      const upstreamGone =
+        state.pushCtx !== null &&
+        state.pushCtx.state === 'upstreamDeleted' &&
+        sameRepo(state.pushCtxPath, target);
       // 首次推送（无 upstream）即使 ahead=0 也要推，以便建立跟踪关系（R-5）
-      if (!noUpstream && ahead === 0) {
+      if (!noUpstream && !upstreamGone && ahead === 0) {
         state.pushToast('info', '没有需要推送的提交', '本地已和远端一致');
         return 'skip';
       }
@@ -6101,7 +6335,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
      * 状态上仍是 `push`：远端还没有这条分支时后端真的会 `push -u`，
      * 界面上「发布中」也对得上。
      */
-    setUpstream: async () => {
+    setUpstream: async (branch?: string, upstream?: string) => {
       const state = get();
       const repo = state.repo;
       if (repo === null || state.busy !== null) {
@@ -6119,10 +6353,22 @@ export const useAppStore = create<AppStore>()((set, get) => {
       get().setProgress(null);
       set({ busy: { kind: 'push', label: '推送中', path: target } });
       try {
-        const outcome = await ipc.setUpstream(target);
+        const outcome = await ipc.setUpstream(target, branch, upstream);
         const snapshot = await ipc.refreshRepo(target);
         const title = outcome.message !== '' ? outcome.message : '已建立上游关联';
-        const sub = '以后点「推送」就会直接推到这条分支';
+        /*
+         * 两条路的后话不一样，`sub` 必须跟着分：
+         * - 远端**已有**目标分支 → 后端只跑了 `branch --set-upstream-to`，一个提交都没动，
+         *   这时该说的是「接下来去点获取更新」（本地多半还落后），而不是「推送」；
+         * - 远端没有 → 后端跑的是 `push -u`，分支已经在远端建好了。
+         *
+         * 判据用后端回的数量（`updatedCount` / `commitCount`），不在前端按参数猜：
+         * 猜「传了 upstream 就是纯改配置」在远端没有那条分支时正好猜反。
+         */
+        const pushed = outcome.commitCount > 0 || outcome.updatedCount > 0;
+        const sub = pushed
+          ? '分支已在远端建立并关联，以后点「推送」就直接推到它'
+          : '只改了跟踪关系，提交一个都没动；要同步远端新提交点「获取更新」';
         if (!sameRepo(get().activeTab, target)) {
           set({ busy: null });
           get().setProgress(null);

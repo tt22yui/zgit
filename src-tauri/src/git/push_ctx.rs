@@ -401,7 +401,7 @@ fn detached_error() -> AppError {
 
 /* ------------------------------- 关联上游 ------------------------------- */
 
-/// 建立「本地分支 ↔ 远端分支」的关联（工具栏「关联远端」）。
+/// 建立「本地分支 ↔ 远端分支」的关联（工具栏「关联远端」/ 上游失效时改投另一条）。
 ///
 /// 两条路径：
 /// - 远端**已经有**这条分支 → `git branch --set-upstream-to=<upstream> <branch>`，
@@ -412,21 +412,34 @@ fn detached_error() -> AppError {
 ///
 /// **幂等**：已经是这个上游时直接返回成功，不跑任何写命令 —— 用户连点两下、
 /// 或者两个入口同时触发，都不该看到第二条「已关联」。
+///
+/// **remote 跟着 upstream 走，不是跟着偏好走**：显式传了 `fork/master` 时，要推的
+/// 远端就是 `fork`。这里原先一律用 `pick_remote`（永远优先 `origin`），于是
+/// 「remotes = [origin, fork]、上游是已失效的 `fork/master`」的仓库点「重新建立」时
+/// 会被算成 `origin/master != fork/master` → 报一句 `NO_UPSTREAM`，`push -u` 一次都不发；
+/// 而那句报错还叫用户去「获取更新」，可 `fork` 上确实没有 `master` 了，fetch 救不回来。
+/// 口径与 `context()` 一致：`remote` 必须是**上游所在的那个**。
 pub fn set_upstream_with(
     repo: &str,
     branch: Option<&str>,
     upstream: Option<&str>,
 ) -> Result<SyncOutcome, AppError> {
     let dir = repo_dir(repo)?;
-    let remote = pick_remote(&remotes(&dir)).ok_or_else(no_remote_error)?;
+    let remote_list = remotes(&dir);
+    let fallback = pick_remote(&remote_list).ok_or_else(no_remote_error)?;
     let branch = match branch.map(str::trim).filter(|value| !value.is_empty()) {
         Some(name) => name.to_string(),
         None => current_branch(&dir).ok_or_else(detached_error)?,
     };
     let upstream = match upstream.map(str::trim).filter(|value| !value.is_empty()) {
         Some(name) => name.to_string(),
-        None => format!("{remote}/{branch}"),
+        None => format!("{fallback}/{branch}"),
     };
+    // 拆不出 remote 时（upstream 不是 `<已知 remote>/<name>` 的形状）才退回偏好那个 ——
+    // 「无参调用」（工具栏「关联远端」）本来就走 `None`，行为一个字都没变。
+    let remote = split_upstream(&remote_list, &upstream)
+        .map(|(name, _)| name)
+        .unwrap_or(fallback);
 
     if upstream_of(&dir, &branch).as_deref() == Some(upstream.as_str()) {
         return Ok(SyncOutcome {
@@ -464,9 +477,20 @@ pub fn set_upstream_with(
     // 只有在「上游就是 remote/branch」时才这么做 —— 上游指到别的名字时，
     // `push -u remote branch` 建的是 `remote/branch`，与用户要的不是一回事。
     if upstream != format!("{remote}/{branch}") {
+        /*
+         * 走到这儿说明**本地**没有 `refs/remotes/<upstream>` 这条引用，而
+         * `--set-upstream-to` 指着一个不存在的引用必然失败。成因有两种，下一步完全不同：
+         * 远端真的没有这条分支（换个目标，或者推一条上去）；或者远端有、只是本地还没
+         * 取回来（点一次「获取更新」就有了）。
+         *
+         * 原来只写「远端还没有」，把第二种说成了第一种 ——「上游已失效」的现场里用户
+         * 正要改投远端现有的分支（`master` → `main`），那句错话会让他以为选错了目标。
+         */
         return Err(AppError::new(
             ErrCode::NoUpstream,
-            format!("远端还没有 {upstream}，无法关联"),
+            format!(
+                "本地还没有 {upstream} 这条远端引用：远端可能没有这条分支，也可能只是还没获取回来（先点「获取更新」再试）"
+            ),
         ));
     }
     let commits = count_range(&dir, "HEAD").unwrap_or(0);
@@ -868,6 +892,118 @@ mod tests {
         assert!(!second.upstream_created, "已经是这个上游了，不该再建一次");
         assert_eq!(second.message, "已经关联到 origin/main");
         assert_eq!(context(&fx.path()).expect("上下文").state, "synced");
+    }
+
+    /// 「上游已失效」的现场：本地 `master` 还配着 `origin/master`，远端却只剩 `main`。
+    ///
+    /// 用户要的是**改投到远端现有的那条**（`git branch --set-upstream-to=origin/main master`），
+    /// 不是把旧名字推回远端。两条断言盯住这件事：
+    /// 1. 关联真的改了（`master` 的 upstream 变成 `origin/main`）；
+    /// 2. **一个提交都没推** —— 远端的 ref 集合与调用前一模一样（不含 `master`）。
+    ///
+    /// `PullBlockedModal` 的「关联到 origin/main」就是拿这条路径实现的，前端只负责把
+    /// `branch` / `upstream` 两个参数传对。
+    #[test]
+    fn set_upstream_retargets_to_existing_remote_branch_without_pushing() {
+        let fx = Fixture::new();
+        git(&fx.work, &["push", "-q", "origin", "main"]);
+        /*
+         * 造出「配着、但远端已经没有」的局面：本地改名成 master，再把它的 merge
+         * 指回 refs/heads/master —— 与用户仓库里那句
+         * `branch.master.merge = refs/heads/master`（而远端早改成 main）同形。
+         * `git branch -m` 会把 `branch.<name>.*` 一起搬过去，所以两行都得显式覆盖。
+         */
+        git(&fx.work, &["branch", "-m", "main", "master"]);
+        git(&fx.work, &["config", "branch.master.remote", "origin"]);
+        git(&fx.work, &["config", "branch.master.merge", "refs/heads/master"]);
+        let before = git(&fx.work, &["ls-remote", "--heads", "origin"]);
+
+        let outcome =
+            set_upstream_with(&fx.path(), Some("master"), Some("origin/main")).expect("关联应成功");
+        assert_eq!(outcome.message, "已关联到 origin/main");
+        assert_eq!(upstream_of(&fx.work, "master").as_deref(), Some("origin/main"));
+        assert_eq!(
+            git(&fx.work, &["ls-remote", "--heads", "origin"]),
+            before,
+            "改投现有分支是纯改 config：远端的 ref 一条都不该多"
+        );
+    }
+
+    /// 多 remote：失效的上游在 `fork` 上（**不是** `origin`）→「重新建立」必须往 `fork` 推。
+    ///
+    /// 原先这里 `remote` 一律取 `pick_remote`（永远优先 `origin`），于是
+    /// `upstream(fork/master) != origin/master` → 落 `NO_UPSTREAM`、一次 `push -u` 都不发；
+    /// 更坏的是那句报错还叫用户去「获取更新」，而 `fork` 上确实没有 `master`，fetch 救不回来。
+    ///
+    /// 三条断言把口径钉住：真的推到 `fork`（成功 + 分支出现）、`origin` 一条 ref 都没多
+    /// （宁可什么都不做，也不能把分支误推到用户没指定的那个远端）、关联落在 `fork/master`。
+    #[test]
+    fn set_upstream_recreates_branch_on_the_upstream_remote_not_the_preferred_one() {
+        let fx = Fixture::new();
+        git(&fx.work, &["push", "-q", "origin", "main"]);
+
+        // 第二个远端 `fork`：另一只裸仓库，同样只有 `main`
+        let fork_dir = tempfile::tempdir().expect("tempdir");
+        let fork_bare = fork_dir.path().join("fork.git");
+        git(
+            fork_dir.path(),
+            &["init", "-q", "--bare", "-b", "main", fork_bare.to_str().expect("utf8")],
+        );
+        git(
+            &fx.work,
+            &["remote", "add", "fork", fork_bare.to_str().expect("utf8")],
+        );
+        git(&fx.work, &["push", "-q", "fork", "main"]);
+
+        /*
+         * 造出「上游配着、但那条分支在 fork 上已经没了」：本地改名成 master，再把两行
+         * config 指到 `fork` + `refs/heads/master`（`git branch -m` 会把 origin 的配置
+         * 一起搬过来，所以必须显式覆盖）。
+         */
+        git(&fx.work, &["branch", "-m", "main", "master"]);
+        git(&fx.work, &["config", "branch.master.remote", "fork"]);
+        git(&fx.work, &["config", "branch.master.merge", "refs/heads/master"]);
+        let origin_before = git(&fx.work, &["ls-remote", "--heads", "origin"]);
+        let fork_before = git(&fx.work, &["ls-remote", "--heads", "fork"]);
+        assert!(!fork_before.contains("refs/heads/master"), "夹具前提：fork 上没有 master");
+
+        let outcome = set_upstream_with(&fx.path(), Some("master"), Some("fork/master"))
+            .expect("重新建立要往 fork 推，不该报 NO_UPSTREAM");
+        assert_eq!(outcome.message, "已发布并关联到 fork/master");
+        assert_eq!(upstream_of(&fx.work, "master").as_deref(), Some("fork/master"));
+        assert!(
+            git(&fx.work, &["ls-remote", "--heads", "fork"]).contains("refs/heads/master"),
+            "分支要出现在 fork 上"
+        );
+        assert_eq!(
+            git(&fx.work, &["ls-remote", "--heads", "origin"]),
+            origin_before,
+            "origin 一条 ref 都不该多：remote 得跟着 upstream 走，不是跟着 pick_remote 的偏好走"
+        );
+    }
+
+    /// 目标上游在**本地**没有对应引用（远端没这条分支，或者还没取回来）→ 报 `NO_UPSTREAM`。
+    ///
+    /// 文案必须把两种成因都说出来：只写「远端还没有」会让「上游已失效」现场里的用户
+    /// 以为是自己选错了分支，而真正缺的往往只是一次「获取更新」。
+    #[test]
+    fn set_upstream_reports_missing_remote_ref_with_both_causes() {
+        let fx = Fixture::new();
+        // `-u` 是必需的：没有它这条分支根本没有关联，「失败不该动原来的关联」就无从验起
+        git(&fx.work, &["push", "-q", "-u", "origin", "main"]);
+        let err = set_upstream_with(&fx.path(), Some("main"), Some("origin/feat"))
+            .expect_err("本地没有 origin/feat 这条远端引用，关联必然失败");
+        assert_eq!(err.code, ErrCode::NoUpstream);
+        assert!(
+            err.message.contains("获取更新"),
+            "文案要给出可执行的下一步（现在缺的常常只是一次获取）：{}",
+            err.message
+        );
+        assert_eq!(
+            upstream_of(&fx.work, "main").as_deref(),
+            Some("origin/main"),
+            "失败不该动到原来的关联"
+        );
     }
 
     /// lease 过期必须映射到 `LEASE_OUTDATED`，**不能**落进 `NON_FAST_FORWARD`。

@@ -570,6 +570,9 @@ body {
  * - `.pv-text`：变更视图的内容预览，代码要能复制（它不是列表，是内容本身）；
  * - 表单控件：`user-select: none` 会一路继承进 input，不放开连「选中搜索框里的半个词」都做不到。
  *
+ * v1.4 起多登记一处：**对比视图的代码文本**（见紧接着的那条规则）。比对窗口里
+ * 用户最常做的第二件事就是「把这段旧代码 / 新代码复制出去」，选不中等于是只能看。
+ *
  * 放行是**白名单**，靠的是「不写就不行」—— 新加的块默认不可选，想放开得回这里登记。
  */
 .detail .d-head,
@@ -578,6 +581,32 @@ body {
 .detail .pv-text *,
 input,
 textarea {
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+/*
+ * v1.4 · 对比视图的代码文本可选（独立窗口 `DiffWindow` 与应用内浮层 `FloatDiff`
+ * 共用 `DiffColumns` 的同一份 DOM，所以这一条同时覆盖两份宿主）。
+ *
+ * 只登记**文本宿主**两处，不写 `.sbs *`：
+ * - `.code`：左右两栏的代码格（`mod` 行的词级高亮 `<span class="dw">` 也靠继承选中）；
+ * - `.hunk-txt`：hunk 头（`@@ -1,7 +1,7 @@`），它也是要复制的内容。
+ *
+ * 刻意**不**放行的地方，各有自己的理由：
+ * - `.sbs-head`（「旧版本 / 新版本」表头）自己在上面写死了 `user-select: none`，
+ *   那是标签不是内容；
+ * - `.ln` 行号由 `.sbs-row .ln` 单独关掉（权重 0,2,0，压得过这里）—— 拖选时把行号
+ *   一起带进剪贴板，粘出来是一列多出来的数字，比选不中更烦人；
+ * - 位置轨道 `.dm` 是 `.sbs` 的**兄弟**（挂在 `.sbs-wrap` 里），这条选择器碰不到它。
+ *
+ * 与 `.pv-text` 同模式：只放开选择，不加复制按钮、不加 JS —— 选中后走浏览器默认的
+ * Ctrl+C。（右键菜单被 `main.tsx` 全局压掉了，那是桌面观感的既有取舍，`.pv-text` 同理。）
+ */
+.sbs .sbs-row .code,
+.sbs .sbs-row .code *,
+.sbs .sbs-row .hunk-txt,
+.sbs .sbs-row .hunk-txt * {
   user-select: text;
   -webkit-user-select: text;
 }
@@ -1575,6 +1604,42 @@ input, textarea {
   height: 14px;
   color: var(--text-3);
 }
+/*
+ * 搜索框里的「清空」小按钮（v1.4，见 `PanelHead`）。
+ *
+ * 有内容才渲染，不是常驻占位 —— 所以它出现时输入区会窄掉 16px + 6px 间距。
+ * 这个代价是有意的：`input` 仍然是 `flex: 1 1 auto`，被挤掉的只是「空串时本来就
+ * 没内容」的那截宽度，而 `.search` / `.search-grow` 的宽度链（210 ↔ 223）一个字没动，
+ * 右边的任何控件都不会被推走。
+ *
+ * 16px 的圆、10px 的 ×：比右侧 18px 的 `.search-slot` 更小 —— 它是输入框里的附属物，
+ * 不是搜索框里的第二颗按钮。没有常驻描边与底色（有描边就会和 `.search` 自己的
+ * `border` 打架，看着像嵌套了两层输入框），悬停才浮一档底 + 提亮前景，与 `.icon-btn`
+ * 同一套语言。键盘焦点环由文件末尾的统一规则 `button:focus-visible`（2px `--ring`）承担。
+ */
+.search-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  flex: none;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+  transition:
+    color var(--dur-fast) var(--ease),
+    background var(--dur-fast) var(--ease);
+}
+.search-clear:hover { color: var(--text); background: var(--bg-hover); }
+/*
+ * `.search svg` 把搜索框里的图标统一压到 14px（放大镜就吃那条）；
+ * 这颗 × 要更小 —— 16px 的圆里放 14px 的叉会顶到边，没有留白。
+ */
+.search .search-clear svg { width: 10px; height: 10px; }
 
 .panel-body {
   flex: 1 1 auto;
@@ -9600,6 +9665,31 @@ html[data-platform="mac"] .brand-mark {
 .pb-v { font-size: var(--fs-sm); color: var(--text); }
 
 .pb-opts { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
+/*
+ * 上游失效（`upstreamGone`）的「改投哪条远端分支」选择行（v1.4）。
+ *
+ * 做成横排小胶囊、不做下拉：候选通常只有一两条（远端分支被改名 / 重建），一眼看完；
+ * 下拉还要在弹窗里再叠一层浮层。放在事实区与选项卡片之间 —— 它回答的是
+ * 「远端现在有什么」，紧接着的卡片才说得清「关联到哪」。
+ */
+.pb-pick { margin-top: 10px; }
+.pb-pick-h { font-size: var(--fs-sm); color: var(--text-3); }
+.pb-pick-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.pb-pick-item {
+  padding: 3px 9px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: transparent;
+  font: inherit;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
+}
+.pb-pick-item:hover:not(:disabled) { background: var(--bg-hover); color: var(--text); }
+.pb-pick-item:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.pb-pick-item.is-on { border-color: var(--accent); background: var(--accent-weak); color: var(--accent); }
+.pb-pick-item:disabled { opacity: 0.6; cursor: default; }
 .pb-opt {
   display: block;
   width: 100%;
