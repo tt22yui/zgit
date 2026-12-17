@@ -70,12 +70,12 @@ describe('clipTip · 悬停气泡（五处共用）', () => {
 
   it('裁剪 → 主行 500 字 + 省略号，说明行交代总字数与去向', () => {
     const text = 'x'.repeat(MSG_CLIP_CHARS + 20);
-    const tip = clipTip(text, { clipHint: '完整内容请复制提交日志查看' });
+    const tip = clipTip(text, { clipHint: '完整内容请复制日志查看' });
     expect(Array.from(tip.title)).toHaveLength(MSG_CLIP_CHARS + 1);
     expect(tip.title.endsWith('…')).toBe(true);
     expect(tip.desc).toContain(String(text.length));
     expect(tip.desc).toContain(String(MSG_CLIP_CHARS));
-    expect(tip.desc).toContain('复制提交日志');
+    expect(tip.desc).toContain('复制日志');
   });
 
   it('`desc`（没裁剪时的说明）在裁剪时沿用为说明尾部，不会被丢掉', () => {

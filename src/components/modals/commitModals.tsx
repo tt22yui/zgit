@@ -137,13 +137,13 @@ export function UndoCommitModal(): ReactElement {
         <PlanRow label="分支">{branch}</PlanRow>
         <PlanRow label="要撤销">
           <span className="mono">{head?.shortHash ?? '—'}</span>
-          <span className="reset-msg" {...tip(clipTip(head?.msg ?? '', { clipHint: '完整内容请复制提交日志查看' }))}>
+          <span className="reset-msg" {...tip(clipTip(head?.msg ?? '', { clipHint: '完整内容请复制日志查看' }))}>
             {head?.msg ?? '（没有提交信息）'}
           </span>
         </PlanRow>
         <PlanRow label="撤销后">
           <span className="mono">{parent?.shortHash ?? 'HEAD~1'}</span>
-          <span className="reset-msg" {...tip(clipTip(parent?.msg ?? '', { clipHint: '完整内容请复制提交日志查看' }))}>
+          <span className="reset-msg" {...tip(clipTip(parent?.msg ?? '', { clipHint: '完整内容请复制日志查看' }))}>
             {parent?.msg ?? '上一条提交'}
           </span>
         </PlanRow>

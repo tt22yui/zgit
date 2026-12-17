@@ -641,7 +641,7 @@ describe('DetailPanel · 提交首行超长', () => {
   /**
    * 500 字硬上限（用户口径）：标题最多 2 行、点击不展开，气泡是唯一的全文出口；
    * 但气泡本身也封 500 字 —— 首行写成几千字时，460px 宽的气泡会折成几十行糊住窗口。
-   * 超过 500 字的部分**不进 DOM**，想看全走右键「复制提交日志」到编辑器。
+   * 超过 500 字的部分**不进 DOM**，想看全走右键「复制日志」到编辑器。
    */
   describe('500 字上限', () => {
     const head = 'fix: 一次性导入 TPMS 全量日志 '; // 让裁剪点落在一眼能认的位置
@@ -707,7 +707,7 @@ describe('DetailPanel · 提交首行超长', () => {
       );
 
       expect(bubble.querySelector('.ti-d')?.textContent).toContain('已折叠');
-      expect(bubble.querySelector('.ti-d')?.textContent).toContain('复制提交日志');
+      expect(bubble.querySelector('.ti-d')?.textContent).toContain('复制日志');
     });
 
     it('悬停气泡也只到 500 字，并在说明行交代总字数', async () => {
@@ -738,7 +738,7 @@ describe('DetailPanel · 提交首行超长', () => {
 
       expect(bubble.querySelector('.ti-t')?.textContent?.endsWith('…')).toBe(true);
       expect(bubble.querySelector('.ti-d')?.textContent).toContain(String(hugeMsg.length));
-      expect(bubble.querySelector('.ti-d')?.textContent).toContain('复制提交日志');
+      expect(bubble.querySelector('.ti-d')?.textContent).toContain('复制日志');
     });
   });
 });

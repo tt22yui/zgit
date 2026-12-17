@@ -444,14 +444,14 @@ export function DetailPanel(): ReactElement {
    * 两层上限都还在：
    * - 行数：`.d-msg` 永远 2 行封顶（CSS 的 `-webkit-line-clamp`），没有展开入口；
    * - 字数：主行最多 500 字（`clipTip`，补省略号），说明行交代总字数与去哪儿看全文
-   *   （右键「复制提交日志」）。
+   *   （右键「复制日志」）。
    *
    * 气泡只在**真被卡住**时弹（`isClampedY`）——没超 2 行的短标题弹出来只是复述行里
    * 已有的字，与历史行 `isEllipsized` 同一套口径。
    */
   const titleTip = shown.clipped
-    ? clipTip(commit.msg, { clipHint: '完整内容请复制提交日志到编辑器查看' })
-    : { title: shown.text, desc: '首行超过两行，已折叠；完整内容请复制提交日志查看', wide: true };
+    ? clipTip(commit.msg, { clipHint: '完整内容请复制日志到编辑器查看' })
+    : { title: shown.text, desc: '首行超过两行，已折叠；完整内容请复制日志查看', wide: true };
   /*
    * v0.3.17：`detailTree` / `setPref` / `foldedDirs`（树状视图的三个状态）都取在函数
    * **顶部**、三处提前 return 之前 —— 理由见顶部那段「hook 必须在提前 return 之前」。
@@ -504,10 +504,10 @@ export function DetailPanel(): ReactElement {
              普通 `<h3>`、没有 onClick、没有 `is-open`：「点一下展开」在第二轮被拿掉了 ——
              标题的长短不该改变面板的高度，不然同一屏里选中不同提交时列表会跳。
           2. 悬停气泡给全文（真被卡住才弹，`isClampedY`）—— 这是唯一的全文出口，
-             主行同样封 500 字（`clipTip`），说明行把总字数与「复制提交日志」交代清楚。
+             主行同样封 500 字（`clipTip`），说明行把总字数与「复制日志」交代清楚。
 
           **500 字硬上限**（`clipMsg`）：超过 500 字的部分不进 DOM，想看全就
-          「复制提交日志」到编辑器（`CommitContextMenu` 里那条）。
+          「复制日志」到编辑器（`CommitContextMenu` 里那条）。
         */}
         <h3 className="d-msg" {...tip(titleTip, { when: isClampedY })}>
           <CommitMessage msg={shown.text} />

@@ -143,7 +143,7 @@ describe('历史列表 · 多选右键菜单', () => {
 
     expect(screen.getByText('已选 3 条提交')).toBeInTheDocument();
     for (const label of [
-      '复制 3 条提交日志',
+      '复制 3 条日志',
       '创建补丁…',
       '回滚这 3 条提交…',
       '压缩 3 条提交…',
@@ -195,7 +195,7 @@ describe('历史列表 · 多选右键菜单', () => {
     const menu = container.querySelector('.menu-ctx') as HTMLElement | null;
     expect(menu).not.toBeNull();
     expect((menu as HTMLElement).querySelectorAll('.menu-item')).toHaveLength(12);
-    expect(screen.getByText('复制提交日志')).toBeInTheDocument();
+    expect(screen.getByText('复制日志')).toBeInTheDocument();
   });
 });
 
@@ -250,22 +250,28 @@ describe('历史列表 · 批量回滚 / 拣选', () => {
 });
 
 describe('历史列表 · 批量复制 / 补丁 / 刷新收窄', () => {
-  it('复制 3 条提交日志：逐条取正文，空行拼接后一次写剪贴板', async () => {
+  it('复制 3 条日志：逐条取正文，只拼提交说明，空行拼接后一次写剪贴板', async () => {
     const writeText = vi.fn(async (_text: string) => undefined);
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
     const { container } = await open();
     await selectAll(container);
     contextRow(container, 0);
-    await userEvent.click(screen.getByText('复制 3 条提交日志'));
+    await userEvent.click(screen.getByText('复制 3 条日志'));
 
     await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
     const text = writeText.mock.calls[0]?.[0] ?? '';
-    expect(text.match(/^commit /gm) ?? []).toHaveLength(3);
-    // 行序：新 → 旧
-    expect(text.indexOf(ROW0)).toBeLessThan(text.indexOf(ROW1));
-    expect(text.indexOf(ROW1)).toBeLessThan(text.indexOf(ROW2));
+    // 只复制每条提交的说明文字（不带 hash / 作者 / 时间），行序新 → 旧
+    expect(text).toBe(
+      [
+        'feat: ZGit 一期原型（可交互 HTML）',
+        'chore: 忽略构建/渲染临时产物',
+        'docs: Git 客户端设计方案与一期交付物',
+      ].join('\n\n'),
+    );
+    expect(text).not.toContain('Author:');
+    expect(text).not.toContain('commit ');
     await waitFor(() =>
-      expect(useAppStore.getState().toasts.some((toast) => toast.title === '已复制 3 条提交日志')).toBe(true),
+      expect(useAppStore.getState().toasts.some((toast) => toast.title === '已复制 3 条日志')).toBe(true),
     );
   });
 

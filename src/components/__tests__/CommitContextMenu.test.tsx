@@ -88,7 +88,7 @@ beforeEach(() => {
 });
 
 describe('CommitContextMenu · 菜单项与禁用状态', () => {
-  it('右键行会选中该行并列出 12 项（含 v0.4.0 的复制提交日志）', async () => {
+  it('右键行会选中该行并列出 12 项（含 v0.4.0 的复制日志）', async () => {
     const { container } = await open();
     contextRow(container);
 
@@ -98,7 +98,7 @@ describe('CommitContextMenu · 菜单项与禁用状态', () => {
     expect(screen.getByText(/^提交 9b43b16 · /)).toBeInTheDocument();
 
     for (const label of [
-      '复制提交日志',
+      '复制日志',
       '创建分支…',
       '创建标签…',
       '创建补丁…',
@@ -149,7 +149,7 @@ describe('CommitContextMenu · 分组分割线', () => {
     const node = menu as HTMLElement;
 
     const seps = [...node.querySelectorAll('.menu-sep')];
-    // v0.4.0：「复制提交日志」自成一组（只读、不随 busy 禁用），所以多出一条线
+    // v0.4.0：「复制日志」自成一组（只读、不随 busy 禁用），所以多出一条线
     expect(seps).toHaveLength(3);
     expect(seps.every((sep) => sep.getAttribute('role') === 'separator')).toBe(true);
 
@@ -157,7 +157,7 @@ describe('CommitContextMenu · 分组分割线', () => {
     const [zero = -1, first = -1, second = -1] = [0, 1, 2].map((index) => children.indexOf(seps[index] as Element));
 
     // 组〇（复制）→ 分割线 → 组一（新建东西）
-    expect(children[zero - 1]?.textContent).toBe('复制提交日志');
+    expect(children[zero - 1]?.textContent).toBe('复制日志');
     expect(children[zero + 1]?.textContent).toBe('创建分支…');
     // 组一（新建东西）→ 分割线 → 组二（改写当前分支）
     expect(children[first - 1]?.textContent).toBe('创建补丁…');
@@ -168,13 +168,13 @@ describe('CommitContextMenu · 分组分割线', () => {
 
     // 头部信息行与组〇之间不加分割线（按同类客户端布局）
     expect(children[0]?.classList.contains('mb-group')).toBe(true);
-    expect(children[1]?.textContent).toBe('复制提交日志');
+    expect(children[1]?.textContent).toBe('复制日志');
 
     // 首尾都不是分割线（`withGroups` 不画多余的线）
     expect(children.at(-1)?.textContent).toBe('变基…');
     expect(seps.some((sep) => children.indexOf(sep) === 0)).toBe(false);
 
-    // 分割线不是 button：可点项仍然是 12 个（11 + 复制提交日志）
+    // 分割线不是 button：可点项仍然是 12 个（11 + 复制日志）
     expect(node.querySelectorAll('.menu-item')).toHaveLength(12);
   });
 });
@@ -404,8 +404,8 @@ describe('CommitContextMenu · 虚拟滚动路径（> 500 行）', () => {
   });
 });
 
-describe('CommitContextMenu · 复制提交日志（v0.4.0）', () => {
-  it('点菜单 → 剪贴板拿到 git show -s 形状的文本（含正文、按提交自带时区）', async () => {
+describe('CommitContextMenu · 复制日志（v0.4.0）', () => {
+  it('点菜单 → 剪贴板只拿到提交说明（标题 + 正文，不含 hash/作者/时间）', async () => {
     const writeText = vi.fn(async (_text: string) => undefined);
     Object.defineProperty(navigator, 'clipboard', {
       configurable: true,
@@ -415,18 +415,17 @@ describe('CommitContextMenu · 复制提交日志（v0.4.0）', () => {
     // `commitBody` 是假后端给 `get_commit_detail` 的正文
     const { container } = await open({ commitBody: '第一段说明\n\n第二段说明' });
     contextRow(container);
-    await userEvent.click(screen.getByText('复制提交日志'));
+    await userEvent.click(screen.getByText('复制日志'));
 
     await waitFor(() => {
       expect(writeText).toHaveBeenCalledTimes(1);
     });
     const text = writeText.mock.calls[0]?.[0] ?? '';
-    expect(text.startsWith('commit 9b43b16aa\n')).toBe(true);
-    expect(text).toContain('Author: tianlan <tianlan@example.com>');
-    // 时区保持 `+0800`（不转本地、不丢秒）
-    expect(text).toContain('Date:   2026-10-26 19:43:00 +0800');
-    // 首行与正文都缩进 4 格，段落之间保留空行
-    expect(text).toContain('\n\n    feat: ZGit 一期原型（可交互 HTML）\n\n    第一段说明\n\n    第二段说明');
+    // 只复制提交说明：标题 + 正文，段落之间保留空行；不带 hash / 作者 / 时间
+    expect(text).toBe('feat: ZGit 一期原型（可交互 HTML）\n\n第一段说明\n\n第二段说明');
+    expect(text).not.toContain('commit ');
+    expect(text).not.toContain('Author:');
+    expect(text).not.toContain('Date:');
     // 结尾不留空行（粘进聊天框会多一个空泡）
     expect(text.endsWith('第二段说明')).toBe(true);
   });
@@ -441,7 +440,7 @@ describe('CommitContextMenu · 复制提交日志（v0.4.0）', () => {
 
     const { container } = await open();
     contextRow(container);
-    await userEvent.click(screen.getByText('复制提交日志'));
+    await userEvent.click(screen.getByText('复制日志'));
 
     await waitFor(() => {
       expect(useAppStore.getState().toasts.some((toast) => toast.title === '复制失败')).toBe(true);

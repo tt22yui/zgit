@@ -3,7 +3,7 @@
  *
  * | 菜单项 | 落地方式 | 说明 |
  * |---|---|---|
- * | 复制提交日志 | `get_commit_detail` → `copyText` | 格式同 `git show -s`（v0.4.0；只读，不随 busy 禁用） |
+ * | 复制日志 | `get_commit_detail` → `copyText` | 只复制提交说明（标题 + 正文），不带 hash / 作者 / 时间（只读，不随 busy 禁用） |
  * | 创建分支… | `overlay: newBranchAt` | 以这个提交为基点建分支并切过去 |
  * | 创建标签… | `overlay: newTag` | 标签，名字在这里输入 |
  * | 创建补丁… | `pickFolder` → `create_patch` | 选目录后立刻导出，不再弹第二个框 |
@@ -140,8 +140,8 @@ export function CommitContextMenu({ x, y, hash, hashes, onClose }: CommitContext
           [
             {
               key: 'copy-log',
-              label: `复制 ${count} 条提交日志`,
-              title: '按列表顺序复制每条提交的 hash / 作者 / 时间 / 说明',
+              label: `复制 ${count} 条日志`,
+              title: '按列表顺序复制每条提交的说明文字（不含 hash / 作者 / 时间）',
             },
           ],
           /* 组一：导出补丁（只往磁盘写文件，不改仓库） */
@@ -188,8 +188,8 @@ export function CommitContextMenu({ x, y, hash, hashes, onClose }: CommitContext
           [
             {
               key: 'copy-log',
-              label: '复制提交日志',
-              title: '复制 hash / 作者 / 时间 / 说明，格式同 git show -s',
+              label: '复制日志',
+              title: '只复制提交说明文字（标题 + 正文），不带 hash / 作者 / 时间',
             },
           ],
           /* 组一：在这个提交上「新建东西」（不改历史） */
@@ -303,7 +303,7 @@ export function CommitContextMenu({ x, y, hash, hashes, onClose }: CommitContext
                 }
                 const ok = await copyText(texts.join('\n\n'));
                 if (ok) {
-                  useAppStore.getState().pushToast('info', `已复制 ${texts.length} 条提交日志`, `已选 ${texts.length} 条提交`);
+                  useAppStore.getState().pushToast('info', `已复制 ${texts.length} 条日志`, `已选 ${texts.length} 条提交`);
                 } else {
                   useAppStore.getState().pushToast('warn', '复制失败', '剪贴板被占用，选中文字手动复制吧');
                 }
@@ -323,7 +323,7 @@ export function CommitContextMenu({ x, y, hash, hashes, onClose }: CommitContext
               }
               const ok = await copyText(formatCommitLog(commit, body));
               if (ok) {
-                useAppStore.getState().pushToast('info', '已复制提交日志', `${short} · ${commit.msg}`);
+                useAppStore.getState().pushToast('info', '已复制日志', `${short} · ${commit.msg}`);
               } else {
                 useAppStore.getState().pushToast('warn', '复制失败', '剪贴板被占用，选中文字手动复制吧');
               }

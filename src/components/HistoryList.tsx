@@ -513,7 +513,7 @@ export const HistoryRow = memo(function HistoryRow({
         */}
         <span
           className="msg"
-          {...tip(clipTip(subject, { clipHint: '完整内容请复制提交日志查看' }), {
+          {...tip(clipTip(subject, { clipHint: '完整内容请复制日志查看' }), {
             when: isEllipsized,
           })}
         >

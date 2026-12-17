@@ -909,7 +909,7 @@ describe('HistoryList · 泳道端头', () => {
  *
  * 首行本身就能有几千字（把整段日志写进 `-m`）：460px 宽的气泡会折成几十行、糊住
  * 半屏历史。所以气泡与详情标题共用 `lib/clip.ts` 的 `MSG_CLIP_CHARS`，
- * 超出的部分不进气泡，也不提供应用内入口（想看全走右键「复制提交日志」）。
+ * 超出的部分不进气泡，也不提供应用内入口（想看全走右键「复制日志」）。
  */
 describe('HistoryList · 提交信息气泡的 500 字上限', () => {
   const hugeMsg = `fix: 一次性导入 TPMS 全量日志 ${'x'.repeat(900)}TAIL-UNIQUE-END`;

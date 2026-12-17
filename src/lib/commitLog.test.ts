@@ -1,12 +1,9 @@
 /**
- * 「复制提交日志」的排版契约（v0.4.0）。
- *
- * 这份文本会离开应用（IM / 周报 / issue），所以每一处格式都有人能看出来：
- * 时区被转成本地、秒被抹掉、正文没缩进、结尾多一行空行 —— 四个都试过。
+ * 「复制日志」的排版契约：只复制提交说明（标题 + 正文），不带 hash / 作者 / 时间。
  */
 import { describe, expect, it } from 'vitest';
 
-import { formatCommitLog, logDate } from './commitLog';
+import { formatCommitLog } from './commitLog';
 import type { Commit } from './types';
 
 const COMMIT: Commit = {
@@ -21,58 +18,23 @@ const COMMIT: Commit = {
   unpushed: false,
 };
 
-describe('logDate', () => {
-  it('保持提交自带的时区，并压成 git 形状（+0800）', () => {
-    expect(logDate('2026-12-03T14:20:00+08:00')).toBe('2026-12-03 14:20:00 +0800');
-    expect(logDate('2026-12-03T06:20:00Z')).toBe('2026-12-03 06:20:00 +0000');
-    expect(logDate('2026-12-03T06:20:00-05:00')).toBe('2026-12-03 06:20:00 -0500');
-  });
-
-  it('缺秒时补 `:00`（一列时间宽度一致）', () => {
-    expect(logDate('2026-12-03T14:20+08:00')).toBe('2026-12-03 14:20:00 +0800');
-  });
-
-  it('意外格式原样返回，不吞掉时间', () => {
-    expect(logDate('昨天下午')).toBe('昨天下午');
-    expect(logDate('')).toBe('');
-  });
-});
-
 describe('formatCommitLog', () => {
-  it('形状同 git show -s：三行头 + 空行 + 缩进 4 格的说明', () => {
-    expect(formatCommitLog(COMMIT, '')).toBe(
-      [
-        `commit ${COMMIT.hash}`,
-        'Author: 张三 <zhangsan@example.com>',
-        'Date:   2026-12-03 14:20:00 +0800',
-        '',
-        '    fix(app): 标签条焦点环内收',
-      ].join('\n'),
-    );
+  it('没有正文时只输出标题（不带 hash / 作者 / 时间）', () => {
+    expect(formatCommitLog(COMMIT, '')).toBe('fix(app): 标签条焦点环内收');
   });
 
-  it('正文接在说明后面，段落之间保留空行（空行不缩进，避免尾随空白）', () => {
+  it('正文接在标题后面，段落之间保留空行', () => {
     const text = formatCommitLog(COMMIT, '第一段\n\n第二段\n  缩进过的第三行');
-    expect(text).toContain(
-      '\n\n    fix(app): 标签条焦点环内收\n\n    第一段\n\n    第二段\n      缩进过的第三行',
-    );
+    expect(text).toBe('fix(app): 标签条焦点环内收\n\n第一段\n\n第二段\n  缩进过的第三行');
   });
 
-  it('没有正文时不留多余空行；结尾也不追加换行', () => {
+  it('正文全是空白时不留多余空行；结尾也不追加换行', () => {
     const text = formatCommitLog(COMMIT, '   ');
-    expect(text.endsWith('fix(app): 标签条焦点环内收')).toBe(true);
-    expect(text.includes('\n\n\n')).toBe(false);
+    expect(text).toBe('fix(app): 标签条焦点环内收');
+    expect(text.endsWith('内收')).toBe(true);
   });
 
-  it('作者或邮箱缺失时不会输出半行 `Author: `', () => {
-    expect(formatCommitLog({ ...COMMIT, author: '', authorEmail: '' }, '')).toContain('Author: 未知作者');
-    expect(formatCommitLog({ ...COMMIT, author: '', authorEmail: '' }, '')).not.toContain('Author:  <');
-    // 只有邮箱也算有作者（老仓库的 author 常是空串）
-    expect(formatCommitLog({ ...COMMIT, author: '' }, '')).toContain('Author: <zhangsan@example.com>');
-  });
-
-  it('说明为空（异常数据）时只给三行头，不留悬空的空行', () => {
-    const text = formatCommitLog({ ...COMMIT, msg: '  ' }, '');
-    expect(text.split('\n')).toHaveLength(3);
+  it('说明为空（异常数据）时返回空串', () => {
+    expect(formatCommitLog({ ...COMMIT, msg: '  ' }, '')).toBe('');
   });
 });
