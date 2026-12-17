@@ -427,7 +427,7 @@ describe('推送 · 源行降一档、收拢到聚集点', () => {
     };
   }
 
-  it('飞行期间源行挂 is-src-out，收拢点与捆都落在聚集点，演完源行恢复', async () => {
+  it('飞行期间源行不再压暗（v1.2.12 去掉 is-src-out），收拢点与捆都落在聚集点', async () => {
     useAppStore.setState({ prefs: cloneDefaults(), toasts: [] });
     let session: { settle: (o: 'ok') => Promise<void> } | null = null;
     const { play } = harness();
@@ -439,9 +439,10 @@ describe('推送 · 源行降一档、收拢到聚集点', () => {
     const rows = [...document.querySelectorAll<HTMLElement>('.hist-row')];
     expect(rows, '三行源行').toHaveLength(3);
     for (const row of rows) {
-      expect(row.className, '段①：源行降一档（不收缩 —— 这些提交推完还在列表里）').toContain(
+      expect(row.className, 'v1.2.12：源行全程不压暗，飞的是 .ps-card 副本').not.toContain(
         'is-src-out',
       );
+      expect(row.style.opacity, '不能写内联透明度').toBe('');
     }
 
     await act(async () => {
@@ -451,15 +452,9 @@ describe('推送 · 源行降一档、收拢到聚集点', () => {
     const bundle = document.querySelector('.ps-bundle');
     expect(bundle, '多条必须建捆').not.toBeNull();
     expect((bundle as HTMLElement).style.left, '捆压在视口正中（聚集点）').toBe(DOCK_LEFT);
-    /*
-     * 段② 结束时源行必须已经回到满浓度（v1.1.6）。
-     *
-     * 之前压暗一直挂到 `cleanup()`：卡片压在行上时看不出，段③ 往按钮里压的时候
-     * 列表整个露出来 —— 一片 55% 的暗行在深色主题上就是「提交黑了一下」。
-     * 这条断言把「暗档只活在卡片离开行之前」钉死。
-     */
+    // v1.2.12：源行从起手到段②结束都不压暗（原来 v1.1.6 只把压暗缩到 140ms）
     for (const row of rows) {
-      expect(row.className, '段③ 之前必须恢复，否则就是那一下黑').not.toContain('is-src-out');
+      expect(row.className, '段② 之后同样不压暗').not.toContain('is-src-out');
     }
 
     await act(async () => {
@@ -467,7 +462,7 @@ describe('推送 · 源行降一档、收拢到聚集点', () => {
       await vi.advanceTimersByTimeAsync(2000);
     });
     for (const row of rows) {
-      expect(row.className, '演完必须恢复').not.toContain('is-src-out');
+      expect(row.className, '演完同样不压暗').not.toContain('is-src-out');
     }
     expect(document.querySelector('.push-stuff'), '浮层要收干净').toBeNull();
   });
