@@ -8,7 +8,7 @@
  * 两条动作的**单位**不同，这是这一条最容易做错的地方：
  * - 获取更新 → 单位是**分支**（一枚胶囊一支）；当前分支那枚落定后把列表逐行撑开，
  *   其他分支各落进侧栏自己那行；
- * - 推送所有 → 单位是「**一摞提交**」+「几片标签」；提交行只轻收（缩 .93 / 降 .42），
+ * - 推送所有 → 单位是「**一摞提交**」+「几片标签」；提交行只轻收（缩 .98、**不降透明**），
  *   **不隐藏**（缩没会让列表顶上出现洞，像数据丢了）。
  *
  * 三条硬约束：不阻塞动作（`run()` 与动画并行，结局只认返回值）、不用 React 渲染每一帧、
@@ -451,13 +451,14 @@ export function useAllStuff(): {
          * 这一轮「轻收」用的 WAAPI 动画（v0.3.17 修 · 收不回来的那个 bug）。
          *
          * `row.animate(pruneFrames(...), { fill: 'forwards' })` 是**动画层**的声明，
-         * 优先级**高于内联样式**（`style` 属于样式层）。所以收尾只做
+         * 优先级**高于内联样式**（`style` 属于样式层）。所以只做
          * 「`classList.remove('is-pruned')` + 清内联 `transform/opacity`」是收不回来的：
-         * 动画仍在 fill 阶段，行就**定格在 scale(.93) / opacity .42**（半透明）。
-         * 必须逐个 `cancel()` —— 取消之后 `fill: 'forwards'` 的终态随即失效，
-         * 元素回到「没有动画 + 没有内联样式」的本来样子。**这就是
-         * 「推送成功后行回到 100% 不透明」的保证**（所以这里保留 `fill: 'forwards'`：
-         * 动画播完到收尾之间那几百毫秒，行必须**一直**是收着的，不能弹回 100%）。
+         * 动画仍在 fill 阶段，行会停在收着的终态。必须逐个 `cancel()` ——
+         * 取消之后终态随即失效，元素回到「没有动画 + 没有内联样式」的本来样子。
+         *
+         * v1.2.12：轻收**不再降透明**，并且**轻收一结束就 restoreRows()**，不再把
+         * `fill: 'forwards'` 挂到整段收尾（原来行按在 .42 一直撑到约 1.7s，深色主题
+         * 上读起来就是「先黑一下、再飞出去」）。恢复时机在段① 末尾、建捆之前。
          *
          * 故意**不用** `row.getAnimations()`：那会把这个行上无关的 CSS 过渡 / 动画
          * 一起 `cancel()` 掉（比如 `.chg-row` 的底色过渡、别处正在播的 `is-fresh`）。
@@ -510,7 +511,7 @@ export function useAllStuff(): {
 
         /*
          * 单条：不建捆、不留停留（规范：「聚集到某处（**如果是一条则没有此步骤**），
-         * 并短暂停留」）。只有一条待推送提交时，照搬多条那套就是「轻收成 .93/.42 →
+         * 并短暂停留」）。只有一条待推送提交时，照搬多条那套就是「轻收成 .98 →
          * 打一个写着『1 个提交』的捆 → 还站住 240ms」，把一次推送演成假批量。
          *
          * 这里只做一件事：把那一行做成一张副本（`.fly-row` 是既有的整行副本皮肤，
@@ -549,7 +550,10 @@ export function useAllStuff(): {
           }
           copy.remove();
         } else {
-          // 1) 未推送的行轻收（**不隐藏**）：缩 .93 / 降 .42，朝第一行收
+          /*
+           * 1) 未推送的行轻收（**不隐藏、不降透明**）：只轻微缩 .98、朝聚集点轻靠一点。
+           *    v1.2.12：原来是缩 .93 + 降到 .42 并挂到收尾，深色主题上就是「黑一下再飞」。
+           */
           rows.forEach((row) => {
             const box = boxOf(row);
             if (box === null) {
@@ -558,17 +562,19 @@ export function useAllStuff(): {
             const centre = centreOf(box);
             row.classList.add('is-pruned');
             pruneAnims.push(
-              row.animate(pruneFrames((at.x - centre.x) * 0.26, (at.y - centre.y) * 0.55), {
+              row.animate(pruneFrames((at.x - centre.x) * 0.08, (at.y - centre.y) * 0.12), {
                 duration: ALL_T.prune,
                 easing: 'cubic-bezier(.4,.1,.5,1)',
                 fill: 'forwards',
               }),
             );
           });
-          await wait(240);
+          await wait(ALL_T.prune);
           if (!alive()) {
             return;
           }
+          // 轻收结束就立刻恢复行（不再等整段收尾）：捆随后才从底部聚集点弹出
+          restoreRows();
 
           // 2) 捆：真实总数写在上面（封顶只影响「飞几张」，这里不封顶）
           const bundle = document.createElement('div');

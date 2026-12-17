@@ -70,11 +70,12 @@ describe('飞行帧', () => {
     expect(String(chipFrames(0, 0, 1)[2]?.transform)).toContain('rotate(2deg)');
   });
 
-  it('轻收：缩到 .93、降到 .42，**不隐藏**（整行缩没会让列表顶上出现洞）', () => {
+  it('轻收：只轻缩到 .98、**不降透明**（v1.2.12 不再「黑一下」），且不隐藏', () => {
     const frames = pruneFrames(10, -6);
     expect(frames).toHaveLength(2);
-    expect(String(frames[1]?.transform)).toContain('scale(0.93)');
-    expect(frames[1]?.opacity).toBe(0.42);
+    expect(frames[0]?.opacity).toBe(1);
+    expect(String(frames[1]?.transform)).toContain('scale(0.98)');
+    expect(frames[1]?.opacity).toBe(1);
   });
 
   it('捆压入：中段 .9/.7，终态压扁成 .6/.08 并淡出', () => {
@@ -106,9 +107,9 @@ describe('planUpdateMs / planPushMs · 规模', () => {
     expect(planUpdateMs(1, 3)).toBeLessThan(planUpdateMs(4, 3));
   });
 
-  it('推送：标签越多越长，单标签时落在 1.5s 量级（实测 1.55s）', () => {
+  it('推送：标签越多越长，单标签时落在 1.4s 量级（v1.2.12 轻收缩短后 ≈1.38s）', () => {
     const one = planPushMs(1);
-    expect(one).toBeGreaterThan(1400);
+    expect(one).toBeGreaterThan(1300);
     expect(one).toBeLessThan(1800);
     expect(planPushMs(3)).toBeGreaterThan(one);
   });

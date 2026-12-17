@@ -4,8 +4,11 @@
  *
  * 这个 bug 的机制值得写在用例头上：`row.animate(pruneFrames(...), { fill: 'forwards' })`
  * 是**动画层**的声明，优先级**高于内联样式**。所以收尾只做「摘 `is-pruned` + 清内联
- * `transform/opacity`」是收不回来的 —— 动画还在 fill 阶段，行就定格在
- * `scale(.93) / opacity .42`（半透明），只有等下一次重渲染才可能碰巧恢复。
+ * `transform/opacity`」是收不回来的 —— 动画还在 fill 阶段，行就停在收着的终态，
+ * 只有等下一次重渲染才可能碰巧恢复。
+ *
+ * v1.2.12：轻收不再降透明（只缩 .98），且轻收结束 140ms 就立刻 cancel 恢复，
+ * 不再挂到收尾（原来：降到 .42 撑约 1.7s，深色主题上像「提交黑一下再飞出去」）。
  *
  * jsdom 没有 WAAPI，所以这里把 `Element.prototype.animate` 桩掉（`canAnimate()` 为真
  * → 真的走 prune 分支），并给每条动画配一个 `cancel`  spies：于是可以断言
@@ -132,37 +135,47 @@ function harness(rows: HTMLElement[], outcome: PushOutcome): { play: () => void 
 }
 
 describe('推送所有 · prune 收得回来', () => {
-  it('多条：prune 动画在收尾时逐个 cancel()，行回到 100% 不透明', async () => {
+  it('多条：轻收不再压暗，轻收结束（140ms）立刻 cancel() 恢复行，不再撑到收尾', async () => {
     const rows = [rowOf('p1'), rowOf('p2'), rowOf('p3')];
     const { play } = harness(rows, 'ok');
     await act(async () => {
       play();
-      // 轻收 280 播完、捆正在站住 —— 此刻动画还在 fill 阶段，行必须是**收着**的
-      await vi.advanceTimersByTimeAsync(500);
+      // 轻收中（ALL_T.prune 140ms 的一半）：行挂着 is-pruned，动画还活着
+      await vi.advanceTimersByTimeAsync(60);
     });
 
     const prunes = recorded.filter((item) => item.pruned);
     expect(prunes, '三条未推送行各要一条 prune 动画').toHaveLength(3);
     for (const item of prunes) {
-      expect(item.anim.cancel, '收尾之前动画必须还活着（fill: forwards 撑住 .93/.42）').not.toHaveBeenCalled();
+      expect(item.anim.cancel, '轻收期间动画还活着').not.toHaveBeenCalled();
     }
     for (const row of rows) {
       expect(row.className).toContain('is-pruned');
     }
 
     await act(async () => {
-      // 240（轻收后的停顿）+ 240（捆站住）+ 360（压入）+ 640（标签段与收尾）
-      await vi.advanceTimersByTimeAsync(2200);
+      // 轻收 140ms 结束 → 立刻恢复（此刻捆刚弹出，仍是同一段动效）
+      await vi.advanceTimersByTimeAsync(120);
     });
 
     for (const item of prunes) {
-      expect(item.anim.cancel, 'prune 动画必须被 cancel，否则行定格半透明').toHaveBeenCalledTimes(1);
+      expect(item.anim.cancel, '轻收结束立刻 cancel，行不能带着动画等收尾').toHaveBeenCalledTimes(1);
     }
     for (const row of rows) {
       expect(row.className).not.toContain('is-pruned');
       expect(row.style.transform).toBe('');
       expect(row.style.opacity).toBe('');
     }
+    expect(document.querySelector('.cs-bundle'), '行恢复不等于动效提前收尾，捆应已接上').not.toBeNull();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(2200);
+    });
+    for (const item of prunes) {
+      expect(item.anim.cancel).toHaveBeenCalledTimes(1);
+    }
+    expect(document.querySelector('.cs-bundle')).toBeNull();
+    expect(document.querySelector('.pull-fx')).toBeNull();
   });
 
   it('失败：一行都不轻收，也不留下任何动画', async () => {
