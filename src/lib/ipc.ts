@@ -827,6 +827,16 @@ export function cherryPick(path: string, hashes: string[]): Promise<void> {
   return call<void>('cherry_pick', { path, hashes });
 }
 
+/**
+ * #57b `squash_commits` —— 把选中的连续提交压缩成一条新提交。
+ *
+ * `hashes` 按列表行序（新 → 旧）；后端校验「最新一条是 HEAD、连续线性、未推送、
+ * 不含根提交」，落地是 `reset --soft <oldest>^` 再 `commit -m <message>`。
+ */
+export function squashCommits(path: string, hashes: string[], message: string): Promise<void> {
+  return call<void>('squash_commits', { path, hashes, message });
+}
+
 /** #58 `merge_commit` —— `git merge --no-edit <hash>`。 */
 export function mergeCommit(path: string, hash: string): Promise<void> {
   return call<void>('merge_commit', { path, hash });

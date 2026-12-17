@@ -366,6 +366,14 @@ export type Overlay =
    */
   | { kind: 'confirmHistory'; action: HistoryAction; hash: string; hashes?: string[] }
   /**
+   * 多选「压缩提交」：把选中的连续未推送提交合并成一条新提交。
+   *
+   * `hashes` 是列表行序（新 → 旧）；`message` 是弹窗里编辑的新提交信息。
+   * 落地方式是后端 `reset --soft <oldest>^` 再 `commit -m`，所以只允许
+   * 「最新一条是当前 HEAD、连续线性、未推送、且不含根提交」的选中段。
+   */
+  | { kind: 'squashCommits'; hashes: string[]; message: string }
+  /**
    * v0.1.9：贮藏的删除 / 清空 / 重命名（侧栏右键菜单）。
    *
    * 之前这三处是 `window.confirm` / `window.prompt` —— WebView 原生对话框不跟主题走，
@@ -1471,6 +1479,8 @@ export interface AppStore {
   amendMessage: (hash: string, message: string) => Promise<HistoryOutcome>;
   /** 把提交拣选到当前分支（可多条；顺序即 git 收到的顺序，调用方按旧→新传） */
   cherryPick: (hash: string | string[]) => Promise<HistoryOutcome>;
+  /** 把选中的连续提交压缩成一条新提交（会改写当前分支历史） */
+  squashCommits: (hashes: string[], message: string) => Promise<HistoryOutcome>;
   /** 把提交合并进当前分支 */
   mergeCommit: (hash: string) => Promise<HistoryOutcome>;
   /** 以该提交为基点变基当前分支 */
@@ -7290,6 +7300,16 @@ export const useAppStore = create<AppStore>()((set, get) => {
         reloadRepo: false,
       });
     },
+
+    squashCommits: (hashes, message) =>
+      runHistoryOp({
+        call: (target) => ipc.squashCommits(target, hashes, message),
+        busyLabel: '压缩中…',
+        title: `已把 ${hashes.length} 条提交压缩成一条`,
+        sub: '历史被改写，新提交的 hash 与原提交不同',
+        failContext: `压缩 ${hashes.length} 条提交失败`,
+        reloadRepo: true,
+      }),
 
     mergeCommit: (hash) =>
       runHistoryOp({

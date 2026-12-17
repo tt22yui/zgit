@@ -1226,6 +1226,7 @@ export function installMockGit(options: MockGitOptions = {}): MockGit {
       return `${subject}\n\n${options.commitBody}`;
     },
     cherry_pick: () => undefined,
+    squash_commits: () => undefined,
     merge_commit: () => undefined,
     // v0.1.0 分支级合并：预览默认「并入 2 条 + 当前分支独有 1 条」（会生成合并提交）
     merge_preview: (): MergePreview =>

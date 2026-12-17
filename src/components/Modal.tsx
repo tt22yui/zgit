@@ -28,7 +28,7 @@ import { DeleteBranchModal } from './modals/deleteBranchModal';
 import { DeleteRemoteBranchModal } from './modals/deleteRemoteBranchModal';
 import { RenameStashModal, NewStashModal } from './modals/stashModals';
 import { DeleteTagModal, NewTagModal } from './modals/tagModals';
-import { AmendMessageModal, ConfirmHistoryModal } from './modals/historyModals';
+import { AmendMessageModal, ConfirmHistoryModal, SquashCommitsModal } from './modals/historyModals';
 import { DetachedCommitModal, UndoCommitModal } from './modals/commitModals';
 import { ErrorModal } from './modals/errorModal';
 import { TabAliasModal, TabGroupModal, TabGroupRenameModal } from './modals/tabModals';
@@ -98,6 +98,8 @@ export function ModalHost(): ReactElement | null {
     content = <AmendMessageModal hash={overlay.hash} message={overlay.message} />;
   } else if (typeof overlay === 'object' && overlay.kind === 'confirmHistory') {
     content = <ConfirmHistoryModal action={overlay.action} hash={overlay.hash} hashes={overlay.hashes} />;
+  } else if (typeof overlay === 'object' && overlay.kind === 'squashCommits') {
+    content = <SquashCommitsModal hashes={overlay.hashes} message={overlay.message} />;
   } else if (typeof overlay === 'object' && overlay.kind === 'settings') {
     // v0.3.9：入口可以指定分组（「未找到 Git」页要求直接落到 Git）
     content = <SettingsModal initialSection={overlay.section} />;

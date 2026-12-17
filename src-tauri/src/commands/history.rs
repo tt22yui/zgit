@@ -127,6 +127,19 @@ pub async fn cherry_pick(path: String, hashes: Vec<String>, state: State<'_, App
     off_thread(move || crate::history::cherry_pick(&path, &hashes)).await
 }
 
+/// #57b `squash_commits` —— 把选中的连续未推送提交压缩成一条新提交（会改写历史）。
+#[tauri::command]
+pub async fn squash_commits(
+    path: String,
+    hashes: Vec<String>,
+    message: String,
+    state: State<'_, AppState>,
+) -> Result<(), AppError> {
+    require_dir(&path)?;
+    let _token = state.try_begin_write(BusyKind::HistoryOp)?;
+    off_thread(move || crate::history::squash_commits(&path, &hashes, &message)).await
+}
+
 /// #58 `merge_commit` —— `git merge --no-edit <hash>`。
 #[tauri::command]
 pub async fn merge_commit(path: String, hash: String, state: State<'_, AppState>) -> Result<(), AppError> {

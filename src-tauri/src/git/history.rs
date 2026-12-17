@@ -650,6 +650,97 @@ pub fn cherry_pick(repo: &str, hashes: &[String]) -> Result<(), AppError> {
     Err(write_failure(&out, fallback))
 }
 
+/// 把选中的连续提交压缩成一条新提交：`reset --soft <oldest>^` + `commit -m <message>`。
+///
+/// 约束（全部在写入前校验，任何一条不满足都直接拒绝，不做半套操作）：
+/// 1. `hashes` 至少两条，按列表行序（**新 → 旧**）传入；
+/// 2. 最新一条必须是当前 HEAD —— 不然 `reset --soft` 会把 HEAD 拉走、丢掉别的分支；
+/// 3. 必须是连续单亲父子链（`hashes[i]` 的父提交正好是 `hashes[i+1]`，且不是 merge）；
+/// 4. 最早一条必须有父提交（根提交走不了 `reset --soft`，暂不支持压缩整段历史）；
+/// 5. 选中的提交都还没推送到上游（改写已推送历史会与远端分叉）。
+///
+/// 工作区保持干净（与回滚 / 拣选同一道 `ensure_clean`）：否则 `--soft` 之后
+/// `commit` 会把用户暂存区里没打算提交的改动一起并进去。
+pub fn squash_commits(repo: &str, hashes: &[String], message: &str) -> Result<(), AppError> {
+    let dir = repo_dir(repo)?;
+    let subject = message.trim();
+    if subject.is_empty() {
+        return Err(AppError::new(ErrCode::GitFailed, "新的提交信息不能为空"));
+    }
+    if hashes.len() < 2 {
+        return Err(AppError::new(ErrCode::GitFailed, "至少选中两条提交才能压缩"));
+    }
+    ensure_clean(&dir)?;
+    let targets = hashes
+        .iter()
+        .map(|hash| require_rev(hash, "提交哈希").map(str::to_string))
+        .collect::<Result<Vec<String>, AppError>>()?;
+
+    let head = rev_parse(&dir, "HEAD")?;
+    let newest = rev_parse(&dir, &targets[0])?;
+    if head != newest {
+        return Err(AppError::new(
+            ErrCode::GitFailed,
+            "只能压缩当前 HEAD 上的提交：选中的最新一条必须是 HEAD",
+        ));
+    }
+    for pair in targets.windows(2) {
+        let newer = rev_parse(&dir, &pair[0])?;
+        let older = rev_parse(&dir, &pair[1])?;
+        // 合并提交有第二个父，压进来会把两条历史线并掉，不在这次能力范围内
+        if rev_parse(&dir, &format!("{newer}^2")).is_ok() {
+            return Err(AppError::new(ErrCode::GitFailed, "不能压缩合并提交"));
+        }
+        let parent = rev_parse(&dir, &format!("{newer}^"))?;
+        if parent != older {
+            return Err(AppError::new(
+                ErrCode::GitFailed,
+                "选中的提交不是连续的父子链，请只选择一段连续的提交",
+            ));
+        }
+    }
+    let oldest = rev_parse(&dir, &targets[targets.len() - 1])?;
+    let parent = rev_parse(&dir, &format!("{oldest}^")).map_err(|_| {
+        AppError::new(
+            ErrCode::GitFailed,
+            "不能压缩到初始提交：选中的最早一条没有父提交",
+        )
+    })?;
+
+    /*
+     * 未推送校验：有上游时，选中段里只要有一条是上游的祖先就说明已经推送过了。
+     * 没有上游（没配 upstream / 游离 HEAD）视为都能改 —— 这与「修改提交信息」的口径一致。
+     */
+    if let Ok(upstream) = rev_parse(&dir, "@{u}") {
+        for target in &targets {
+            let full = rev_parse(&dir, target)?;
+            if is_ancestor(&dir, &full, &upstream)? {
+                return Err(AppError::new(
+                    ErrCode::GitFailed,
+                    "选中的提交已经推送过了，压缩会改写已推送的历史",
+                ));
+            }
+        }
+    }
+
+    let out = GitRunner::run_write(&dir, &["reset", "--soft", parent.as_str()], None, LOCAL_TIMEOUT)?;
+    if !out.ok() {
+        return Err(write_failure(&out, "压缩提交失败"));
+    }
+    let commit = GitRunner::run_write(
+        &dir,
+        &["commit", "--allow-empty", "-m", subject],
+        None,
+        LOCAL_TIMEOUT,
+    )?;
+    if commit.ok() {
+        return Ok(());
+    }
+    // `commit` 失败（例如没配身份）：把 HEAD 拨回压缩前，索引与工作区仍是原样，不留下半成品
+    let _ = GitRunner::run_write(&dir, &["reset", "--soft", newest.as_str()], None, LOCAL_TIMEOUT);
+    Err(write_failure(&commit, "压缩提交失败"))
+}
+
 /// 把某个提交合并进当前分支：`git merge <hash>`。
 pub fn merge_commit(repo: &str, hash: &str) -> Result<(), AppError> {
     let dir = repo_dir(repo)?;
@@ -1822,6 +1913,71 @@ mod tests {
         let subjects = git(path, &["log", "--pretty=%s", "-2"]);
         // log 默认新→旧：后拣选的 c4 在上面
         assert_eq!(subjects.lines().collect::<Vec<_>>(), vec!["c4", "c3"]);
+    }
+
+
+    /* ============== 第二批：压缩提交 ============== */
+
+    /// 压缩连续未推送的 3 条提交（最新是 HEAD）：生成一条新提交，内容不变，条数减少。
+    #[test]
+    fn squash_commits_merges_contiguous_range_into_one() {
+        let (_dir, repo, _c1, c2) = fixture();
+        let path = Path::new(&repo);
+        commit_file(path, "c.txt", "c\n", "c3");
+        let c3 = head(path);
+        commit_file(path, "d.txt", "d\n", "c4");
+        let c4 = head(path);
+        let before_count = git(path, &["rev-list", "--count", "HEAD"]);
+        assert_eq!(before_count, "4");
+
+        // 行序新→旧：c4, c3, c2（最早 c2 的父是 c1，可 reset --soft）
+        squash_commits(&repo, &vec![c4.clone(), c3.clone(), c2.clone()], "squashed: c2..c4")
+            .expect("压缩应成功");
+
+        let after_count = git(path, &["rev-list", "--count", "HEAD"]);
+        assert_eq!(after_count, "2", "4 条压成 c1 + 新提交 2 条");
+        let subject = git(path, &["log", "-1", "--pretty=%s"]);
+        assert_eq!(subject, "squashed: c2..c4");
+        assert_ne!(head(path), c4, "压缩会改写历史，hash 应该变");
+        // 文件内容都保留
+        assert!(path.join("a.txt").is_file());
+        assert!(path.join("b.txt").is_file());
+        assert!(path.join("c.txt").is_file());
+        assert!(path.join("d.txt").is_file());
+        // 新提交的父就是 c1
+        assert_eq!(git(path, &["rev-parse", "HEAD^"]), git(path, &["rev-parse", &format!("{c2}^")]));
+    }
+
+    /// 最新一条不是 HEAD：拒绝，不改动历史。
+    #[test]
+    fn squash_commits_rejects_when_newest_is_not_head() {
+        let (_dir, repo, c1, c2) = fixture();
+        let path = Path::new(&repo);
+        commit_file(path, "c.txt", "c\n", "c3");
+        let before = head(path);
+        // 最新选的是 c2（不是 HEAD c3）
+        let err = squash_commits(&repo, &vec![c2.clone(), c1.clone()], "x").expect_err("应失败");
+        assert_eq!(err.code, ErrCode::GitFailed);
+        assert!(err.message.contains("HEAD"), "{}", err.message);
+        assert_eq!(head(path), before, "拒绝时不能动 HEAD");
+    }
+
+    /// 不连续的选中（跳过 c2 选 c3 + c1）与包含根提交：都拒绝。
+    #[test]
+    fn squash_commits_rejects_non_contiguous_and_root_range() {
+        let (_dir, repo, c1, c2) = fixture();
+        let path = Path::new(&repo);
+        commit_file(path, "c.txt", "c\n", "c3");
+        let c3 = head(path);
+
+        let err = squash_commits(&repo, &vec![c3.clone(), c1.clone()], "x").expect_err("不连续应失败");
+        assert_eq!(err.code, ErrCode::GitFailed);
+        assert!(err.message.contains("连续"), "{}", err.message);
+
+        // c3 + c2 + c1：最早是根提交 c1，没有父提交可 reset
+        let err = squash_commits(&repo, &vec![c3, c2, c1], "x").expect_err("根提交段应失败");
+        assert_eq!(err.code, ErrCode::GitFailed);
+        assert!(err.message.contains("初始提交"), "{}", err.message);
     }
 
 }

@@ -53,8 +53,10 @@ function reset(): void {
   });
 }
 
-async function open(): Promise<{ mock: MockGit; container: HTMLElement }> {
-  const mock = installMockGit();
+async function open(
+  options: Parameters<typeof installMockGit>[0] = {},
+): Promise<{ mock: MockGit; container: HTMLElement }> {
+  const mock = installMockGit(options);
   await act(async () => {
     await useAppStore.getState().openRepo('D:/tmp/fake-repo');
   });
@@ -144,10 +146,15 @@ describe('历史列表 · 多选右键菜单', () => {
       '复制 3 条提交日志',
       '创建补丁…',
       '回滚这 3 条提交…',
+      '压缩 3 条提交…',
       '拣选 3 条提交到当前分支…',
     ]) {
       expect(screen.getByText(label)).toBeInTheDocument();
     }
+    // 默认 mock 的历史提交都是「已推送」→ 压缩项灰掉，理由挂在提示里
+    const squash = screen.getByRole('button', { name: '压缩 3 条提交…' });
+    expect(squash).toBeDisabled();
+    expect(squash.getAttribute('data-tip')).toContain('只能压缩连续');
     // 单提交语义的项在多选下隐藏（不是灰显）
     for (const label of [
       '创建分支…',
@@ -164,7 +171,7 @@ describe('历史列表 · 多选右键菜单', () => {
 
     const menu = container.querySelector('.menu-ctx') as HTMLElement | null;
     expect(menu).not.toBeNull();
-    expect((menu as HTMLElement).querySelectorAll('.menu-item')).toHaveLength(4);
+    expect((menu as HTMLElement).querySelectorAll('.menu-item')).toHaveLength(5);
     expect((menu as HTMLElement).querySelectorAll('.menu-sep')).toHaveLength(3);
     // 右键已选行不改变选中集合
     expect(useAppStore.getState().commitSel).toEqual([ROW0, ROW1, ROW2]);
@@ -291,5 +298,87 @@ describe('历史列表 · 批量复制 / 补丁 / 刷新收窄', () => {
     await waitFor(() => expect(useAppStore.getState().commitSel).toEqual([ROW0]));
     // 锚点仍在列表里（原本就是 ROW0）→ 保留
     expect(useAppStore.getState().commitAnchor).toBe(ROW0);
+  });
+});
+
+
+describe('历史列表 · 压缩提交（第二批）', () => {
+  /** 三条线性、全部未推送的提交（把 HEAD 也标成未推送，满足压缩前提）。 */
+  const PENDING = [
+    {
+      hash: ROW0,
+      shortHash: '9b43b16',
+      msg: 'feat: 第三条',
+      author: 'tianlan',
+      authorEmail: 'tianslan@example.com',
+      ts: '2026-10-26T19:43:00+08:00',
+      parents: [ROW1],
+      isMerge: false,
+      unpushed: true,
+    },
+    {
+      hash: ROW1,
+      shortHash: '21f0e08',
+      msg: 'chore: 第二条',
+      author: 'tianlan',
+      authorEmail: 'tianlan@example.com',
+      ts: '2026-10-26T19:40:00+08:00',
+      parents: [ROW2],
+      isMerge: false,
+      unpushed: true,
+    },
+    {
+      hash: ROW2,
+      shortHash: 'e73d7aa',
+      msg: 'docs: 第一条',
+      author: 'tianlan',
+      authorEmail: 'tianlan@example.com',
+      ts: '2026-10-25T18:00:00+08:00',
+      parents: ['0000000root0000'],
+      isMerge: false,
+      unpushed: true,
+    },
+  ];
+
+  it('连续且未推送：压缩项可用，弹窗默认按旧→新拼提交信息，确认后调 squash_commits', async () => {
+    const { container, mock } = await open({ log: PENDING, unpushed: [ROW0, ROW1, ROW2] });
+    await selectAll(container);
+    contextRow(container, 1);
+
+    const squash = screen.getByRole('button', { name: '压缩 3 条提交…' });
+    expect(squash).not.toBeDisabled();
+    await userEvent.click(squash);
+
+    expect(useAppStore.getState().overlay).toEqual({
+      kind: 'squashCommits',
+      hashes: [ROW0, ROW1, ROW2],
+      message: 'docs: 第一条\nchore: 第二条\nfeat: 第三条',
+    });
+    expect(screen.getByText('压缩 3 条提交')).toBeInTheDocument();
+    const textarea = screen.getByRole('textbox') as HTMLTextAreaElement;
+    expect(textarea.value).toBe('docs: 第一条\nchore: 第二条\nfeat: 第三条');
+
+    await userEvent.clear(textarea);
+    await userEvent.type(textarea, 'feat: 合并后的提交');
+    await userEvent.click(screen.getByRole('button', { name: '压缩' }));
+
+    await waitFor(() => expect(mock.count('squash_commits')).toBe(1));
+    expect(mock.lastArgs('squash_commits')).toEqual({
+      path: 'D:/tmp/fake-repo',
+      hashes: [ROW0, ROW1, ROW2],
+      message: 'feat: 合并后的提交',
+    });
+    await waitFor(() => expect(useAppStore.getState().overlay).toBeNull());
+  });
+
+  it('只选中部分提交（不连续）时压缩项禁用', async () => {
+    const { container } = await open({ log: PENDING, unpushed: [ROW0, ROW1, ROW2] });
+    clickRow(container, 0);
+    await waitFor(() => expect(useAppStore.getState().commitSel).toEqual([ROW0]));
+    clickRow(container, 2, { ctrlKey: true });
+    await waitFor(() => expect(useAppStore.getState().commitSel).toEqual([ROW0, ROW2]));
+    contextRow(container, 0);
+
+    expect(screen.getByRole('button', { name: '压缩 2 条提交…' })).toBeDisabled();
   });
 });

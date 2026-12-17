@@ -80,6 +80,44 @@ export function CommitContextMenu({ x, y, hash, hashes, onClose }: CommitContext
    */
   const unpushed = commit === null || commit.unpushed;
   const currentBranch = branches.local.find((branch) => branch.isCurrent)?.name ?? repo?.currentBranch ?? 'HEAD';
+  /*
+   * 批量「压缩提交」的前端预判（后端还会再验一遍）：
+   * 选中的必须是一段**连续**的行、每条都未推送、最新一条是当前 HEAD，
+   * 且父子关系首尾相接、最早一条有父提交（根提交段走不了 reset --soft）。
+   * 任何一条不满足就把菜单项灰掉 —— 而不是让用户点下去再吃一个报错。
+   */
+  const byHash = new Map(log.map((item) => [item.hash, item]));
+  const squashable = ((): boolean => {
+    if (targetList.length < 2) {
+      return false;
+    }
+    const indexes = targetList.map((item) => log.findIndex((entry) => entry.hash === item));
+    if (indexes.some((index) => index < 0)) {
+      return false;
+    }
+    for (let i = 1; i < indexes.length; i += 1) {
+      if (indexes[i] !== (indexes[i - 1] ?? -2) + 1) {
+        return false;
+      }
+    }
+    if (!isHeadCommit(repo, branches, targetList[0] ?? '')) {
+      return false;
+    }
+    for (const item of targetList) {
+      const row = byHash.get(item);
+      if (row === undefined || !row.unpushed) {
+        return false;
+      }
+    }
+    for (let i = 0; i < targetList.length - 1; i += 1) {
+      const newer = byHash.get(targetList[i] ?? '');
+      if (newer === undefined || newer.parents.length !== 1 || newer.parents[0] !== targetList[i + 1]) {
+        return false;
+      }
+    }
+    const oldest = byHash.get(targetList[targetList.length - 1] ?? '');
+    return oldest !== undefined && oldest.parents.length > 0;
+  })();
 
   /*
    * v0.3.17（计划第 8 条）：三组，分隔线交给 `withGroups`。
@@ -122,6 +160,14 @@ export function CommitContextMenu({ x, y, hash, hashes, onClose }: CommitContext
               label: `回滚这 ${count} 条提交…`,
               disabled: busyHere,
               title: '按从新到旧的顺序为每条提交生成反向提交（不改写历史）',
+            },
+            {
+              key: 'squash',
+              label: `压缩 ${count} 条提交…`,
+              disabled: busyHere || !squashable,
+              title: squashable
+                ? `把这 ${count} 条提交合并成一条新提交（会改写历史）`
+                : '只能压缩连续、未推送且最新一条是当前 HEAD 的非初始提交',
             },
           ],
           /* 组三：把选中的提交搬到当前分支 —— 按行序倒序（旧 → 新）依次拣选 */
@@ -335,8 +381,21 @@ export function CommitContextMenu({ x, y, hash, hashes, onClose }: CommitContext
           case 'rebase':
             setOverlay({ kind: 'confirmHistory', action: 'rebase', hash });
             return;
+          case 'squash': {
+            if (!multi) {
+              return;
+            }
+            // 默认文案按「旧 → 新」拼每条的首行，交给弹窗后用户可改
+            const prefill = [...targetList]
+              .reverse()
+              .map((item) => byHash.get(item)?.msg ?? '')
+              .filter((line) => line !== '')
+              .join('\n');
+            setOverlay({ kind: 'squashCommits', hashes: targetList, message: prefill });
+            return;
+          }
           default:
-            // 'squash' 与组标题不可点（disabled / group），不会走到这里
+            // 组标题不可点（group），不会走到这里
             return;
         }
       }}

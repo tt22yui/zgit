@@ -332,3 +332,96 @@ export function ConfirmHistoryModal({
     </ModalShell>
   );
 }
+
+
+/**
+ * 多选「压缩提交」弹窗：输入压缩后的新提交信息。
+ *
+ * 默认文案由菜单按「旧 → 新」把选中提交的首行拼好带进来（`message`）；
+ * 后端会再次校验连续性 / 未推送 / 最新是 HEAD，这里只负责收字与展示错误。
+ */
+export function SquashCommitsModal({
+  hashes,
+  message,
+}: {
+  hashes: string[];
+  message: string;
+}): ReactElement {
+  const setOverlay = useAppStore((state) => state.setOverlay);
+  const squashCommits = useAppStore((state) => state.squashCommits);
+  const [value, setValue] = useState(message);
+  const [error, setError] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const areaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  useEffect(() => {
+    areaRef.current?.focus();
+    areaRef.current?.select();
+  }, []);
+
+  const submit = async (): Promise<void> => {
+    if (value.trim() === '') {
+      setError('提交信息不能为空');
+      return;
+    }
+    setSubmitting(true);
+    const outcome = await squashCommits(hashes, value.trim());
+    if (outcome === 'ok') {
+      setOverlay(null);
+      return;
+    }
+    setSubmitting(false);
+    if (outcome === 'dirty') {
+      setError('工作区有未提交的改动：先提交或贮藏这些改动再压缩');
+      return;
+    }
+    setError('压缩失败，具体原因看右下角的提示');
+  };
+
+  return (
+    <ModalShell
+      title={`压缩 ${hashes.length} 条提交`}
+      sub={`合并成一条新提交 · 会改写历史（hash 会变）`}
+      footer={
+        <>
+          <button
+            className="btn"
+            type="button"
+            disabled={submitting}
+            onClick={() => {
+              setOverlay(null);
+            }}
+          >
+            取消
+          </button>
+          <button
+            className="btn primary"
+            type="button"
+            disabled={submitting || value.trim() === ''}
+            onClick={() => {
+              void submit();
+            }}
+          >
+            {submitting ? '压缩中…' : '压缩'}
+          </button>
+        </>
+      }
+    >
+      <div className="modal-note is-dim">
+        <span className="modal-note-body">新的提交信息（默认按从旧到新拼好，可修改）</span>
+      </div>
+      <textarea
+        ref={areaRef}
+        className="modal-textarea"
+        value={value}
+        rows={5}
+        spellCheck={false}
+        onChange={(event) => {
+          setValue(event.target.value);
+          setError('');
+        }}
+      />
+      <div className="err">{error}</div>
+    </ModalShell>
+  );
+}

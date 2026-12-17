@@ -248,6 +248,7 @@ pub fn run() {
             commands::history::amend_message,
             commands::history::commit_message,
             commands::history::cherry_pick,
+            commands::history::squash_commits,
             commands::history::merge_commit,
             // 72~73 v0.1.0 侧栏右键「合并到当前分支」（按分支名合，带预览）
             commands::history::merge_preview,
