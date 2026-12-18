@@ -117,12 +117,43 @@ describe('历史列表 · 多选手势', () => {
     for (const row of rows) {
       expect(row.className).toContain('is-sel');
     }
+    // 连续选中融合成一条圆角块：只有整段首 / 尾保留外侧圆角
+    expect(rows[0]?.className).toContain('is-sel-down');
+    expect(rows[0]?.className).not.toContain('is-sel-up');
+    expect(rows[1]?.className).toContain('is-sel-up');
+    expect(rows[1]?.className).toContain('is-sel-down');
+    expect(rows[2]?.className).toContain('is-sel-up');
+    expect(rows[2]?.className).not.toContain('is-sel-down');
 
     clickRow(container, 1, { ctrlKey: true });
     await waitFor(() => expect(useAppStore.getState().commitSel).toEqual([ROW0, ROW2]));
     expect(rows[1]?.className).not.toContain('is-sel');
     expect(rows[0]?.className).toContain('is-sel');
     expect(rows[2]?.className).toContain('is-sel');
+    // 断开后 0 / 2 各自独立成块（上下都不接）
+    for (const row of [rows[0], rows[2]]) {
+      expect(row?.className).not.toContain('is-sel-up');
+      expect(row?.className).not.toContain('is-sel-down');
+    }
+  });
+
+  it('带修饰键的 mousedown 被阻止默认（不抢焦点 → 不出多选焦点线），普通点击与右键不拦', async () => {
+    const { container } = await open();
+    const row = rowsOf(container)[0];
+    if (row === undefined) {
+      throw new Error('没有第 0 行');
+    }
+    const down = (init: MouseEventInit): boolean => {
+      const event = new MouseEvent('mousedown', { bubbles: true, cancelable: true, ...init });
+      row.dispatchEvent(event);
+      return event.defaultPrevented;
+    };
+    expect(down({ shiftKey: true })).toBe(true);
+    expect(down({ ctrlKey: true })).toBe(true);
+    expect(down({ metaKey: true })).toBe(true);
+    // 普通左键 / 带修饰键的右键不拦：普通点击照常聚焦，右键仍由 onContextMenu 手动聚焦
+    expect(down({})).toBe(false);
+    expect(down({ shiftKey: true, button: 2 })).toBe(false);
   });
 
   it('Ctrl 点击已选中的最后一条时至少保留它（与变更列表一致）', async () => {

@@ -130,3 +130,30 @@ describe('历史行圆角', () => {
     expect(bodiesOf('.hist-row').join('\n')).not.toMatch(/(?:^|[\s;])overflow\s*:/);
   });
 });
+
+/**
+ * 连续选中行融合圆角（v1.2.12）。
+ *
+ * 多选时每行各自 6px 圆角会在接缝处凹出四个小角，看起来是一串圆角条而不是一条
+ * 连续选中块。做法是相邻选中的行把相接那一侧的角收平（上接收上角、下接收下角），
+ * 五个格子靠既有的 `border-radius: inherit` 自动跟上。
+ */
+describe('连续选中行融合圆角', () => {
+  it('与上 / 下选中邻行相接的一侧圆角收平', () => {
+    const up = bodiesOf('.hist-row.is-sel.is-sel-up').join('\n');
+    expect(up).toMatch(/border-top-left-radius:\s*0\s*;/);
+    expect(up).toMatch(/border-top-right-radius:\s*0\s*;/);
+
+    const down = bodiesOf('.hist-row.is-sel.is-sel-down').join('\n');
+    expect(down).toMatch(/border-bottom-left-radius:\s*0\s*;/);
+    expect(down).toMatch(/border-bottom-right-radius:\s*0\s*;/);
+  });
+
+  it('只收接缝侧，不把另一侧也清零（整段首尾仍是圆角）', () => {
+    const up = bodiesOf('.hist-row.is-sel.is-sel-up').join('\n');
+    expect(up).not.toMatch(/border-bottom-(?:left|right)-radius/);
+
+    const down = bodiesOf('.hist-row.is-sel.is-sel-down').join('\n');
+    expect(down).not.toMatch(/border-top-(?:left|right)-radius/);
+  });
+});

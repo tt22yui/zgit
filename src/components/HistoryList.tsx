@@ -141,6 +141,13 @@ interface HistoryRowProps {
    * 是字符串不是对象 —— 它进 `memo(HistoryRow)` 的浅比较，必须是稳定值。
    */
   terminal: GraphTerminal | null;
+  /**
+   * 上一行是不是也处于选中（v1.2.12）：连续选中时把顶角收平，与上一行融成一块。
+   * 只有整段选中的最上一行保留上圆角。
+   */
+  selJoinUp?: boolean;
+  /** 下一行是不是也处于选中（v1.2.12）：连续选中时把底角收平，给整段选中的最下一行保留圆角 */
+  selJoinDown?: boolean;
   /** 点击行：`mode` 由修饰键决定（普通 / Ctrl·Cmd 切换 / Shift 连选） */
   onPick: (hash: string, mode: 'single' | 'toggle' | 'range') => void;
   /** 右键：保持已选行、或把未选中的行退成单选，然后弹出提交菜单（位置用视口坐标） */
@@ -224,6 +231,8 @@ export const HistoryRow = memo(function HistoryRow({
   row,
   index,
   selected,
+  selJoinUp,
+  selJoinDown,
   chips,
   timeMode,
   rowHeight,
@@ -291,7 +300,9 @@ export const HistoryRow = memo(function HistoryRow({
 
   return (
     <div
-      className={`hist-row ${selected ? 'is-sel' : ''} ${isHead ? 'is-head' : ''} ${
+      className={`hist-row ${selected ? 'is-sel' : ''} ${
+        selJoinUp ? 'is-sel-up' : ''
+      } ${selJoinDown ? 'is-sel-down' : ''} ${isHead ? 'is-head' : ''} ${
         unpushed ? 'is-unpushed' : ''
       } ${orphaned ? 'is-orphaned' : ''} ${offChain ? 'is-off' : ''} ${
         landing ? 'is-landing' : ''
@@ -317,6 +328,18 @@ export const HistoryRow = memo(function HistoryRow({
        * 右键重置），未推送 / 不在链上靠泳道与压淡表达，要看细节就点开右侧详情（状态一栏
        * 有完整说明）。行根只保留一个用途 —— 提交信息被截断时展开全文（见下面 `.msg`）。
        */
+      onMouseDown={(event) => {
+        /*
+         * 带修饰键（Shift / Ctrl / Cmd）点选时阻止行抢焦点（v1.2.12）：
+         * 浏览器会把「带键盘修饰键的鼠标按下」判成键盘交互，随后的 focus 命中全局
+         * `[tabindex]:focus-visible`，于是多选时行上多出一圈蓝色焦点线。
+         * 只拦左键且只拦焦点获取 —— click 照常触发、选中逻辑不受影响；
+         * 普通点击、右键手动 focus、Tab / Enter / Space 的键盘焦点环保持原样。
+         */
+        if (event.button === 0 && (event.shiftKey || event.ctrlKey || event.metaKey)) {
+          event.preventDefault();
+        }
+      }}
       onClick={(event) => {
         const mode = event.shiftKey
           ? 'range'
@@ -1177,12 +1200,24 @@ export function HistoryList(): ReactElement {
     return null;
   };
 
+  /** 某一行当前是否高亮（多选集合为空时退回单选的 `commit`） */
+  const isRowSelected = (index: number): boolean => {
+    const row = rows[index];
+    if (row === undefined) {
+      return false;
+    }
+    return selectedSet.size > 0
+      ? selectedSet.has(row.commit.hash)
+      : row.commit.hash === commit;
+  };
+
   const rowProps = (row: GraphRow, index: number): HistoryRowProps => ({
     row,
     index,
-    // 多选集合为空（旧数据 / 首帧）时退回单选的 `commit`
-    selected:
-      selectedSet.size > 0 ? selectedSet.has(row.commit.hash) : row.commit.hash === commit,
+    selected: isRowSelected(index),
+    // 相邻行也选中时把接缝一侧的圆角收平，连续选中才是一条圆角块而不是一串独立圆角条
+    selJoinUp: isRowSelected(index) && isRowSelected(index - 1),
+    selJoinDown: isRowSelected(index) && isRowSelected(index + 1),
     chips: chipsByHash.get(row.commit.hash) ?? EMPTY_CHIPS,
     timeMode: prefs.time,
     rowHeight: ROW_HEIGHT,

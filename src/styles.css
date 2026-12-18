@@ -8450,6 +8450,18 @@ select:focus-visible,
      都画自己的圆角矩形，谁都不裁谁，也不动布局。 */
   border-radius: 6px;
 }
+/* v1.2.12：连续选中的行融成一条连续圆角块。每行各自 6px 圆角时，相邻选中行的
+   接缝处会凹出四个小角，看起来是一串分开的圆角条；把与选中邻行相接的那一侧
+   圆角收平，只留整段最上 / 最下保留圆角。五个格仍是 `border-radius: inherit`，
+   会跟着父级四个角的计算值一起变，不需要单独覆盖。 */
+.hist-row.is-sel.is-sel-up {
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+.hist-row.is-sel.is-sel-down {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
 .hist-row > .g { z-index: 0; border-radius: inherit; }
 /* `align-self: stretch` 不能省：行是 `align-items: center`，不拉伸的话文字格只有
    一行高（约 17px），上下会留缝，泳道从缝里漏出来，看起来像切到了字。 */
