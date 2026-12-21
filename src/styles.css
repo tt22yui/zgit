@@ -3432,6 +3432,23 @@ body.is-pane-resizing { cursor: col-resize; user-select: none; }
 }
 .statusbar .sb-item { display: inline-flex; align-items: center; gap: 5px; }
 .statusbar .sb-item svg { width: 12px; height: 12px; }
+/*
+ * v1.2.12（状态栏方案 A「紧凑文本分段」）：
+ * `.sb-div` 把状态栏切成「分支 / 工作区 / 提交」三栏（1px 竖线，不参与伸缩）；
+ * `.sb-n` 是栏里的数字：等宽 + 表格数字（`tabular-nums`），位数变化时整段不左右抖。
+ * 颜色不在这里写死：干净 / 有改动仍由父级 `.ok` / `.warn` 决定。
+ */
+.statusbar .sb-div {
+  flex: none;
+  width: 1px;
+  height: 12px;
+  background: var(--border);
+}
+.statusbar .sb-n {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+  font-size: var(--fs-sm);
+}
 .statusbar .sb-item b {
   color: var(--text-2);
   font-weight: 600;

@@ -1,5 +1,5 @@
 /**
- * ZGit · IPC 层：后端 104 条命令的类型化 `invoke` 封装 + 统一错误归一化
+ * ZGit · IPC 层：后端 105 条命令的类型化 `invoke` 封装 + 统一错误归一化
  *
  * 约定（架构文档 §A3）：
  * - 每条函数与 `src-tauri/src/init/app.rs` 里 `generate_handler![]` 注册的命令同名（snake_case）；
@@ -396,6 +396,16 @@ export function getStatus(
   fast: boolean | null = null,
 ): Promise<StatusSnapshot> {
   return call<StatusSnapshot>('get_status', { path, forceFull, fast });
+}
+
+/**
+ * #9b `get_commit_total` —— 当前分支 HEAD 可达的提交总数（v1.2.12 状态栏「共 M 个提交」）。
+ *
+ * 只读、不取写锁；空仓库 / 取不到后端给 0 而不是报错。`git rev-list --count HEAD`
+ * 是 O(全量提交)，调用方（store）按 HEAD 缓存，只在 HEAD 变化时重查。
+ */
+export function getCommitTotal(path: string): Promise<number> {
+  return call<number>('get_commit_total', { path });
 }
 
 /** #11 `get_commit_detail` —— 单个提交的元信息 + 变更文件清单。 */

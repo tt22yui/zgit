@@ -802,6 +802,14 @@ export interface AppStore {
    * 随标签快照保存（`perRepo`），切回来不必重新查。
    */
   remoteTags: RemoteTags | null;
+  /**
+   * 当前分支 HEAD 可达的提交总数（v1.2.12 状态栏「共 M 个提交」）。
+   *
+   * `null` = 还没取到（首次打开 / 刚切到未缓存 HEAD 的仓库）→ 状态栏显示 `—`；
+   * `0` = 空仓库（HEAD 尚未出生，没有提交）。与历史列表分页无关（`log.length` 只是
+   * 已加载条数），由 [`AppStore.refreshCommitTotal`] 按「仓库 + HEAD」缓存后回填。
+   */
+  commitTotal: number | null;
   /** 是否还有下一页（`LogPage.hasMore`） */
   hasMore: boolean;
   /** 详情：选中提交的文件清单 */
@@ -1135,6 +1143,16 @@ export interface AppStore {
    * 绝不跟着 `get_refs` 一起跑（否则每点一次暂存都会发一次网络请求）。
    */
   refreshRemoteTags: () => Promise<void>;
+  /**
+   * 取当前分支总提交数（v1.2.12 状态栏「共 M 个提交」）。
+   *
+   * - 缓存键 = 「仓库路径 + 当前 HEAD」：同一个 HEAD 只查一次 IPC
+   *   （`git rev-list --count HEAD` 是 O(全量提交)，大仓库上不能每次刷新都跑）；
+   *   HEAD 变了（提交 / 重置 / 切分支 / amend / revert…）才重查；
+   * - `path` 省略 = 当前激活仓库；只回写**当前激活仓库**的显示值（期间切走就丢弃）；
+   * - HEAD 为空（空仓库）直接给 0，不发 IPC；失败静默（展示用计数，保留旧值 / `—`）。
+   */
+  refreshCommitTotal: (path?: string) => Promise<void>;
 
   applyRepo: (snapshot: RepoSnapshot) => void;
   applyRefs: (branches: BranchSet) => void;
@@ -1226,8 +1244,22 @@ export interface AppStore {
   unstageFile: (change: FileChange) => Promise<void>;
   stageAllFiles: () => Promise<void>;
   unstageAllFiles: () => Promise<void>;
-  /** v0.3：变更列表多选（三手势统一入口，D-08） */
-  selectChange: (path: string, mode: 'single' | 'toggle' | 'range') => void;
+  /**
+   * v0.3：变更列表多选（三手势统一入口，D-08）。
+   *
+   * `order`（v1.2.12）：可选，`mode === 'range'` 时用来切片子的「渲染顺序」。
+   * `ChangeList` 会传入它**当前实际渲染出来的可见文件行顺序**（树视图 = 展开后按目录
+   * 分组、考虑折叠的顺序；平铺 = 两框从上到下）；省略时退回平铺口径 `visibleOrder`
+   * （供直接调 store 的调用方 / 单测使用）。
+   */
+  selectChange: (path: string, mode: 'single' | 'toggle' | 'range', order?: readonly string[]) => void;
+  /**
+   * 全选变更列表里的全部文件（v1.2.12）：`Ctrl+A` / `⌘A` 的落点。
+   *
+   * 与 `selectChange` 分开而不是给它加一个 `mode: 'all'`：那边三个手势都是
+   * 「针对某个路径」的操作（要 path 参数、要算锚点下标），全选没有路径入参。
+   */
+  selectAllChanges: () => void;
   clearSelection: () => void;
   /**
    * 切换某个框的「树 / 平铺」（v0.3.1）。两个框各自独立，写 `prefs` 并立即落盘。
@@ -1622,6 +1654,57 @@ let logSeq = 0;
  * 「要 full、正在跑的是 probe」时等它结束后补跑一次。
  */
 const inflightRefresh = new Map<string, { promise: Promise<void>; level: 'probe' | 'full' }>();
+
+/**
+ * 总提交数缓存（v1.2.12）：`仓库路径 → { head, total }`。
+ *
+ * 为什么按 HEAD 缓存：`git rev-list --count HEAD` 是 O(全量提交)，而同一个 commit
+ * hash 的可达提交数是**固定答案**（除非浅克隆被 `--unshallow`，那种情况下一轮刷新
+ * 的 HEAD 不变但仓库确实变深了 —— 属极少数，重开仓库即可，不值得为此每次都跑一次全量计数）。
+ * HEAD 不变 = 答案不变，重复刷新 / 切回标签都直接命中。
+ */
+const commitTotalCache = new Map<string, { head: string; total: number }>();
+
+/** 同一仓库同一 HEAD 的查询去重（避免 applyRepo + applyRefs 连续触发两次 IPC）。 */
+const commitTotalPending = new Map<string, string>();
+
+/**
+ * 总提交数的缓存键：当前分支 HEAD（优先用分支列表里的完整 hash，脱离时退回 repo 的短 hash）。
+ *
+ * 为什么优先 `branches.local[isCurrent].commitHash`：`runHistoryOp` 的 revert / cherry-pick
+ * 走 `reloadRepo: false`（不重拉概览、`repo.headHash` 仍是旧值），但 `reloadRefs` 会拿到
+ * 新 HEAD 的分支提交号；用分支的完整 hash 才能在这类「只刷 refs」的写操作后认出 HEAD 变了。
+ */
+function commitTotalHead(state: { repo: RepoSnapshot | null; branches: BranchSet }): string {
+  const repo = state.repo;
+  if (repo === null) {
+    return '';
+  }
+  if (repo.detached) {
+    return repo.headHash;
+  }
+  const current = state.branches.local.find((branch) => branch.isCurrent);
+  return current?.commitHash || repo.headHash;
+}
+
+/**
+ * 两个 HEAD 标识是否指向同一个提交（v1.2.12）。
+ *
+ * 为什么不能直接 `===`：`repo.headHash` 是 `rev-parse --short HEAD` 的 7 位短 hash，
+ * 而分支列表里的 `commitHash` 是完整 40 位 —— 同一提交在「refs 还没落地」与
+ * 「refs 已落地」两个时刻拼出两个不同字符串。直接比会让打开仓库连发两次
+ * `rev-list --count`（短 → 全），也让缓存命中率白白掉一半。
+ * 短 hash 必然是完整 hash 的前缀，按前缀兼容即可；两个完整 hash 仍按全等判。
+ */
+function sameHead(a: string, b: string): boolean {
+  if (a === b) {
+    return true;
+  }
+  if (a.length < 7 || b.length < 7) {
+    return false;
+  }
+  return a.startsWith(b) || b.startsWith(a);
+}
 
 /** probe 的合并窗口（L6③）：200ms 内连点 5 张标签，实际只跑最后一次的 probe。 */
 let probeTimer: ReturnType<typeof setTimeout> | null = null;
@@ -2696,6 +2779,10 @@ export const useAppStore = create<AppStore>()((set, get) => {
       detailLoading: false,
       repoError: null,
       lastPickPath: null,
+      // v1.2.12：总提交数不随标签数据片走，先清空再让 `refreshCommitTotal` 按缓存 / IPC 回填
+      // （不清会把上一个仓库的数字挂在新仓库上；
+      // `refreshCommitTotal` 的缓存命中分支在第一个 await 之前就同步 set，不会闪 `—`）
+      commitTotal: null,
       pendingStage: null,
       committing: false,
       // v0.3.1：换仓库 → 预览目标与目录折叠都不是这个仓库的了
@@ -2729,6 +2816,13 @@ export const useAppStore = create<AppStore>()((set, get) => {
      * `loadPushCtx` 内部是现取 `get().activeTab`，不受调用时机影响。
      */
     void get().loadPushCtx();
+    /*
+     * v1.2.12：总提交数（状态栏「共 M 个提交」）。放在这里与 `loadPushCtx` /
+     * `refreshOpState` 同一理由 —— 「打开 / 切换仓库」的五个入口全部收敛到 `activate`。
+     * 缓存命中时同步回填（切回来立即有值）；未命中才发 IPC，不阻塞首帧。
+     * `activeTab` 与 `repo` 在上面那句 `set(...)` 里已同步换成新仓库，读到的就是新值。
+     */
+    void get().refreshCommitTotal(next);
     /*
      * 探一次中间态（**从 `applyRepo` 末尾挪过来的**）。
      *
@@ -2780,6 +2874,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
     | 'statusLoading'
     | 'detailLoading'
     | 'previewTarget'
+    | 'commitTotal'
   > => ({
     repo: null,
     branches: EMPTY_BRANCHES,
@@ -2787,6 +2882,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
     status: null,
     stashList: [],
     hasMore: false,
+    commitTotal: null,
     commitDetail: null,
     stashDetail: null,
     commit: null,
@@ -3569,6 +3665,7 @@ export const useAppStore = create<AppStore>()((set, get) => {
     remoteTags: null,
     remoteTagsAt: 0,
     hasMore: false,
+    commitTotal: null,
     commitDetail: null,
     stashDetail: null,
     lastRefreshAt: 0,
@@ -4612,9 +4709,75 @@ export const useAppStore = create<AppStore>()((set, get) => {
       }
     },
 
+    /**
+     * 总提交数（v1.2.12 状态栏「共 M 个提交」）：按「仓库 + HEAD」缓存。
+     *
+     * 回写只认**当前激活仓库**；缓存命中分支在第一个 `await` 之前同步 `set`，
+     * 所以切标签回来时不会闪一下 `—`。
+     */
+    refreshCommitTotal: async (path) => {
+      const state = get();
+      const target = path ?? state.repo?.path ?? state.activeTab;
+      if (target === null) {
+        return;
+      }
+      if (!sameRepo(state.activeTab, target)) {
+        return; // 不是当前激活仓库：显示值不该被它改（切过去时 `activate` 会再触发）
+      }
+      if (state.repo === null) {
+        // 概览还没拿到（新开的标签首帧）：不知道 HEAD 也就无从判断是否空仓库。
+        // 保持 `null`（显示 `—`），等 `applyRepo` 落地后那一次会接手查询。
+        return;
+      }
+      const repoPath = state.repo.path;
+      const head = commitTotalHead(state);
+      if (head === '') {
+        // 空仓库（HEAD 还没出生）：没有提交就是 0，不必发 IPC
+        if (state.commitTotal !== 0) {
+          set({ commitTotal: 0 });
+        }
+        return;
+      }
+      const cached = commitTotalCache.get(repoPath);
+      if (cached !== undefined && sameHead(cached.head, head)) {
+        if (state.commitTotal !== cached.total) {
+          set({ commitTotal: cached.total });
+        }
+        return;
+      }
+      const pending = commitTotalPending.get(repoPath);
+      if (pending !== undefined && sameHead(pending, head)) {
+        return; // 同一 HEAD 已有查询在飞：等它落地即可
+      }
+      commitTotalPending.set(repoPath, head);
+      try {
+        const total = await ipc.getCommitTotal(repoPath);
+        if (typeof total !== 'number' || !Number.isFinite(total)) {
+          return;
+        }
+        commitTotalCache.set(repoPath, { head, total });
+        const now = get();
+        if (!sameRepo(now.activeTab, target)) {
+          return; // 期间切走了：不把 A 的数字写到 B 上
+        }
+        if (!sameHead(commitTotalHead(now), head)) {
+          return; // 期间 HEAD 又变了：这次结果作废，留给新 HEAD 那一轮
+        }
+        set({ commitTotal: total });
+      } catch {
+        // 展示用计数：失败静默（保留旧值或 `—`），不打扰用户
+      } finally {
+        // 期间若已被另一次查询顶替（HEAD 变了），不要清掉对方的那条
+        if (commitTotalPending.get(repoPath) === head) {
+          commitTotalPending.delete(repoPath);
+        }
+      }
+    },
+
     /* ============================== 窄更新 ============================== */
 
     applyRepo: (snapshot) => {
+      const switchedRepo = get().repo !== null && !sameRepo(get().repo?.path ?? null, snapshot.path);
       set((prev) => {
         const samePath = prev.repo === null || prev.repo.path === snapshot.path;
         let filter = prev.filter;
@@ -4650,8 +4813,13 @@ export const useAppStore = create<AppStore>()((set, get) => {
           commitAnchor: samePath ? prev.commitAnchor : null,
           stash: samePath ? prev.stash : null,
           filter,
+          // v1.2.12：换了仓库就撤掉上一个仓库的总提交数，等下面重查
+          ...(switchedRepo ? { commitTotal: null } : {}),
         };
       });
+      // v1.2.12：HEAD 可能变了（提交 / 重置 / 切分支 / amend / 合并…）→ 让总提交数跟上。
+      // 按 HEAD 缓存，HEAD 没变时这里只是一次 Map 命中，不发 IPC。
+      void get().refreshCommitTotal(snapshot.path);
       // diff 独立窗口与主窗口不同源（同一个 webview 但不同窗口、无共享 store），
       // 借 localStorage 把仓库根传过去，供「在所在目录打开」使用。
       try {
@@ -4698,6 +4866,12 @@ export const useAppStore = create<AppStore>()((set, get) => {
 
     applyRefs: (branches) => {
       set({ branches });
+      // v1.2.12：`reloadRefs` 跑在 revert / cherry-pick（`reloadRepo: false`）之后时只有这里
+      // 能看出 HEAD 变了 —— 用分支列表里的新 commitHash 重新校验总提交数缓存。
+      const active = get().activeTab;
+      if (active !== null) {
+        void get().refreshCommitTotal(active);
+      }
     },
 
     applyLog: (page, append) => {
@@ -5336,9 +5510,16 @@ export const useAppStore = create<AppStore>()((set, get) => {
 
     /* ------------------- v0.3：多选 / 批量 / 放弃 / 贮藏 / 忽略 ------------------- */
 
-    selectChange: (path, mode) => {
+    selectChange: (path, mode, orderOverride) => {
       const state = get();
-      const order = visibleOrder(state.status);
+      /*
+       * v1.2.12：`range` 的切片顺序必须是**屏幕上实际的渲染顺序**。
+       * 树视图里目录在前、目录内按名字排、折叠目录的子行不渲染 —— 这些都和平铺口径
+       * `visibleOrder` 不同；沿用 `visibleOrder` 会让 Shift 连选选中视觉上不连续的一段。
+       * `ChangeList` 把当前可见文件行顺序传进来，这里优先用它；没传（直接调 store）仍走
+       * `visibleOrder`。
+       */
+      const order = mode === 'range' && orderOverride !== undefined ? [...orderOverride] : visibleOrder(state.status);
       /**
        * 预览目标只在**单选**时跟随（v0.3.1）。
        *
@@ -5375,6 +5556,36 @@ export const useAppStore = create<AppStore>()((set, get) => {
         sel: order.slice(start, end + 1),
         stash: null,
         activeFile: path,
+        previewTarget: null,
+      });
+    },
+
+    /**
+     * 全选变更列表里的全部文件（v1.2.12）：`Ctrl+A` / `⌘A` 的落点。
+     *
+     * 顺序走 `visibleOrder`：`sel` 被当成「一批路径」，但它是**平铺渲染顺序**的子序列。
+     * `Shift` 连选（`range`）在 `ChangeList` 里会显式传入实际渲染顺序（树视图展开 / 折叠
+     * 后的可见行序，v1.2.12），全选本身仍按平铺口径给出全集 —— 两者选中的**集合**相同，
+     * 只是阵列顺序不同；后续 Shift 连选以 `anchor`（首行）与实际渲染顺序重新切片。
+     *
+     * `previewTarget` 置 null：全选是**批量意图**（与 `toggle` / `range` 同一档），
+     * 详情面板要回到「已选中 N 个文件」概览，不该停在某个文件的 diff 上。
+     *
+     * 一个变更文件都没有时**什么都不做**（连 `set` 都不发）：此时按 Ctrl+A 说明用户
+     * 想全选别的（空列表没有别的），静默返回即可 —— 不改 `sel` 也就不会把别处
+     * 残留的选中清掉。
+     */
+    selectAllChanges: () => {
+      const order = visibleOrder(get().status);
+      const first = order[0];
+      if (first === undefined) {
+        return;
+      }
+      set({
+        sel: order,
+        anchor: first,
+        stash: null,
+        activeFile: first,
         previewTarget: null,
       });
     },

@@ -25,7 +25,7 @@ The left column is the UI region code; see [UI map](#ui-map) below.
 |---|---|
 | D · History list | Lane graph for forks and merges, branch / remote / tag chips pinned to commit rows, virtual scrolling (10k+ commits), `/` search, load more |
 | E · Commit detail | Hash / author / date / parents (click a parent to jump), list of changed files |
-| D · Changes | Persistent "Unstaged / Staged" boxes, one-click stage or unstage per row (double-click also works), only staged files get committed (`Ctrl+Enter`) |
+| D · Changes | Persistent "Unstaged / Staged" boxes, one-click stage or unstage per row (double-click also works); `Ctrl/Cmd+A` selects all changed files; only staged files get committed (`Ctrl+Enter`) |
 | E · Commit box | The single primary button in the app; disabled with an explanation when the index is empty, the message is empty, or no identity is configured |
 | Diff window | Side-by-side diff in a separate window (old left, new right), multiple windows, `Esc` to close |
 | C · Branches | Fast-forward a stale branch to its upstream without switching to it, fetch, pull with optional rebase |
@@ -150,7 +150,7 @@ Above is the **history view**: D becomes a five-column commit list and E becomes
 | **C** | Sidebar | filter box + four collapsible sections: local / remote / tags / stashes | "the tags section in C" |
 | **D** | List panel | changes view: D-1 unstaged box + D-2 staged box; history view: D-1 commit list (lanes / message / date / author / hash) | "region D", "the second row of D-1" |
 | **E** | Detail panel | changes view: D-3 commit box + file preview; history view: commit detail + changed file list | "the preview in E" |
-| **F** | Status bar | branch, `↑↓` ahead/behind, staged / unstaged counts, encoding and line endings, commit count, version (click to check for updates), repo path | "the version in F" |
+| **F** | Status bar | branch, `↑↓` ahead/behind, staged / unstaged counts, unpushed and total commit counts for the current branch, encoding and line endings, version (click to check for updates), repo path | "the version in F" |
 
 Sub-blocks inside D have their own codes:
 

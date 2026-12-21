@@ -692,6 +692,56 @@ export function ChangeList(): ReactElement {
   const treeUnstagedShown = treeUnstaged || denseUnstaged;
   const treeStagedShown = treeStaged || denseStaged;
 
+  /**
+   * v1.2.12：当前两框**从上到下实际渲染出来的文件行顺序**（`Shift` 连选的切片依据）。
+   *
+   * 为什么不复用 store 的 `visibleOrder`：平铺视图两者一致，但树视图里文件按目录分组、
+   * 目录内按名字排、折叠目录的子行不渲染 —— 用平铺顺序切出来的区间在树里视觉上会断成
+   * 几段（既有问题）。这里用和渲染**同一个** `buildChgRows`（含折叠、根行、未暂存冲突置顶）
+   * 把两框拍平，顺序天然与眼睛看到的一致。
+   *
+   * 冲突行置顶平铺在未暂存框最上面，且不进 `unstaged`，所以先放全部冲突、再放未暂存树的
+   * 文件行、最后放已暂存框。`seen` 兜底去重（理论上冲突文件未暂存；若后端给了
+   * `staged=true` 的冲突条，`staged` 里也会有它，别让同一路径出现两次）。
+   */
+  const displayOrder = useMemo(() => {
+    const order: string[] = [];
+    const seen = new Set<string>();
+    const push = (path: string): void => {
+      if (!seen.has(path)) {
+        seen.add(path);
+        order.push(path);
+      }
+    };
+    const filesOf = (list: FileChange[], tree: boolean, collapsed: string[]): void => {
+      if (tree) {
+        for (const row of buildChgRows(list, collapsed, true, rootLabel)) {
+          if (row.kind === 'file') {
+            push(row.path);
+          }
+        }
+      } else {
+        for (const change of list) {
+          push(change.path);
+        }
+      }
+    };
+    for (const change of conflicts) {
+      push(change.path);
+    }
+    filesOf(unstaged, treeUnstagedShown, chgCollapsed.unstaged);
+    filesOf(staged, treeStagedShown, chgCollapsed.staged);
+    return order;
+  }, [
+    conflicts,
+    unstaged,
+    staged,
+    treeUnstagedShown,
+    treeStagedShown,
+    chgCollapsed,
+    rootLabel,
+  ]);
+
   /*
    * 进入「文件过多」的那一刻自动全部收起。
    *
@@ -756,9 +806,10 @@ export function ChangeList(): ReactElement {
       event: { shiftKey: boolean; ctrlKey: boolean; metaKey: boolean },
     ): void => {
       const mode = event.shiftKey ? 'range' : event.ctrlKey || event.metaKey ? 'toggle' : 'single';
-      selectChange(change.path, mode);
+      // v1.2.12：把当前实际渲染顺序一起给 store，`range` 在树视图里按可见行切片
+      selectChange(change.path, mode, displayOrder);
     },
-    [selectChange],
+    [selectChange, displayOrder],
   );
 
   const onToggleStage = useCallback(

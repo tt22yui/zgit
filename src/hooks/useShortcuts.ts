@@ -6,7 +6,7 @@
  * （例如菜单由 store 驱动但组件已卸载的情况）。
  *
  * 快捷键恰好 5 条（设置里也是 5 行）：`/` `Ctrl+Enter`（提交框内）`Ctrl+L` `Shift+R` `Esc`；
- * `F5` / `Ctrl+R` / `↑↓` 是额外便利，不算进「快捷键」清单。
+ * `F5` / `Ctrl+R` / `↑↓` / `Ctrl+A` 是额外便利，不算进「快捷键」清单。
  * mac 上这些 `Ctrl` 一律按 ⌘（`metaKey`）判，见 {@link isToggleThemeKey}。
  */
 import { useEffect } from 'react';
@@ -88,6 +88,31 @@ export function isRefreshKey(event: KeyLike): boolean {
   );
 }
 
+/**
+ * 是否触发「全选变更文件」（`Ctrl+A` / mac 的 `⌘A`）—— 纯函数，可单测（v1.2.12）。
+ *
+ * 为什么要显式接管：在变更视图里按 Ctrl+A，之前没有任何处理器认领，事件落进 WebView2
+ * 的原生「全选」——被选上的是**提交信息框 / 日志里的文字**，而不是列表里的文件。
+ * 用户想的是「把这一批改动都选上，然后右键批量暂存 / 放弃」，拿到的却是一片蓝色文本高亮。
+ *
+ * 只管按键形状，「什么时候不该拦截」（输入态 / 弹窗浮层 / 历史视图）留给调用方判断 ——
+ * 那几项要看 store 状态，塞进来这个纯函数就没法单测了。
+ *
+ * 为什么是 `ctrlKey || metaKey`：同 {@link isToggleThemeKey} 的理由，mac 上落在
+ * `metaKey`。排除 `Alt`（`AltGr+A` 在欧洲键盘上是字符输入）。
+ *
+ * 排除 `Shift`（与 {@link isRefreshKey} 同一口径）：`Ctrl+Shift+A` 留给原生 /
+ * 系统快捷键（例如某些输入法 / 工具的组合键），不抢；用户按 Ctrl+A 也不会带 Shift。
+ */
+export function isSelectAllKey(event: KeyLike): boolean {
+  return (
+    (event.ctrlKey || event.metaKey) &&
+    !event.altKey &&
+    event.shiftKey !== true &&
+    event.key.toLowerCase() === 'a'
+  );
+}
+
 export function useShortcuts(): void {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
@@ -134,6 +159,32 @@ export function useShortcuts(): void {
       }
 
       if (isTypingTarget(event.target)) {
+        return;
+      }
+
+      /*
+       * Ctrl+A / ⌘A：变更视图下「全选文件」（v1.2.12）。
+       *
+       * 放在 `isTypingTarget` 之后，是为了让提交信息框 / 搜索框里的 Ctrl+A 保持
+       * **原生行为**（全选那一段文字）—— 在输入框里按全选，用户要的一定是文本。
+       *
+       * 三道闸门，缺一条都会出问题：
+       * - `view !== 'changes'` → 直接放行。历史视图里的 Ctrl+A 本来就没有「全选文件」
+       *   这回事（那里的多选走单击 / Ctrl+单击 / Shift，没有「全选」入口），
+       *   保持原生行为最不容易出意外；
+       * - `overlay !== null` → 放行。弹窗里的文本（错误详情、提交信息预览、补丁内容）
+       *   也需要能 Ctrl+A 复制；
+       * - `menu !== null` → 放行。右键菜单开着时全选会把底下的列表换一批，
+       *   而菜单描述的正是旧的这一批（与 Esc 那条「菜单优先」同一套优先级）。
+       *
+       * `preventDefault` 必须调：不拦就还是原生文本全选，屏幕上一片蓝。
+       */
+      if (isSelectAllKey(event)) {
+        if (state.view !== 'changes' || state.overlay !== null || state.menu !== null) {
+          return;
+        }
+        event.preventDefault();
+        state.selectAllChanges();
         return;
       }
 

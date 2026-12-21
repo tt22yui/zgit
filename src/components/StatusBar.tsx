@@ -1,5 +1,5 @@
 /**
- * F 区：状态栏（分支 / ↑↓ / 已暂存·未暂存 / 编码行尾 / 提交数 / 版本）。
+ * F 区：状态栏（分支 / ↑↓ / 已暂存·未暂存 / 未推送·总提交 / 编码行尾 / 版本）。
  *
  * R-4：detached HEAD 用警示色标出（`.sb-item.warn`）。
  *
@@ -8,13 +8,24 @@
  * v1.1.5：版本号**只做展示，不再是更新入口** —— 点它没有任何动作，也不显示「有新版本」。
  * 更新改成纯手动：只有用户自己打开「设置 → 关于」才会查（`SettingsModal`），
  * 启动时也不再自动探测，避免右下角常驻一个催更新的东西。
+ *
+ * v1.2.12（方案 A「紧凑文本分段」）：
+ * - 已暂存 / 未暂存**永远显示**（含 0），不再被「工作区干净」这结论顶掉；干净整段 `.ok`、
+ *   有改动整段 `.warn`，颜色只表达「有没有改动」这一件事；
+ * - 新增提交栏「未推送 N · 共 M 个提交」：未推送取当前分支的 `ahead`（相对上游）；
+ *   当前分支没有关联上游时那条 `ahead` 恒为 0（`log.rs::unpushed_set` 拿不到 upstream
+ *   时静默不标），显示成「未关联上游」而不是骗人的「未推送 0」；
+ * - 总数是**当前分支 HEAD 可达的提交数**（后端 `get_commit_total`，按 HEAD 缓存，见 store），
+ *   与历史列表分页无关；右侧原来那格 `log.length 个提交` 只是已加载条数，已删掉；
+ * - 两条 `.sb-div` 竖线把状态栏切成「分支 / 工作区 / 提交」三栏，其余常驻 chip
+ *   （后台更新、合并中、远端被改写、强推过）原样保留。
  */
 import { useEffect, useState, type ReactElement } from 'react';
 
 import * as ipc from '../lib/ipc';
 import { isEllipsized } from '../lib/ellipsis';
 import { opVerb } from '../lib/opKind';
-import { countsLabel, isClean } from '../lib/paths';
+import { isClean } from '../lib/paths';
 import { pad2, parseTime } from '../lib/time';
 import { sameRepo, useAppStore } from '../store';
 import { IconBranch } from './Icons';
@@ -23,9 +34,8 @@ import { tip } from './Tooltip';
 export function StatusBar(): ReactElement {
   const repo = useAppStore((state) => state.repo);
   const branches = useAppStore((state) => state.branches);
-  const log = useAppStore((state) => state.log);
-  const logLoading = useAppStore((state) => state.logLoading);
   const status = useAppStore((state) => state.status);
+  const commitTotal = useAppStore((state) => state.commitTotal);
   const bgSync = useAppStore((state) => state.bgSync);
   const opState = useAppStore((state) => state.opState);
   const remoteRewrite = useAppStore((state) => state.remoteRewrite);
@@ -42,6 +52,14 @@ export function StatusBar(): ReactElement {
   const behind = current?.behind ?? 0;
   const detached = repo?.detached ?? false;
   const clean = isClean(status);
+  const stagedCount = status?.stagedCount ?? 0;
+  const unstagedCount = status?.unstagedCount ?? 0;
+  /*
+   * 有没有关联上游：`upstream === null` 才是权威判据（`ahead` 在无上游时恒为 0，
+   * 拿 `ahead === 0` 判会把「有关联但都推完了」误判成没上游）。游离 HEAD 没有
+   * 「当前分支」，按无上游处理。
+   */
+  const hasUpstream = !detached && current !== null && current.upstream !== null;
 
   /*
    * v0.3.18：远端「被强推过」的那一条。
@@ -117,7 +135,33 @@ export function StatusBar(): ReactElement {
       </span>
       <span className="sb-item">↑ {ahead}</span>
       <span className="sb-item">↓ {behind}</span>
-      <span className={`sb-item ${clean ? 'ok' : 'warn'}`}>{clean ? '工作区干净' : countsLabel(status)}</span>
+      <i className="sb-div" aria-hidden="true" />
+      {/*
+        v1.2.12 方案 A：已暂存 / 未暂存恒显（含 0）。
+        `countsLabel()` 的文案原样拆成三段只为让数字走等宽 `.sb-n`（位数变化不抖），
+        文字内容与它逐字一致。
+      */}
+      <span className={`sb-item ${clean ? 'ok' : 'warn'}`}>
+        已暂存 <span className="sb-n">{stagedCount}</span> · 未暂存{' '}
+        <span className="sb-n">{unstagedCount}</span>
+      </span>
+      <i className="sb-div" aria-hidden="true" />
+      {/*
+        v1.2.12：「未推送 N · 共 M 个提交」。
+        - 未推送 = 当前分支相对上游的 `ahead`；无上游分支不计（恒 0），改说「未关联上游」；
+        - 总数 = 当前分支 HEAD 可达提交数（后端 `get_commit_total`）；
+          还没取回来（首次打开 / 刚切分支）时显示 `—`，不猜一个 0 出来。
+      */}
+      <span className="sb-item">
+        {hasUpstream ? (
+          <>
+            未推送 <span className="sb-n">{ahead}</span>
+          </>
+        ) : (
+          '未关联上游'
+        )}{' '}
+        · 共 <span className="sb-n">{commitTotal ?? '—'}</span> 个提交
+      </span>
 
       {/*
         v0.3.1：pull 成功后的「后台更新其他分支」。
@@ -285,8 +329,8 @@ export function StatusBar(): ReactElement {
         </span>
         <span>UTF-8</span>
         <span>LF</span>
-        {/* 首次加载时别报「0 个提交」：数字还没到就下结论，和列表的空态是同一类假消息 */}
-        <span>{log.length === 0 && logLoading ? '读取中…' : `${log.length} 个提交`}</span>
+        {/* v1.2.12：原来这里写的是 `log.length 个提交`（已加载条数，不是总数，分页下误导）
+            —— 真总数已挪到左侧「共 M 个提交」，这一格整个删掉 */}
         {/* 版本号：纯展示，不可点、不提示更新 —— 气泡也删了：行里已经写着「泽吉 vX.Y.Z」 */}
         <span className="sb-ver">
           泽吉 v{version || '—'}

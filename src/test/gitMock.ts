@@ -90,6 +90,8 @@ export interface MockGitOptions {
   stashes?: Stash[];
   /** 提交历史 */
   log?: Commit[];
+  /** `get_commit_total` 的返回（v1.2.12）；不传 = 已加载的 `log.length`（夹具里就是总数） */
+  commitTotal?: number;
   /**
    * HEAD 提交的正文（`commit_message` 返回「标题 + 空行 + 正文」）。
    *
@@ -684,6 +686,11 @@ export function installMockGit(options: MockGitOptions = {}): MockGit {
       }));
       return { commits, totalLoaded: commits.length, hasMore: false };
     },
+    /*
+     * v1.2.12：当前分支总提交数（状态栏「共 M 个提交」）。
+     * 默认给已加载的 log 条数（测试夹具里就是总数），要单独测大仓库 / 空仓库用 `commitTotal`。
+     */
+    get_commit_total: () => options.commitTotal ?? log.length,
     get_status: (args) => status(args),
     get_commit_detail: (args) => {
       const hash = String(args?.['hash'] ?? '');

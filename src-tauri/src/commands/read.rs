@@ -1,4 +1,4 @@
-//! 只读数据命令：refs / log / status / 提交详情 / 贮藏读写 / 文件预览 / 远端 tag（8 条）。
+//! 只读数据命令：refs / log / 提交总数 / status / 提交详情 / 贮藏读写 / 文件预览 / 远端 tag（9 条）。
 //!
 //! 这一组**一条写令牌都不取**：它们最多读 index，不改仓库状态。拿写锁会让
 //! 「一边看历史一边暂存」变成互相卡住（用户在变更区来回点就是这个场景）。
@@ -55,6 +55,16 @@ pub async fn get_log(
         )
     })
     .await
+}
+
+/// #9b `get_commit_total` —— 当前分支 HEAD 可达的提交总数（v1.2.12 状态栏用）。
+///
+/// 只读、不取写令牌（同这一组其他命令）。空仓库 / 取不到给 0，不报错 —— 见
+/// [`crate::log::commit_total`] 的注释。
+#[tauri::command]
+pub async fn get_commit_total(path: String) -> Result<u32, AppError> {
+    require_dir(&path)?;
+    off_thread(move || crate::log::commit_total(&path)).await
 }
 
 /// #10 `get_status` —— 工作区状态。

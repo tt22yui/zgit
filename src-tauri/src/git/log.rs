@@ -144,6 +144,23 @@ pub fn get_log(
     })
 }
 
+/// 当前分支 HEAD 可达的提交总数（状态栏「共 M 个提交」的数据源，v1.2.12）。
+///
+/// 为什么单独一条命令、不做进 `get_log`：`git rev-list --count HEAD` 是 O(全量提交)，
+/// 百万级仓库要秒级；放进分页里会拖慢首屏，而分页本身**不需要**总数（`hasMore` 靠
+/// 「本页取满」判定，见文件头注释）。这里做成独立只读 IPC，前端按 HEAD 缓存：
+/// 同一个 HEAD 只查一次，提交 / 重置 / 切分支后 HEAD 变了才重查。
+///
+/// 空仓库（还没有任何提交，HEAD 未出生）或调用失败一律给 0 —— 这是**展示用**的计数，
+/// 为它把状态栏变成错误弹窗不值得；空仓库的正确答案本来也是 0。
+pub fn commit_total(path: &str) -> Result<u32, AppError> {
+    let repo = Path::new(path);
+    match GitRunner::run(repo, &["rev-list", "--count", "HEAD"], None, LOCAL_TIMEOUT) {
+        Ok(out) if out.ok() => Ok(out.text().trim().parse::<u32>().unwrap_or(0)),
+        _ => Ok(0),
+    }
+}
+
 /// 检索路径的「还有下一页」判定。
 ///
 /// 不能只比 `total_loaded < total`：`total` 是两趟查询各取 `skip + limit` 再合并去重后的
@@ -1308,6 +1325,32 @@ mod tests {
         // 标记照常算：这三个提交都在 HEAD 链上，不该被误标
         assert!(!page.commits[0].orphaned);
         assert!(!page.commits[0].off_chain);
+    }
+
+    /// v1.2.12：总提交数 = HEAD 可达提交数（两个提交的夹具 → 2）。
+    #[test]
+    fn commit_total_counts_head_chain() {
+        let (_dir, repo, _short) = repo_fixture();
+        // `repo_fixture` 返回的是目录路径（`PathBuf`）；`commit_total` 吃字符串路径
+        let path = repo.to_string_lossy().replace('\\', "/");
+        assert_eq!(commit_total(&path).expect("ok"), 2);
+    }
+
+    /// v1.2.12：空仓库（HEAD 未出生）不是错误 → 0，不把状态栏搞成报错。
+    #[test]
+    fn commit_total_is_zero_for_unborn_head() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let repo = dir.path();
+        let out = std::process::Command::new("git")
+            .current_dir(repo)
+            .args(["init", "-q", "-b", "main"])
+            .output()
+            .expect("git init");
+        assert!(out.status.success());
+        let path = repo.to_string_lossy().replace('\\', "/");
+        assert_eq!(commit_total(&path).expect("ok"), 0);
+        // 甚至不是仓库的目录也只是 0，不报错（展示用计数宁缺毋滥）
+        assert_eq!(commit_total("Z:/definitely/not/a/repo").expect("ok"), 0);
     }
 
 }
