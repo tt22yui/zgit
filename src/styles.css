@@ -6236,7 +6236,7 @@ body.is-col-resizing { cursor: col-resize; user-select: none; }
   flex: none;
 }
 
-/* 分支控件（B-02） */
+/* 项目名展示（原 B-02 分支下拉控件，现为静态展示，无 hover / 展开态） */
 .branch-pick {
   display: inline-flex;
   align-items: center;
@@ -6248,9 +6248,8 @@ body.is-col-resizing { cursor: col-resize; user-select: none; }
   background: transparent;
   color: var(--text);
   flex: none;
+  cursor: default;
 }
-.branch-pick:hover { background: var(--bg-hover); }
-.branch-pick[aria-expanded="true"] { background: var(--bg-hover); }
 .branch-pick > svg:first-child { width: 16px; height: 16px; flex: none; }
 .branch-pick b {
   display: inline-flex;
@@ -6263,7 +6262,6 @@ body.is-col-resizing { cursor: col-resize; user-select: none; }
   min-width: 0;
 }
 .branch-pick b > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.branch-pick .chev { width: 10px; height: 10px; flex: none; color: var(--text-3); }
 .toolbar-right .tool-group { gap: 2px; }
 .toolbar-right .btn.icon-only {
   width: 34px;

@@ -18,7 +18,6 @@ import userEvent from '@testing-library/user-event';
 vi.mock('@tauri-apps/api/core', () => ({ invoke: vi.fn() }));
 
 import { ModalHost } from '../Modal';
-import { BranchPick } from '../BranchPick';
 import { Sidebar } from '../Sidebar';
 import { TooltipLayer } from '../Tooltip';
 import { change, installMockGit, type MockGit } from '../../test/gitMock';
@@ -356,30 +355,6 @@ describe('侧栏 · 新建分支要说明基点', () => {
       expect(mock.count('create_branch')).toBe(1);
     });
     expect(mock.lastArgs('create_branch')?.['base']).toBe('aaaa1111main-tip');
-  });
-
-  it('工具栏分支下拉的「新建分支…」走同一条 HEAD 路径（BranchPick 用的也是 newBranch）', async () => {
-    await openDetached();
-    render(
-      <>
-        <BranchPick />
-        <ModalHost />
-      </>,
-    );
-
-    /*
-     * v0.3.18：`title="切换分支"` 换成自绘 tooltip，原生属性没了 → 按类名取
-     * （`.branch-pick` 是这颗按钮自己的稳定钩子，比 title 更接近「我要点哪个控件」）。
-     */
-    const pick = document.querySelector<HTMLElement>('.branch-pick');
-    if (pick === null) {
-      throw new Error('没有 .branch-pick');
-    }
-    await userEvent.click(pick);
-    await userEvent.click(await screen.findByText('新建分支…'));
-
-    expect(useAppStore.getState().overlay).toBe('newBranch');
-    expect(await screen.findByText('基于当前 HEAD 创建，并立即切换过去')).toBeInTheDocument();
   });
 
   it('从历史右键打开（newBranchAt）时没有下拉，sub 明示提交号并原样传 base', async () => {
