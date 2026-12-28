@@ -765,7 +765,7 @@ pub fn push(repo: &str) -> Result<SyncOutcome, AppError> {
 /// 带进度回调的 `push`。
 pub fn push_with(repo: &str, on_tick: Option<TickFn>) -> Result<SyncOutcome, AppError> {
     let dir = repo_dir(repo)?;
-    require_remote(&dir)?;
+    let default_remote = require_remote(&dir)?;
     let branch = current_branch(&dir).ok_or_else(detached_error)?;
 
     let Some(upstream) = upstream_of(&dir, &branch) else {
@@ -802,7 +802,8 @@ pub fn push_with(repo: &str, on_tick: Option<TickFn>) -> Result<SyncOutcome, App
         None => run_sync_command(&dir, &["push"], on_tick)?,
     };
     if !out.ok() {
-        return Err(GitRunner::failure("push", &out));
+        let remote = explicit.as_ref().map(|(name, _)| name.as_str()).unwrap_or(default_remote.as_str());
+        return Err(crate::tag::push_failure(&dir, remote, &out));
     }
 
     Ok(SyncOutcome {
@@ -857,7 +858,7 @@ pub fn push_set_upstream_with(
         )?
     };
     if !out.ok() {
-        return Err(GitRunner::failure("push", &out));
+        return Err(crate::tag::push_failure(&dir, remote.as_str(), &out));
     }
 
     Ok(SyncOutcome {
@@ -903,27 +904,31 @@ pub fn push_all(repo: &str) -> Result<SyncOutcome, AppError> {
         None => count_range(&dir, "HEAD").unwrap_or(0),
     };
 
-    let out = match &upstream {
+    let (out, used_remote) = match &upstream {
         Some(up) => {
             let (remote_name, remote_branch) =
                 split_upstream_with(&remotes(&dir), up).ok_or_else(|| no_upstream_error(&branch))?;
             let refspec = format!("{branch}:{remote_branch}");
-            GitRunner::run_write(
+            let out = GitRunner::run_write(
                 &dir,
                 &["push", remote_name.as_str(), refspec.as_str(), "--tags"],
                 None,
                 NETWORK_TIMEOUT,
-            )?
+            )?;
+            (out, remote_name)
         }
-        None => GitRunner::run_write(
-            &dir,
-            &["push", "-u", remote.as_str(), branch.as_str(), "--tags"],
-            None,
-            NETWORK_TIMEOUT,
-        )?,
+        None => {
+            let out = GitRunner::run_write(
+                &dir,
+                &["push", "-u", remote.as_str(), branch.as_str(), "--tags"],
+                None,
+                NETWORK_TIMEOUT,
+            )?;
+            (out, remote.clone())
+        }
     };
     if !out.ok() {
-        return Err(GitRunner::failure("push", &out));
+        return Err(crate::tag::push_failure(&dir, used_remote.as_str(), &out));
     }
 
     let tags = crate::tag::count_new_tags(&out.stdout, &out.stderr);
@@ -1390,6 +1395,78 @@ mod tests {
         assert!(text.contains("refs/tags/v2"), "{text}");
         // 核心边界：本地分支 wip 不能被带上
         assert!(!text.contains("refs/heads/wip"), "不该推其他分支：{text}");
+    }
+
+    /// 「一键推送」撞上远端已有的同名标签（同提交、仅对象不同）时，必须回
+    /// `TagExistsSameCommit`（前端给「覆盖远端标签」），**不能**报成
+    /// `NonFastForward` 骗用户去「先拉取」。
+    #[test]
+    fn push_all_reports_rebuilt_tag_as_same_commit_conflict() {
+        use std::process::Command;
+
+        let ran = |dir: &std::path::Path, args: &[&str]| {
+            let output = Command::new("git")
+                .args(args)
+                .current_dir(dir)
+                .output()
+                .expect("spawn git");
+            assert!(
+                output.status.success(),
+                "git {args:?} 失败：{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            output
+        };
+        let tag_with_date = |repo: &std::path::Path, date: &str| {
+            let output = Command::new("git")
+                .args(["tag", "-a", "v0.2.1", "-m", "v0.2.1 标签"])
+                .env("GIT_COMMITTER_DATE", date)
+                .current_dir(repo)
+                .output()
+                .expect("spawn git");
+            assert!(
+                output.status.success(),
+                "打标签失败：{}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        };
+
+        let remote_dir = tempfile::tempdir().expect("tempdir");
+        let bare = remote_dir.path().join("remote.git");
+        ran(
+            remote_dir.path(),
+            &["init", "-q", "--bare", bare.to_str().expect("utf8")],
+        );
+        let work = tempfile::tempdir().expect("tempdir");
+        let repo = work.path().to_string_lossy().to_string();
+        ran(work.path(), &["init", "-q", "-b", "main"]);
+        ran(work.path(), &["config", "user.email", "t@example.com"]);
+        ran(work.path(), &["config", "user.name", "t"]);
+        std::fs::write(work.path().join("a.txt"), "one").expect("write");
+        ran(work.path(), &["add", "."]);
+        ran(work.path(), &["commit", "-q", "-m", "first"]);
+        ran(
+            work.path(),
+            &["remote", "add", "origin", bare.to_str().expect("utf8")],
+        );
+
+        tag_with_date(work.path(), "2026-01-01T00:00:00+0800");
+        push_all(&repo).expect("首次一键推送应成功");
+
+        // 删掉同名标签、在同一提交上重打（tagger 时间不同 → 新对象 SHA），分支没有新提交
+        ran(work.path(), &["tag", "-d", "v0.2.1"]);
+        tag_with_date(work.path(), "2026-01-02T00:00:00+0800");
+
+        let err = push_all(&repo).expect_err("同名标签对象不同应被拒");
+        assert_eq!(err.code, ErrCode::TagExistsSameCommit);
+        let conflict = err.tag_conflict.expect("应带结构化标签冲突");
+        assert_eq!(conflict.tag, "v0.2.1");
+        assert!(conflict.same_commit);
+        assert_ne!(err.code, ErrCode::NonFastForward);
+
+        // 覆盖远端标签后再一键推送：不再被拒
+        crate::tag::override_tag(&repo, "v0.2.1", None).expect("同提交覆盖应成功");
+        push_all(&repo).expect("覆盖后一键推送应成功");
     }
 
     /// 再推一次：没有提交也没有新标签 → 明确回「没有需要推送的内容」，不冒充成功。

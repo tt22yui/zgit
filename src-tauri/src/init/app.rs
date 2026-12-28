@@ -379,6 +379,7 @@ pub fn run() {
             // 44~50 侧栏右键：标签检出 / 推送 / 删除，分支改名 / 删除 / 检出远端
             commands::branch::checkout_tag,
             commands::branch::push_tag,
+            commands::branch::override_tag,
             // 工具栏「推送标签…」：一次推全部本地标签
             commands::sync::push_all,
             commands::branch::delete_tag,

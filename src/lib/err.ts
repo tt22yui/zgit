@@ -5,24 +5,52 @@
  * 组件只 `switch (err.code)`，绝不判断 stderr 文本；stderr 原文只放 `detail`，
  * 供「查看详细输出」折叠展示。
  */
-import type { AppErrorDto, ErrCode } from './types';
+import type { AppErrorDto, ErrCode, TagConflictInfo } from './types';
 
 /** 前端统一使用的错误对象；`ipc.ts` 把所有 reject 归一化成它。 */
 export class AppError extends Error {
   readonly code: ErrCode;
   readonly detail: string | null;
+  /** 仅标签冲突类错误携带（`TAG_EXISTS_*`）；其余错误为 null */
+  readonly tagConflict: TagConflictInfo | null;
 
-  constructor(code: ErrCode, message: string, detail: string | null = null) {
+  constructor(
+    code: ErrCode,
+    message: string,
+    detail: string | null = null,
+    tagConflict: TagConflictInfo | null = null,
+  ) {
     super(message);
     this.name = 'AppError';
     this.code = code;
     this.detail = detail;
+    this.tagConflict = tagConflict;
   }
 
   /** 转到 Rust → TS 的 DTO 形态（便于日志/上报）。 */
   toDto(): AppErrorDto {
-    return { code: this.code, message: this.message, detail: this.detail };
+    return {
+      code: this.code,
+      message: this.message,
+      detail: this.detail,
+      ...(this.tagConflict === null ? {} : { tagConflict: this.tagConflict }),
+    };
   }
+}
+
+/** 把后端随错误带回来的 `tagConflict` 收窄成结构化载荷（形状不对就当没有）。 */
+function parseTagConflict(raw: unknown): TagConflictInfo | null {
+  if (raw === null || raw === undefined || typeof raw !== 'object') return null;
+  const record = raw as Record<string, unknown>;
+  const tag = record['tag'];
+  if (typeof tag !== 'string' || tag === '') return null;
+  return {
+    tag,
+    remote: typeof record['remote'] === 'string' && record['remote'] !== '' ? record['remote'] : 'origin',
+    sameCommit: record['sameCommit'] === true,
+    localCommit: typeof record['localCommit'] === 'string' ? record['localCommit'] : '',
+    remoteCommit: typeof record['remoteCommit'] === 'string' ? record['remoteCommit'] : '',
+  };
 }
 
 /** 归一化：任何 `unknown` → `AppError`（未知错误 → GIT_FAILED）。 */
@@ -37,7 +65,7 @@ export function normalizeError(e: unknown): AppError {
     if (typeof code === 'string' && typeof message === 'string') {
       const detailText =
         typeof detail === 'string' ? detail : detail === null || detail === undefined ? null : String(detail);
-      return new AppError(code as ErrCode, message, detailText);
+      return new AppError(code as ErrCode, message, detailText, parseTagConflict(raw['tagConflict']));
     }
     // Tauri 在命令未注册时抛出纯字符串
     if (typeof raw['toString'] === 'function') {
@@ -57,6 +85,8 @@ export function normalizeError(e: unknown): AppError {
 export type ErrorActionKind =
   | 'retry'
   | 'pull-ff-only'
+  /** 标签冲突（同提交仅对象不同）：用本地标签覆盖远端同名标签，见 `store.overrideRemoteTag` */
+  | 'override-remote-tag'
   | 'open-terminal'
   | 'copy-remote'
   /**
@@ -157,6 +187,24 @@ export const ERROR_INFO: Record<ErrCode, ErrorInfo> = {
     hint: '先拉取（--ff-only）把远端提交取回来，再推送。',
     actions: [
       { kind: 'pull-ff-only', label: '先拉取（--ff-only）', primary: true },
+      { kind: 'show-detail', label: '查看详细输出' },
+    ],
+    showDetail: true,
+  },
+  TAG_EXISTS_SAME_COMMIT: {
+    title: '远端已有同名标签，指向同一个提交',
+    hint: '标签对象不同只是因为本地重新打过一次（提交内容没变）。覆盖远端标签即可继续推送，提交历史不会改动；覆盖后再推一次即可补齐其余分支与标签。',
+    actions: [
+      { kind: 'override-remote-tag', label: '覆盖远端标签', primary: true },
+      { kind: 'show-detail', label: '查看详细输出' },
+    ],
+    showDetail: true,
+  },
+  TAG_EXISTS_OTHER_COMMIT: {
+    title: '远端已有同名标签，指向不同的提交',
+    hint: '本地和远端的同名标签不是同一个提交。先决定保留哪一个：在终端里把本地标签改名（删掉后按新名字重打），或删掉远端标签后再推；不会自动覆盖。',
+    actions: [
+      { kind: 'open-terminal', label: '打开终端', primary: true },
       { kind: 'show-detail', label: '查看详细输出' },
     ],
     showDetail: true,

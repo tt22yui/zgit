@@ -135,6 +135,76 @@ describe('Toolbar · 推送失败走 R-7 弹窗（严禁「已推送」）', () 
   });
 
   /**
+   * 标签冲突（同提交、仅标签对象不同）不能被当成 NON_FAST_FORWARD：
+   * 标题 / 文案不说「先拉取」，主按钮是「覆盖远端标签」并真的发 `override_tag`。
+   */
+  it('TAG_EXISTS_SAME_COMMIT → 弹「覆盖远端标签」，点击后调用 override_tag', async () => {
+    mock = installMockGit({ ahead: 1, tags: ['v0.2.1'] });
+    await openRepo();
+    mock.failOnceError('push_all', {
+      code: 'TAG_EXISTS_SAME_COMMIT',
+      message: '标签 v0.2.1 在本地和远端指向同一个提交 0da02b8，只是标签对象不同',
+      detail: "git push\n ! [rejected]        v0.2.1 -> v0.2.1 (already exists)",
+      tagConflict: {
+        tag: 'v0.2.1',
+        remote: 'origin',
+        sameCommit: true,
+        localCommit: '0da02b8',
+        remoteCommit: '0da02b8',
+      },
+    });
+
+    renderSync();
+    await act(async () => {
+      await useAppStore.getState().pushAll();
+    });
+
+    expect(await screen.findByText('远端已有同名标签，指向同一个提交')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '先拉取（--ff-only）' })).toBeNull();
+    expect(screen.getByText(/只是标签对象不同/)).toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole('button', { name: '覆盖远端标签' }));
+    await waitFor(() => {
+      expect(mock.count('override_tag')).toBe(1);
+    });
+    expect(mock.lastArgs('override_tag')).toMatchObject({ tag: 'v0.2.1', remote: 'origin' });
+    await waitFor(() => {
+      expect(useAppStore.getState().toasts.some((item) => item.title.includes('已覆盖远端标签'))).toBe(true);
+    });
+  });
+
+  /**
+   * 指向不同提交的同名标签是真正冲突：不给一键覆盖，只引导去终端自己决定。
+   */
+  it('TAG_EXISTS_OTHER_COMMIT → 不提供「覆盖远端标签」', async () => {
+    mock = installMockGit({ tags: ['v0.2.1'] });
+    await openRepo();
+    mock.failOnceError('push_tag', {
+      code: 'TAG_EXISTS_OTHER_COMMIT',
+      message: '标签 v0.2.1 在本地指向 bbbbbbb，在远端指向 aaaaaaa',
+      detail: "git push\n ! [rejected]        v0.2.1 -> v0.2.1 (already exists)",
+      tagConflict: {
+        tag: 'v0.2.1',
+        remote: 'origin',
+        sameCommit: false,
+        localCommit: 'bbbbbbb',
+        remoteCommit: 'aaaaaaa',
+      },
+    });
+
+    renderSync();
+    await act(async () => {
+      await useAppStore.getState().pushTag('v0.2.1');
+    });
+
+    expect(await screen.findByText('远端已有同名标签，指向不同的提交')).toBeInTheDocument();
+    const modal = document.querySelector('.modal') as HTMLElement;
+    expect(within(modal).queryByRole('button', { name: '覆盖远端标签' })).toBeNull();
+    expect(within(modal).queryByRole('button', { name: '先拉取（--ff-only）' })).toBeNull();
+    expect(within(modal).getByRole('button', { name: '打开终端' })).toBeInTheDocument();
+  });
+
+  /**
    * v0.3.4：R-11 的主按钮从「复制仓库地址」换成「登录」。
    *
    * v1.2.5：那层「需要登录这个站点」的中间屏**整个删掉了** —— 推送因认证失败之后

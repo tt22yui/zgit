@@ -1,9 +1,9 @@
-# ZGit IPC 命令清单（实有 104 条 / 下表收录 51 条）
+# ZGit IPC 命令清单（实有 105 条 / 下表收录 52 条）
 
 来源：`src-tauri/src/init/app.rs` 的 `generate_handler![]`（命令体在 `src-tauri/src/commands/`）。**新增命令前先在这里找一遍**，
 `git log` 里最常见的重复劳动就是「又加了一条其实已经有的命令」。
 
-> 下表只收录了其中 51 条，与注册表对不齐时**以 `generate_handler![]` 为准**；补条目时顺手编号。
+> 下表只收录了其中 52 条，与注册表对不齐时**以 `generate_handler![]` 为准**；补条目时顺手编号。
 
 | # | 命令 | 前端封装（`src/lib/ipc.ts`） | 说明 |
 |---|---|---|---|
@@ -56,7 +56,8 @@
 | 43 | `set_ssh_key` | `setSshKey()` | 指定 SSH 私钥 |
 | 44 | `test_ssh_key` | `testSshKey()` | 用指定私钥试连远端 |
 | 45 | `checkout_tag` | `checkoutTag()` | 检出标签 |
-| 46 | `push_tag` | `pushTag()` | 推送标签 |
+| 46 | `push_tag` | `pushTag()` | 推送标签（同名标签冲突 → `TAG_EXISTS_SAME_COMMIT` / `TAG_EXISTS_OTHER_COMMIT`） |
+| 46b | `override_tag` | `overrideTag()` | 覆盖远端同名标签：仅当两边指向同一提交才放行（先重新核对远端） |
 | 47 | `delete_tag` | `deleteTag()` | 删本地标签 |
 | 48 | `delete_remote_tag` | `deleteRemoteTag()` | 删远端标签 |
 | 49 | `rename_branch` | `renameBranch()` | 分支改名 |
@@ -75,7 +76,7 @@
 ## 错误码（`src-tauri/src/infra/error.rs` ↔ `src/lib/types.ts`）
 
 `GIT_MISSING` · `NOT_A_REPO` · `ALREADY_REPO` · `TARGET_NOT_EMPTY` · `PATH_MISSING` · `NO_REMOTE` · `NO_UPSTREAM` ·
-`NON_FAST_FORWARD` · `DIVERGED` · `AUTH_REQUIRED` · `STASH_CONFLICT` · `NOTHING_TO_COMMIT` ·
+`NON_FAST_FORWARD` · `TAG_EXISTS_SAME_COMMIT` · `TAG_EXISTS_OTHER_COMMIT` · `DIVERGED` · `AUTH_REQUIRED` · `STASH_CONFLICT` · `NOTHING_TO_COMMIT` ·
 `NOTHING_TO_STASH` · `INVALID_BRANCH_NAME` · `BRANCH_EXISTS` · `BRANCH_NOT_MERGED` ·
 `COMMIT_IDENTITY_MISSING` · `WORKTREE_DIRTY` · `OPERATION_CONFLICT` · `TOO_LARGE` · `TIMEOUT` · `BUSY` ·
 `DIFF_WINDOW_FAILED` · `GIT_FAILED`

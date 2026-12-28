@@ -1452,6 +1452,11 @@ export interface AppStore {
   /** 把标签推到远端 */
   pushTag: (tag: string) => Promise<void>;
   /**
+   * 覆盖远端同名标签（仅 `TAG_EXISTS_SAME_COMMIT` 的场景：两边指向同一提交、
+   * 只是标签对象不同）。后端会再次核对远端提交，不一致就拒绝。
+   */
+  overrideRemoteTag: (tag: string, remote: string) => Promise<void>;
+  /**
    * 删除标签。
    *
    * v0.3.17（计划第 22 条）：多了 `alsoRemote` —— 侧栏那两条入口（删本地 / 删远端）
@@ -1819,6 +1824,8 @@ function failWith(err: AppError, context: string): void {
   const state = useAppStore.getState();
   switch (err.code) {
     case 'NON_FAST_FORWARD':
+    case 'TAG_EXISTS_SAME_COMMIT':
+    case 'TAG_EXISTS_OTHER_COMMIT':
     case 'DIVERGED':
     case 'AUTH_REQUIRED':
     case 'SSH_AUTH_REQUIRED':
@@ -7045,6 +7052,42 @@ export const useAppStore = create<AppStore>()((set, get) => {
       } catch (e) {
         set({ busy: null });
         failWith(asAppError(e), `推送标签 ${tag} 失败`);
+      }
+    },
+
+    /**
+     * 覆盖远端同名标签（`TAG_EXISTS_SAME_COMMIT` 弹窗的「覆盖远端标签」动作）。
+     *
+     * 只做「把本地标签强制推到远端」这一件事：后端 `override_tag` 会先重新核对
+     * 两边是否仍指向同一提交，万一远端已变回别的提交，会拒绝并回
+     * `TAG_EXISTS_OTHER_COMMIT` —— 这里走 `failWith` 再弹一次「异提交」的提示。
+     * 成功后只刷新远端标签集合，不自动重推原操作：用户关掉弹窗后再点一次推送即可。
+     */
+    overrideRemoteTag: async (tag, remote) => {
+      const { repo, busy } = get();
+      if (repo === null || busy !== null) {
+        return;
+      }
+      if (bgBlocked()) {
+        return;
+      }
+      const target = repo.path;
+      const remoteName =
+        remote.trim() !== '' ? remote : remoteNameOf(get().branches.remote.map((item) => item.name));
+      set({ busy: { kind: 'push', label: '覆盖远端标签中…', path: target } });
+      try {
+        await ipc.overrideTag(target, tag, remoteName);
+        if (!sameRepo(get().activeTab, target)) {
+          set({ busy: null });
+          finishAwayFrom(target, 'ok', `已覆盖远端标签 ${tag}`, '再点一次推送即可继续');
+          return;
+        }
+        await get().refreshRemoteTags();
+        set({ busy: null });
+        get().pushToast('ok', `已覆盖远端标签 ${tag}`, '远端标签已与本地一致；再点一次推送即可继续');
+      } catch (e) {
+        set({ busy: null });
+        failWith(asAppError(e), `覆盖远端标签 ${tag} 失败`);
       }
     },
 

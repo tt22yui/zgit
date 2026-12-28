@@ -37,6 +37,7 @@ import type {
   StashPopResult,
   SyncOutcome,
   TabsSession,
+  TagConflictInfo,
   ToolProbeRequest,
   ToolProbeResult,
   UndoCommitResult,
@@ -290,6 +291,11 @@ export interface MockGit {
   lastArgs: (cmd: string) => Record<string, unknown> | undefined;
   /** 让某条命令**下一次**调用时抛出指定错误码（之后恢复正常） */
   failOnce: (cmd: string, code: ErrCode, detail?: string) => void;
+  /** 同 `failOnce`，但可以带上 `message` / `tagConflict`（标签冲突弹窗要用结构化载荷） */
+  failOnceError: (
+    cmd: string,
+    error: { code: ErrCode; message?: string; detail?: string; tagConflict?: TagConflictInfo },
+  ) => void;
   /** 让某条命令**接下来 N 次**调用都抛错（`failOnce` 只能挡一次，这里补上连续失败） */
   failTimes: (cmd: string, times: number, code: ErrCode, detail?: string) => void;
   /** 当前工作区的文件列表（断言迁移用） */
@@ -471,7 +477,10 @@ export function installMockGit(options: MockGitOptions = {}): MockGit {
   const log: Commit[] = [...(options.log ?? defaultLog())];
   const repoPath = 'D:/tmp/fake-repo';
   const calls: InvokeCall[] = [];
-  const failures = new Map<string, { code: ErrCode; detail?: string; remaining: number }>();
+  const failures = new Map<
+    string,
+    { code: ErrCode; detail?: string; message?: string; tagConflict?: TagConflictInfo; remaining: number }
+  >();
   // 标签页会话是有状态的一份内存副本（`set_tabs_session` 真的改它）
   let tabsSession: TabsSession | null = options.tabsSession ?? null;
   // `get_status` 的 branch 头可以在用例中途改（模拟 HEAD 变了）
@@ -999,6 +1008,7 @@ export function installMockGit(options: MockGitOptions = {}): MockGit {
     // v0.6 侧栏右键：标签 4 条 + 分支 3 条（默认都成功，用例只断言调了谁、参数是什么）
     checkout_tag: () => undefined,
     push_tag: () => undefined,
+    override_tag: () => undefined,
     /**
      * 工具栏「推送所有」：当前分支的提交 + 全部本地标签。
      *
@@ -1319,7 +1329,12 @@ export function installMockGit(options: MockGitOptions = {}): MockGit {
       if (failure.remaining <= 0) {
         failures.delete(cmd);
       }
-      throw { code: failure.code, message: '模拟失败', detail: failure.detail ?? 'fatal: simulated stderr' };
+      throw {
+        code: failure.code,
+        message: failure.message ?? '模拟失败',
+        detail: failure.detail ?? 'fatal: simulated stderr',
+        ...(failure.tagConflict === undefined ? {} : { tagConflict: failure.tagConflict }),
+      };
     }
     const handler = handlers[cmd];
     if (handler === undefined) {
@@ -1343,6 +1358,9 @@ export function installMockGit(options: MockGitOptions = {}): MockGit {
     lastArgs: (cmd) => [...calls].reverse().find((call) => call.cmd === cmd)?.args,
     failOnce: (cmd, code, detail) => {
       failures.set(cmd, { code, detail, remaining: 1 });
+    },
+    failOnceError: (cmd, error) => {
+      failures.set(cmd, { ...error, remaining: 1 });
     },
     failTimes: (cmd, times, code, detail) => {
       failures.set(cmd, { code, detail, remaining: Math.max(1, times) });

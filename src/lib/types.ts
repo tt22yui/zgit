@@ -25,6 +25,14 @@ export const ERR_CODES = [
   'NO_REMOTE',
   'NO_UPSTREAM',
   'NON_FAST_FORWARD',
+  /**
+   * 远端已有同名标签，两边展开后指向**同一个提交**（只是标签对象不同，通常因为本地
+   * 删掉后重新打过标签）。与 `NON_FAST_FORWARD` 分开：那个引导去「先拉取」，而这里
+   * 分支并不落后；正确动作是「覆盖远端标签」（结构化信息见 `tagConflict`）。
+   */
+  'TAG_EXISTS_SAME_COMMIT',
+  /** 远端已有同名标签，且两边指向**不同的提交**：真正冲突，需用户自己决定保留哪个 */
+  'TAG_EXISTS_OTHER_COMMIT',
   'DIVERGED',
   'AUTH_REQUIRED',
   /**
@@ -72,11 +80,32 @@ export const ERR_CODES = [
 /** 错误码，与 `error.rs::ErrCode` 一一对应（SCREAMING_SNAKE_CASE 序列化）。 */
 export type ErrCode = (typeof ERR_CODES)[number];
 
+/**
+ * 标签冲突的结构化载荷（后端 `error.rs::TagConflict`，随 `TAG_EXISTS_*` 一起回来）。
+ *
+ * 前端做「覆盖远端标签」动作需要的是 `tag` / `remote` 两个可执行入参，以及
+ * `sameCommit` 确认动作成立 —— 这些不能靠解析 stderr 或中文文案拿到。
+ */
+export interface TagConflictInfo {
+  /** 冲突的标签名（不带 `refs/tags/`） */
+  tag: string;
+  /** 冲突所在远端（如 `origin`） */
+  remote: string;
+  /** 两边展开后的提交是否相同 */
+  sameCommit: boolean;
+  /** 本地标签展开后的提交哈希（后端取不到时为空串） */
+  localCommit: string;
+  /** 远端标签展开后的提交哈希（后端取不到时为空串） */
+  remoteCommit: string;
+}
+
 /** 后端统一错误对象；`detail` 保留 git stderr 原文（英文，可展开查看）。 */
 export interface AppErrorDto {
   code: ErrCode;
   message: string;
   detail: string | null;
+  /** 仅标签冲突类错误携带（其它错误后端不序列化该字段） */
+  tagConflict?: TagConflictInfo | null;
 }
 
 /* ============================ 仓库概览 ============================ */

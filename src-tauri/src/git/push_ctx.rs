@@ -500,7 +500,7 @@ pub fn set_upstream_with(
         None,
     )?;
     if !out.ok() {
-        return Err(GitRunner::failure("push", &out));
+        return Err(crate::tag::push_failure(&dir, remote.as_str(), &out));
     }
     Ok(SyncOutcome {
         kind: "setUpstream".to_string(),
@@ -688,7 +688,7 @@ pub fn force_push_with(
         on_tick,
     )?;
     if !out.ok() {
-        return Err(GitRunner::failure("push", &out));
+        return Err(crate::tag::push_failure(&dir, remote.as_str(), &out));
     }
 
     Ok(SyncOutcome {

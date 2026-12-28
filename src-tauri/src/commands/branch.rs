@@ -1,4 +1,4 @@
-//! 分支与 tag 的检出 / 推送 / 删除 / 改名（11 条）。
+//! 分支与 tag 的检出 / 推送 / 删除 / 改名（12 条）。
 //!
 //! 底层实现在 [`crate::branch`] 与 [`crate::tag`]，命令层只负责「校验路径 + 拿写锁 +
 //! 切线程 + （成功时）失效远端 tag 缓存」。
@@ -61,6 +61,28 @@ pub async fn push_tag(
     let result = off_thread(move || crate::tag::push_tag(&path, &tag, remote.as_deref())).await;
     if result.is_ok() {
         // 远端 tag 集合变了：让侧栏「本地」徽标下次重新查
+        state.invalidate_remote_tags(&target);
+    }
+    result
+}
+
+/// `override_tag` —— 用本地标签覆盖远端同名标签（仅允许两边指向同一提交）。
+///
+/// 只由 `TAG_EXISTS_SAME_COMMIT` 弹窗的「覆盖远端标签」调用：本地删过又重打了标签，
+/// 与远端只是对象不同、提交一致。具体核对（远端若已指向别的提交就拒绝）在
+/// [`crate::tag::override_tag`] 里做，命令层照常拿写锁 + 成功时失效远端标签缓存。
+#[tauri::command]
+pub async fn override_tag(
+    path: String,
+    tag: String,
+    remote: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<(), AppError> {
+    require_dir(&path)?;
+    let target = path.clone();
+    let _token = state.try_begin_write(BusyKind::Push)?;
+    let result = off_thread(move || crate::tag::override_tag(&path, &tag, remote.as_deref())).await;
+    if result.is_ok() {
         state.invalidate_remote_tags(&target);
     }
     result

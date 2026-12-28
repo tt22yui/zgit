@@ -42,6 +42,21 @@ pub enum ErrCode {
     NoUpstream,
     /// R-7：推送被拒（non-fast-forward / [rejected]）
     NonFastForward,
+    /// 远端已有同名标签，且两边展开后指向**同一个提交**（只是标签对象不同）。
+    ///
+    /// 典型成因：本地删掉标签后在同一提交上重新打了一次 —— annotated 标签对象里
+    /// 带着打标时间，重打就产生新的对象 SHA；`git push --tags` 按对象 SHA 比较，
+    /// 于是回 `! [rejected] v0.2.1 -> v0.2.1 (already exists)`。两边语义完全一致，
+    /// 前端可以给出「覆盖远端标签」这一个安全动作（见 `git::tag::override_tag`）。
+    ///
+    /// **不能**并进 `NonFastForward`：那个码的引导是「先拉取（--ff-only）」，
+    /// 而这里分支根本不落后，拉取只会原地打转。
+    TagExistsSameCommit,
+    /// 远端已有同名标签，且两边指向**不同的提交** —— 真正的标签冲突。
+    ///
+    /// 不提供一键覆盖：覆盖会改写远端标签指向的历史，必须由用户决定
+    /// （改本地标签名 / 删远端标签 / 终端里自己处理）。
+    TagExistsOtherCommit,
     /// v0.3.18：「强制推送」的 lease 过期 —— 用户确认之后远端又被别人改过。
     ///
     /// **为什么不复用 `NonFastForward`**：那个码会命中前端已有的 R-7 弹窗
@@ -111,6 +126,26 @@ pub enum ErrCode {
     GitFailed,
 }
 
+/// 标签冲突的结构化载荷（`AppError::tag_conflict`，camelCase 传给前端）。
+///
+/// 文案（`message`）只给人看；前端要做「覆盖远端标签」这个动作时需要的是
+/// `tag` / `remote` 两个可执行入参，以及 `sameCommit` 来确认动作是否成立 ——
+/// 这些都不能靠前端去解析 stderr 或中文文案，所以在错误对象上单独带一份。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TagConflict {
+    /// 冲突的标签名（不带 `refs/tags/` 前缀）
+    pub tag: String,
+    /// 发生冲突的远端名（如 `origin`）
+    pub remote: String,
+    /// 本地与远端展开后的提交是否相同（`true` = 只是标签对象不同）
+    pub same_commit: bool,
+    /// 本地标签展开后的提交哈希（取不到时为空串）
+    pub local_commit: String,
+    /// 远端标签展开后的提交哈希（取不到时为空串）
+    pub remote_commit: String,
+}
+
 /// 前后端统一的错误对象。
 #[derive(Debug, Clone, thiserror::Error, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -122,12 +157,21 @@ pub struct AppError {
     pub message: String,
     /// git stderr 原文（英文，可能为 None）
     pub detail: Option<String>,
+    /// 仅标签冲突类错误携带；`skip_serializing_if` 保证其它错误的 IPC 形状不变
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tag_conflict: Option<TagConflict>,
 }
 
 impl AppError {
     /// 构造一个只有错误码与用户文案的错误。
     pub fn new(code: ErrCode, message: impl Into<String>) -> Self {
-        Self { code, message: message.into(), detail: None }
+        Self { code, message: message.into(), detail: None, tag_conflict: None }
+    }
+
+    /// 附上标签冲突的结构化信息（供前端 `override-remote-tag` 动作用）。
+    pub fn with_tag_conflict(mut self, conflict: TagConflict) -> Self {
+        self.tag_conflict = Some(conflict);
+        self
     }
 
     /// 追加 stderr 原文。
@@ -210,6 +254,22 @@ pub fn classify_stderr(stderr: &str) -> Option<ErrCode> {
      */
     if text.contains("stale info") {
         return Some(ErrCode::LeaseOutdated);
+    }
+    /*
+     * 「远端已有同名标签」(`already exists`) 不能落进下面通用的 `[rejected]`：
+     * 那一条会变成 `NonFastForward` → 前端「先拉取」，而此刻分支根本没落后。
+     *
+     * 这里只负责把它**排除**在 non-fast-forward 之外（返回 `None`）；到底是
+     * 「同一提交仅标签对象不同」还是「指向不同提交」，必须结合远端才能判断 ——
+     * 由各 push 入口先调 `git::tag::push_failure`（内部 `ls-remote` 核对后给出
+     * `TagExistsSameCommit` / `TagExistsOtherCommit`）。没接上的路径会落到兜底
+     * `GitFailed`，至少不会把人骗去拉取。
+     */
+    if text.contains("[rejected]") && text.contains("already exists")
+        && !text.contains("non-fast-forward")
+        && !text.contains("fetch first")
+    {
+        return None;
     }
     if text.contains("non-fast-forward") || text.contains("[rejected]") || text.contains("fetch first") {
         return Some(ErrCode::NonFastForward);
@@ -391,6 +451,40 @@ mod tests {
     fn classifies_non_fast_forward() {
         let msg = " ! [rejected]        main -> main (non-fast-forward)\nerror: failed to push";
         assert_eq!(classify_stderr(msg), Some(ErrCode::NonFastForward));
+    }
+
+    /// 标签 `already exists` 不能被通用 `[rejected]` 抢走归成非快进：
+    /// 具体是「同提交 / 异提交」由 push 入口结合远端解析（见 `git::tag::tag_conflict_error`）。
+    #[test]
+    fn does_not_misclassify_existing_tag_as_non_fast_forward() {
+        let msg = " ! [rejected]        v0.2.1 -> v0.2.1 (already exists)\n\
+                   error: failed to push some refs to 'https://example.com/a.git'\n\
+                   hint: Updates were rejected because the tag already exists in the remote.";
+        assert_eq!(classify_stderr(msg), None);
+        // 分支被拒（非快进）+ 标签冲突同时出现时仍按非快进报，不掩盖分支问题
+        let both = " ! [rejected]        v0.2.1 -> v0.2.1 (already exists)\n\
+                    ! [rejected]        main -> main (non-fast-forward)";
+        assert_eq!(classify_stderr(both), Some(ErrCode::NonFastForward));
+    }
+
+    #[test]
+    fn tag_conflict_serializes_as_camel_case_and_only_when_present() {
+        let plain = AppError::new(ErrCode::GitFailed, "x");
+        let plain_json = serde_json::to_value(&plain).expect("serialize");
+        assert!(plain_json.get("tagConflict").is_none(), "普通错误不应多出字段");
+
+        let with = AppError::new(ErrCode::TagExistsSameCommit, "标签 v1 同名").with_tag_conflict(TagConflict {
+            tag: "v1".to_string(),
+            remote: "origin".to_string(),
+            same_commit: true,
+            local_commit: "aaaa".to_string(),
+            remote_commit: "aaaa".to_string(),
+        });
+        let json = serde_json::to_value(&with).expect("serialize");
+        assert_eq!(json["code"], "TAG_EXISTS_SAME_COMMIT");
+        assert_eq!(json["tagConflict"]["tag"], "v1");
+        assert_eq!(json["tagConflict"]["sameCommit"], true);
+        assert_eq!(json["tagConflict"]["remoteCommit"], "aaaa");
     }
 
     #[test]

@@ -94,6 +94,7 @@ export function ErrorModal({
   const cloneRepo = useAppStore((state) => state.cloneRepo);
   const retryAfterAuth = useAppStore((state) => state.retryAfterAuth);
   const authRetry = useAppStore((state) => state.authRetry);
+  const overrideRemoteTag = useAppStore((state) => state.overrideRemoteTag);
 
   const [showDetail, setShowDetail] = useState(false);
   /**
@@ -714,6 +715,19 @@ export function ErrorModal({
         setOverlay(null);
         void syncPull();
         return;
+      case 'override-remote-tag': {
+        /*
+         * 只有 `TAG_EXISTS_SAME_COMMIT` 会给这个动作，后端一定会带 `tagConflict`；
+         * 万一没带（手造的旧错误对象 / 测试），关掉弹窗即可，不发一个没有目标的请求。
+         */
+        const conflict = error.tagConflict;
+        setOverlay(null);
+        if (conflict === null) {
+          return;
+        }
+        void overrideRemoteTag(conflict.tag, conflict.remote === '' ? remoteName : conflict.remote);
+        return;
+      }
       case 'open-terminal':
         openTerminal();
         return;

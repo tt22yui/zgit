@@ -697,6 +697,16 @@ export function pushTag(path: string, tag: string, remote = 'origin'): Promise<v
 }
 
 /**
+ * `override_tag` —— 用本地标签覆盖远端同名标签（`git push --force`）。
+ *
+ * 只服务 `TAG_EXISTS_SAME_COMMIT`：后端执行前会重新核对远端，只有两边指向同一提交
+ * 才放行；远端若已指向别的提交则回 `TAG_EXISTS_OTHER_COMMIT`。
+ */
+export function overrideTag(path: string, tag: string, remote = 'origin'): Promise<void> {
+  return call<void>('override_tag', { path, tag, remote });
+}
+
+/**
  * #45b `push_all` —— 推送**当前分支的提交 + 全部本地标签**（工具栏「推送所有」）。
  *
  * 与 #23 `push` 的差别：顺带把标签推上去；与 `--all` 的差别：不碰其他分支。

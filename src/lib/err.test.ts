@@ -14,6 +14,7 @@ import {
   errorDetail,
   errorInfoOf,
   errorText,
+  normalizeError,
   type ErrorActionKind,
 } from './err';
 import { ERR_CODES } from './types';
@@ -24,6 +25,7 @@ const CJK_RE = /[\u4e00-\u9fa5]/;
 const VALID_ACTION_KINDS: readonly ErrorActionKind[] = [
   'retry',
   'pull-ff-only',
+  'override-remote-tag',
   'open-terminal',
   'web-authorize',
   'copy-remote',
@@ -38,9 +40,9 @@ const VALID_ACTION_KINDS: readonly ErrorActionKind[] = [
 ];
 
 describe('ERROR_INFO · 全部错误码全覆盖（P0-13）', () => {
-  it('ERR_CODES 恰好 27 个且无重复', () => {
-    expect(ERR_CODES).toHaveLength(27);
-    expect(new Set(ERR_CODES).size).toBe(27);
+  it('ERR_CODES 恰好 29 个且无重复', () => {
+    expect(ERR_CODES).toHaveLength(29);
+    expect(new Set(ERR_CODES).size).toBe(29);
   });
 
   it('ERROR_INFO 的键集合与 ERR_CODES 完全一致（不多不少）', () => {
@@ -118,6 +120,18 @@ describe('ERROR_INFO · 全部错误码全覆盖（P0-13）', () => {
     expect(kinds).not.toContain('login-credential');
   });
 
+  it('标签冲突：同提交给「覆盖远端标签」，异提交只给终端（不提供一键覆盖）', () => {
+    const same = ERROR_INFO.TAG_EXISTS_SAME_COMMIT.actions.find((action) => action.primary === true);
+    expect(same?.kind).toBe('override-remote-tag');
+    expect(same?.label).toBe('覆盖远端标签');
+    expect(ERROR_INFO.TAG_EXISTS_SAME_COMMIT.showDetail).toBe(true);
+
+    const otherKinds = ERROR_INFO.TAG_EXISTS_OTHER_COMMIT.actions.map((action) => action.kind);
+    expect(otherKinds).toContain('open-terminal');
+    expect(otherKinds).not.toContain('override-remote-tag');
+    expect(ERROR_INFO.TAG_EXISTS_OTHER_COMMIT.showDetail).toBe(true);
+  });
+
   it('AC-12：NOTHING_TO_COMMIT 的标题就是提交框的禁用提示', () => {
     expect(ERROR_INFO.NOTHING_TO_COMMIT.title).toBe('暂存区为空，先暂存文件才能提交');
   });
@@ -166,5 +180,30 @@ describe('errorText / errorDetail / errorInfoOf', () => {
   it('errorInfoOf 对未知码兜底到 GIT_FAILED（防御后端新增码）', () => {
     const future = new AppError('SOME_NEW_CODE' as never, '新错误');
     expect(errorInfoOf(future)).toBe(ERROR_INFO.GIT_FAILED);
+  });
+
+  it('normalizeError 保留后端带回的 tagConflict（覆盖动作的入参来源）', () => {
+    const err = normalizeError({
+      code: 'TAG_EXISTS_SAME_COMMIT',
+      message: '标签 v1 在本地和远端指向同一个提交',
+      detail: 'git push\n ! [rejected] v1 -> v1 (already exists)',
+      tagConflict: {
+        tag: 'v1',
+        remote: 'origin',
+        sameCommit: true,
+        localCommit: 'aaaaaaa',
+        remoteCommit: 'aaaaaaa',
+      },
+    });
+    expect(err.code).toBe('TAG_EXISTS_SAME_COMMIT');
+    expect(err.tagConflict).toEqual({
+      tag: 'v1',
+      remote: 'origin',
+      sameCommit: true,
+      localCommit: 'aaaaaaa',
+      remoteCommit: 'aaaaaaa',
+    });
+    // 普通错误没有这个字段 → null（组件不会误以为有标签可覆盖）
+    expect(normalizeError({ code: 'GIT_FAILED', message: 'x', detail: null }).tagConflict).toBeNull();
   });
 });
