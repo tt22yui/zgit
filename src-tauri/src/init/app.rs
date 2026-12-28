@@ -17,6 +17,145 @@ use crate::commands;
 use crate::state::AppState;
 use crate::{diff_window, paths, prefs, single_instance, update, window_fit};
 
+/*
+ * macOS 自建菜单：把 Edit → Select All 从「原生 selector」换成转发给前端的普通菜单项。
+ *
+ * 为什么不能直接用 Tauri 的 `Menu::default`：默认菜单的 Select All 是
+ * `PredefinedMenuItem::select_all`，muda 把它硬绑在 `CmdOrCtrl+A` → 原生 `selectAll:`；
+ * 而 macOS 的 NSMenu 在键等效阶段就消化掉了 ⌘A（早于事件进 webview），
+ * 前端 `useShortcuts` 的 window keydown 永远收不到 → 变更列表的「⌘A 全选文件」失效，
+ * 实际触发的是原生文本全选。
+ *
+ * 这里保留默认菜单的其余全部结构（App / File / Edit 的撤销·复制·粘贴 / View / Window / Help，
+ * 它们的 ⌘Z/⌘C/⌘V/⌘W/⌘Q 都依赖原生 selector 才能在 webview 里生效），
+ * 只把 Select All 换成自定义 `MenuItem`：⌘A 仍由菜单截获，但改为发 `menu:select-all`
+ * 事件给当前聚焦窗口，由前端决定是「全选变更文件」还是「补一次原生全选文字」。
+ *
+ * 只在 macOS 挂菜单：Windows/Linux 上 `.menu()` 会渲染成窗口内原生菜单条，
+ * 会把自定义标题栏顶掉。
+ */
+#[cfg(target_os = "macos")]
+mod macos_menu {
+    use tauri::menu::{AboutMetadata, Menu, MenuItem, PredefinedMenuItem, Submenu};
+    use tauri::{AppHandle, Emitter, Manager, Wry};
+
+    /// 自定义 Select All 菜单项的 id（`on_menu_event` 里据此分拣）。
+    pub(super) const SELECT_ALL_ID: &str = "zgit-select-all";
+    /// 转发给前端的事件名（前端 `ipc.onMenuSelectAll` 监听）。
+    pub(super) const SELECT_ALL_EVENT: &str = "menu:select-all";
+
+    /// 构造 macOS 菜单：镜像 `Menu::default`，仅替换 Edit → Select All。
+    pub(super) fn build(app: &AppHandle<Wry>) -> tauri::Result<Menu<Wry>> {
+        let pkg = app.package_info();
+        let about = AboutMetadata {
+            name: Some(pkg.name.clone()),
+            version: Some(pkg.version.to_string()),
+            copyright: app.config().bundle.copyright.clone(),
+            authors: app.config().bundle.publisher.clone().map(|p| vec![p]),
+            ..Default::default()
+        };
+
+        let app_menu = Submenu::with_items(
+            app,
+            pkg.name.clone(),
+            true,
+            &[
+                &PredefinedMenuItem::about(app, None, Some(about))?,
+                &PredefinedMenuItem::separator(app)?,
+                &PredefinedMenuItem::services(app, None)?,
+                &PredefinedMenuItem::separator(app)?,
+                &PredefinedMenuItem::hide(app, None)?,
+                &PredefinedMenuItem::hide_others(app, None)?,
+                &PredefinedMenuItem::separator(app)?,
+                &PredefinedMenuItem::quit(app, None)?,
+            ],
+        )?;
+
+        let file_menu = Submenu::with_items(
+            app,
+            "File",
+            true,
+            &[&PredefinedMenuItem::close_window(app, None)?],
+        )?;
+
+        // 关键的一行：普通 MenuItem + CmdOrCtrl+A，不绑原生 `selectAll:`。
+        let select_all = MenuItem::with_id(
+            app,
+            SELECT_ALL_ID,
+            "Select All",
+            true,
+            Some("CmdOrCtrl+A"),
+        )?;
+        let edit_menu = Submenu::with_items(
+            app,
+            "Edit",
+            true,
+            &[
+                &PredefinedMenuItem::undo(app, None)?,
+                &PredefinedMenuItem::redo(app, None)?,
+                &PredefinedMenuItem::separator(app)?,
+                &PredefinedMenuItem::cut(app, None)?,
+                &PredefinedMenuItem::copy(app, None)?,
+                &PredefinedMenuItem::paste(app, None)?,
+                &PredefinedMenuItem::separator(app)?,
+                &select_all,
+            ],
+        )?;
+
+        let view_menu = Submenu::with_items(
+            app,
+            "View",
+            true,
+            &[&PredefinedMenuItem::fullscreen(app, None)?],
+        )?;
+
+        let window_menu = Submenu::with_items(
+            app,
+            "Window",
+            true,
+            &[
+                &PredefinedMenuItem::minimize(app, None)?,
+                &PredefinedMenuItem::maximize(app, None)?,
+                &PredefinedMenuItem::separator(app)?,
+                &PredefinedMenuItem::close_window(app, None)?,
+            ],
+        )?;
+
+        let help_menu = Submenu::with_items(app, "Help", true, &[])?;
+
+        Menu::with_items(
+            app,
+            &[
+                &app_menu,
+                &file_menu,
+                &edit_menu,
+                &view_menu,
+                &window_menu,
+                &help_menu,
+            ],
+        )
+    }
+
+    /// 菜单事件分拣：自定义 Select All 被触发 → 通知**当前聚焦窗口**的前端。
+    ///
+    /// 为什么只发给聚焦窗口：主窗口上的 `useShortcuts` 监听是全局的，
+    /// 若广播出去，用户在对比窗口按 ⌘A 会把后台主窗口的变更列表也全选一遍。
+    /// 找不到聚焦窗口（切换瞬间）时兜底发主窗口，宁可多一次也不丢按键。
+    pub(super) fn on_menu_event(app: &AppHandle<Wry>, event: &tauri::menu::MenuEvent) {
+        if event.id() != SELECT_ALL_ID {
+            return;
+        }
+        let windows = app.webview_windows();
+        let target = windows
+            .values()
+            .find(|window| window.is_focused().unwrap_or(false))
+            .or_else(|| windows.get("main"));
+        if let Some(window) = target {
+            let _ = window.emit(SELECT_ALL_EVENT, ());
+        }
+    }
+}
+
 /// 构造 Tauri 应用并运行。
 pub fn run() {
     // 替换器模式：**必须排在任何初始化之前**（尤其是 `paths::init_webview_env`）。
@@ -85,7 +224,7 @@ pub fn run() {
     let level = prefs::level_filter(&prefs::load().log_level);
     ::log::set_max_level(level);
 
-    tauri::Builder::default()
+    let builder = tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         // 日志：Rust 与前端共用 `log` facade，落到 `<数据目录>/logs/zgit.log`。
@@ -119,7 +258,16 @@ pub fn run() {
                 // `[zgit_lib]`，以此为准）。
                 .level_for("zgit_lib", ::log::LevelFilter::Debug)
                 .build(),
-        )
+        );
+
+    // macOS：挂自建菜单（见文件上方 `macos_menu` 的说明）。
+    // 不挂默认菜单 —— 默认菜单的 Edit → Select All 会抢走 ⌘A，前端收不到 keydown。
+    #[cfg(target_os = "macos")]
+    let builder = builder
+        .menu(|app| macos_menu::build(app))
+        .on_menu_event(|app, event| macos_menu::on_menu_event(app, &event));
+
+    builder
         .manage(AppState::new())
         .invoke_handler(tauri::generate_handler![
             // 1~5 环境与偏好

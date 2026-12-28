@@ -83,6 +83,7 @@ import { logger } from '../lib/logger';
 import { wheelToScrollX } from '../lib/hscroll';
 import * as ipc from '../lib/ipc';
 import { applyPrefsToDom, subscribeCrossWindowPrefs } from '../lib/prefs';
+import { selectAllTextNatively } from '../lib/selectAllText';
 import { closeWindow, revealWindow, setWindowTitle } from '../lib/window';
 import type { DiffPayload } from '../lib/types';
 import { tip } from '../components/Tooltip';
@@ -394,6 +395,11 @@ export function DiffWindow(): ReactElement {
       }
     };
   }, [refresh]);
+
+  /* --------------- macOS：⌘A 走自建菜单事件，本窗口只补原生全选 ---------------
+   * 对比窗口没有变更列表，也没有挂 `useShortcuts`；macOS 的 ⌘A 被菜单接走后
+   * 若不补这一手，diff 正文里按 ⌘A 选文字会完全没反应。 */
+  useEffect(() => ipc.onMenuSelectAll(selectAllTextNatively), []);
 
   /* ------------------------------ 派生状态 ------------------------------ */
   const active = useMemo<DiffPayload | null>(

@@ -8,9 +8,13 @@
  * 快捷键恰好 5 条（设置里也是 5 行）：`/` `Ctrl+Enter`（提交框内）`Ctrl+L` `Shift+R` `Esc`；
  * `F5` / `Ctrl+R` / `↑↓` / `Ctrl+A` 是额外便利，不算进「快捷键」清单。
  * mac 上这些 `Ctrl` 一律按 ⌘（`metaKey`）判，见 {@link isToggleThemeKey}。
+ * 例外：⌘A 在 macOS 会先被自建菜单截获（NSMenu 的键等效早于 webview keydown），
+ * 实际经 `menu:select-all` 事件走 {@link handleMenuSelectAll}，与 keydown 共用同一套闸门。
  */
 import { useEffect } from 'react';
 
+import { onMenuSelectAll } from '../lib/ipc';
+import { selectAllTextNatively } from '../lib/selectAllText';
 import { useAppStore } from '../store';
 
 /**
@@ -113,6 +117,39 @@ export function isSelectAllKey(event: KeyLike): boolean {
   );
 }
 
+/**
+ * 「Ctrl+A / ⌘A 归不归变更列表管」的三道闸门（v1.2.13 抽出，keydown 与 macOS 菜单事件共用）。
+ *
+ * 只有「变更视图 + 没有弹窗 + 没有开着右键菜单」才由变更列表接管全选文件；
+ * 其余现场（历史视图 / 弹窗文字 / 菜单开着）一律放行给原生「全选文字」。
+ */
+export function shouldSelectAllChanges(state: {
+  view: string;
+  overlay: unknown;
+  menu: unknown;
+}): boolean {
+  return state.view === 'changes' && state.overlay === null && state.menu === null;
+}
+
+/**
+ * macOS 原生菜单 Select All（⌘A）经 `menu:select-all` 转发后的落点（v1.2.13）。
+ *
+ * 为什么要单独一条路径：macOS 的 NSMenu 会在按键进 webview 前吃掉 ⌘A
+ * （详见 `src-tauri/src/init/app.rs` 的 `macos_menu`），keydown 根本收不到。
+ * 判定复用 {@link shouldSelectAllChanges}，差别在两处：
+ * - 没有 `KeyboardEvent` 可 `preventDefault`（按键早在菜单层被消化），
+ *   所以「放行」时必须**手动补一次原生全选文字**，否则输入框里按 ⌘A 会没反应；
+ * - 没有事件目标可看，焦点情况读 `document.activeElement`。
+ */
+export function handleMenuSelectAll(): void {
+  const state = useAppStore.getState();
+  if (shouldSelectAllChanges(state) && !isTypingTarget(document.activeElement)) {
+    state.selectAllChanges();
+    return;
+  }
+  selectAllTextNatively();
+}
+
 export function useShortcuts(): void {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
@@ -180,7 +217,7 @@ export function useShortcuts(): void {
        * `preventDefault` 必须调：不拦就还是原生文本全选，屏幕上一片蓝。
        */
       if (isSelectAllKey(event)) {
-        if (state.view !== 'changes' || state.overlay !== null || state.menu !== null) {
+        if (!shouldSelectAllChanges(state)) {
           return;
         }
         event.preventDefault();
@@ -217,8 +254,11 @@ export function useShortcuts(): void {
     };
 
     window.addEventListener('keydown', onKeyDown);
+    // macOS：⌘A 走自建菜单 → `menu:select-all` 事件 → 这里；Windows 收不到该事件，订阅无害
+    const offMenuSelectAll = onMenuSelectAll(handleMenuSelectAll);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
+      offMenuSelectAll();
     };
   }, []);
 }

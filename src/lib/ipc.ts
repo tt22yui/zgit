@@ -1070,6 +1070,38 @@ export function onUpdateProgress(handler: (progress: UpdateProgress) => void): (
   };
 }
 
+/**
+ * 订阅 macOS 原生菜单「Select All」（⌘A）被触发的事件（`menu:select-all`）。
+ *
+ * 为什么需要它：macOS 上 Tauri 的默认菜单把 Edit → Select All 绑在原生的
+ * `selectAll:` selector 上，NSMenu 的键等效会在按键进入 webview 之前就消化掉 ⌘A，
+ * 前端的 keydown 永远收不到。我们在 macOS 自建菜单里把 Select All 换成普通菜单项，
+ * Rust 侧再把点击 / 快捷键转发成这个事件，由 `useShortcuts` 决定是「全选变更文件」
+ * 还是「补一次原生全选文字」。
+ *
+ * 只由 macOS 端的自建菜单 emit；Windows 上永远收不到，但订阅本身无害
+ * （非 Tauri 环境静默降级，返回空取消函数）。
+ */
+export function onMenuSelectAll(handler: () => void): () => void {
+  let unlisten: (() => void) | undefined;
+  let dropped = false;
+  void listen('menu:select-all', () => handler())
+    .then((fn) => {
+      if (dropped) {
+        fn();
+      } else {
+        unlisten = fn;
+      }
+    })
+    .catch(() => {
+      // 非 Tauri 环境 / 事件系统不可用：静默降级
+    });
+  return () => {
+    dropped = true;
+    unlisten?.();
+  };
+}
+
 /** #41 `quit_app` —— 交棒给替换器（走 Tauri 的正常退出流程）。 */
 export function quitApp(): Promise<void> {
   return call<void>('quit_app');
