@@ -1,14 +1,13 @@
 /**
  * B 区左侧：项目名展示（原 v0.3 B-02 的分支下拉控件）。
  *
- * 只做静态展示，不再可点、不再有下拉：显示「别名（项目名）」+ 分支图标，
+ * 只做静态展示，不再可点、不再有下拉：只显示「别名（项目名）」文字，
  * 没有别名时只显示项目名（括号不出现）；当前分支名放进悬停气泡（状态栏已有）。
  */
 import type { ReactElement } from 'react';
 
 import { baseName } from '../lib/paths';
 import { useAppStore } from '../store';
-import { IconBranch } from './Icons';
 import { tip } from './Tooltip';
 
 export function BranchPick(): ReactElement {
@@ -27,7 +26,6 @@ export function BranchPick(): ReactElement {
 
   return (
     <div className="branch-pick" {...tip({ title: label, desc: `当前分支：${branchLabel}` })}>
-      <IconBranch className="branch-ico" />
       <span className="tl">
         <b>
           <span>{label}</span>

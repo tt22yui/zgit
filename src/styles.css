@@ -6250,7 +6250,6 @@ body.is-col-resizing { cursor: col-resize; user-select: none; }
   flex: none;
   cursor: default;
 }
-.branch-pick > svg:first-child { width: 16px; height: 16px; flex: none; }
 .branch-pick b {
   display: inline-flex;
   align-items: center;
