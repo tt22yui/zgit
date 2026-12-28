@@ -1,12 +1,14 @@
 /**
  * B 区左侧：分支控件（v0.3 B-02）。
  *
- * 两行结构：小灰字「分支」+ 分支名（等宽）+ ⌄。
+ * 显示「项目名(别名)」+ ⌄：没有别名时只显示项目名（括号不出现）；
+ * 当前分支名放进悬停气泡（控件本身留给项目身份，分支名状态栏已有）。
  * 点开是切换分支菜单（`FloatingMenu`，`menu-switch`）：
  * 分组「分支」列出本地分支（当前项前带 ✓），底部「新建分支…」。
  */
 import { useRef, type ReactElement } from 'react';
 
+import { baseName } from '../lib/paths';
 import { isBusyFor, useAppStore } from '../store';
 import { IconBranch, IconChevron } from './Icons';
 import { FloatingMenu, type MenuItem } from './FloatingMenu';
@@ -18,6 +20,7 @@ export function BranchPick(): ReactElement {
   const busy = useAppStore((state) => state.busy);
   const activeTab = useAppStore((state) => state.activeTab);
   const busyHere = isBusyFor(busy, activeTab);
+  const tabMeta = useAppStore((state) => state.tabMeta);
   const checkout = useAppStore((state) => state.checkout);
   const setOverlay = useAppStore((state) => state.setOverlay);
 
@@ -33,6 +36,11 @@ export function BranchPick(): ReactElement {
 
   const current = branches.local.find((branch) => branch.isCurrent) ?? null;
   const label = repo === null ? '—' : current?.name ?? repo.currentBranch ?? 'HEAD';
+
+  // 控件上显示「项目名(别名)」，没有别名时只显示项目名；当前分支名挪到悬停气泡里
+  const repoName = repo === null ? '—' : repo.name !== '' ? repo.name : baseName(repo.path);
+  const alias = activeTab === null ? null : tabMeta[activeTab]?.alias ?? null;
+  const caption = alias === null || alias === '' ? repoName : `${repoName}(${alias})`;
 
   const items: MenuItem[] = [
     ...branches.local.map<MenuItem>((branch) => ({
@@ -57,7 +65,7 @@ export function BranchPick(): ReactElement {
         data-menu-anchor=""
         aria-haspopup="menu"
         aria-expanded={open}
-        {...tip('切换分支')}
+        {...tip({ title: '切换分支', desc: `当前分支：${label}` })}
         onClick={() => {
           if (open) {
             close();
@@ -76,9 +84,8 @@ export function BranchPick(): ReactElement {
       >
         <IconBranch className="branch-ico" />
         <span className="tl">
-          <span className="tl-cap">分支</span>
           <b>
-            <span>{label}</span>
+            <span>{caption}</span>
             <IconChevron />
           </b>
         </span>

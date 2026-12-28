@@ -6259,7 +6259,7 @@ body.is-col-resizing { cursor: col-resize; user-select: none; }
   font-family: var(--mono);
   font-size: var(--fs-md);
   font-weight: 600;
-  max-width: 148px;
+  max-width: 190px;
   min-width: 0;
 }
 .branch-pick b > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -6349,7 +6349,7 @@ body.is-col-resizing { cursor: col-resize; user-select: none; }
 
 @media (max-width: 1180px) {
   .tl-cap { max-width: 74px; }
-  .branch-pick b { max-width: 104px; }
+  .branch-pick b { max-width: 130px; }
   .toolbar-center { gap: 4px; }
 }
 @media (max-width: 1000px) {
